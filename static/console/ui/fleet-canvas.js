@@ -93,10 +93,12 @@
         }
         ivOctagon(ctx, anchor.x, anchor.y, anchor.width, anchor.height);
         ctx.fillStyle = colors.surface; ctx.fill(); ctx.strokeStyle = ivStatusColor(launcher.status, colors); ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = colors.muted; ctx.font = "9px " + monoFont;
+        ctx.fillText("LAUNCHER HOST", anchor.x + 16, anchor.y + 15);
         ctx.fillStyle = colors.text; ctx.font = "700 13px " + sansFont;
-        ctx.fillText(ivCanvasText(ctx, launcher.label, 180), anchor.x + 16, anchor.y + 28);
-        ctx.fillStyle = colors.muted; ctx.font = "10px " + monoFont;
-        ctx.fillText(`LAUNCHER ${launcher.order} / ${launcher.agent_count} WORKLOADS`, anchor.x + 16, anchor.y + 50);
+        ctx.fillText(ivCanvasText(ctx, launcher.label, anchor.width - 32), anchor.x + 16, anchor.y + 34);
+        ctx.fillStyle = colors.muted; ctx.font = "9px " + monoFont;
+        ctx.fillText("ROLLOUT #" + launcher.order + " · " + launcher.agent_count + " WORKLOADS", anchor.x + 16, anchor.y + 54);
       }
     }
     const compactNodes = ivFleetCanvas.scale < .28;
@@ -117,16 +119,30 @@
       ctx.fillStyle = ivStatusColor(node.evidenceStatus, colors);
       ctx.fillRect(node.x, compactNodes ? node.y : node.y + 13, compactNodes ? node.width : 4, compactNodes ? 8 : node.height - 26);
       if (compactNodes) return;
-      ctx.fillStyle = colors.text; ctx.font = "700 12px " + sansFont;
-      ctx.fillText(ivCanvasText(ctx, node.label, node.width - 42), node.x + 16, node.y + 25);
+      const isLauncher = node.kind === "launcher";
+      const left = node.x + 16, right = node.x + node.width - 14;
+      const delay = 'DELAY ' + Number(node.delay_seconds || 0) + 'S';
       ctx.fillStyle = colors.muted; ctx.font = "9px " + monoFont;
-      const detail = node.kind === "launcher" ? `${node.healthy_count || 0} HEALTHY · ${node.unhealthy_count || 0} FAILING · ${node.unknown_count || 0} UNKNOWN` : `#${node.order} ${node.evidence?.label || "Agent report; health unknown"}`;
-      const delay = `+${Number(node.delay_seconds || 0)}s`;
-      ctx.fillText(ivCanvasText(ctx, detail.toUpperCase(), node.width - (node.kind === "launcher" ? 32 : 76)), node.x + 16, node.y + 45);
-      if (node.kind === "launcher") ctx.fillText(`${node.agent_count} ASSIGNED · CAPACITY ${node.capacity}`, node.x + 16, node.y + 64);
+      ctx.fillText(isLauncher ? "LAUNCHER HOST" : "WORKLOAD", left, node.y + 15);
       ctx.textAlign = "right";
-      ctx.fillText(delay.toUpperCase(), node.x + node.width - 14, node.y + (node.kind === "launcher" ? 64 : 45));
+      ctx.fillText(isLauncher ? String(node.status || "unknown").toUpperCase() : delay, right, node.y + 15);
       ctx.textAlign = "left";
+      ctx.fillStyle = colors.text; ctx.font = "700 13px " + sansFont;
+      ctx.fillText(ivCanvasText(ctx, node.label, node.width - 32), left, node.y + (isLauncher ? 34 : 32));
+      ctx.fillStyle = colors.muted; ctx.font = "9px " + monoFont;
+      if (isLauncher) {
+        const slots = node.capacity > 0 ? " / " + node.capacity + " SLOTS" : " ASSIGNED";
+        const room = node.width - 40 - ctx.measureText(delay).width;
+        ctx.fillText(ivCanvasText(ctx, "WORKLOADS  " + (node.agent_count ?? "—") + slots, room), left, node.y + 52);
+        ctx.textAlign = "right";
+        ctx.fillText(delay, right, node.y + 52);
+        ctx.textAlign = "left";
+        const health = (node.healthy_count ?? "—") + " HEALTHY · " + (node.unhealthy_count ?? "—") + " FAILING · " + (node.unknown_count ?? "—") + " UNKNOWN";
+        ctx.fillText(ivCanvasText(ctx, health, node.width - 32), left, node.y + 68);
+      } else {
+        const detail = "#" + node.order + " " + (node.evidence?.label || "Agent report; health unknown");
+        ctx.fillText(ivCanvasText(ctx, detail.toUpperCase(), node.width - 32), left, node.y + 49);
+      }
     });
     ctx.restore();
   }

@@ -7,18 +7,18 @@
     </div>
     <div class="iv-rel-actions">
       <button type="button" class="btn-secondary iv-rel-action" id="reliability-refresh">Refresh</button>
-      <button type="button" class="btn-primary iv-rel-action" id="reliability-add" aria-controls="reliability-editor" aria-expanded="false" disabled><span aria-hidden="true">+</span> Add monitor</button>
+      <button type="button" class="btn-primary iv-rel-action" id="reliability-add" aria-controls="reliability-editor" aria-describedby="reliability-add-reason" aria-expanded="false" disabled><span aria-hidden="true">+</span> Add monitor</button>
     </div>
   </header>
+  <p id="reliability-add-reason" class="iv-rel-caption" role="status">Checking whether monitor setup is available…</p>
 
   <div id="reliability-message" class="iv-rel-notice" role="status" aria-live="polite">Loading your monitors…</div>
 
-  <div class="iv-rel-summary" aria-label="Current monitor summary">
-    <div><span class="iv-rel-label">Configured</span><strong id="reliability-total">—</strong><span id="reliability-active-note" class="iv-rel-caption">Waiting for settings</span></div>
-    <div><span class="iv-rel-label"><span class="iv-rel-dot" data-state="good" aria-hidden="true"></span> Passing</span><strong id="reliability-passing">—</strong><span class="iv-rel-caption">Latest conclusive checks</span></div>
-    <div><span class="iv-rel-label"><span class="iv-rel-dot" data-state="bad" aria-hidden="true"></span> Failing</span><strong id="reliability-failing">—</strong><span class="iv-rel-caption">Status or latency outside target</span></div>
-    <div><span class="iv-rel-label"><span class="iv-rel-dot" data-state="unknown" aria-hidden="true"></span> Unconfirmed</span><strong id="reliability-unknown">—</strong><span class="iv-rel-caption">Waiting, missing or stale</span></div>
-  </div>
+  <section class="iv-rel-fleet" aria-label="Endpoint coverage">
+    <div class="iv-pane-head"><div><h3>Endpoint coverage</h3><p id="reliability-active-note" class="iv-caption">Waiting for settings</p></div><span><strong id="reliability-total">—</strong> configured</span></div>
+    <div class="iv-rel-distribution" id="reliability-distribution" aria-hidden="true"></div>
+    <div class="iv-rel-legend"><span><i class="iv-rel-dot" data-state="good"></i><strong id="reliability-passing">—</strong> passing</span><span><i class="iv-rel-dot" data-state="bad"></i><strong id="reliability-failing">—</strong> failing</span><span><i class="iv-rel-dot" data-state="unknown"></i><strong id="reliability-unknown">—</strong> unconfirmed</span></div>
+  </section>
 
   <div class="iv-rel-toolbar">
     <div><h3>Your monitors <span id="reliability-count" class="iv-rel-count">— / 5</span></h3><p class="iv-rel-caption">Workspace-wide · One hosted check location</p></div>
@@ -66,11 +66,11 @@
 
   <footer class="iv-rel-footer">
     <span id="reliability-updated" class="iv-rel-caption">No observations loaded</span>
-    <details class="iv-rel-method"><summary>How checks, budgets and notifications work</summary><div>
-      <p>Checks come from one Infraveil-hosted location, not a multi-region monitoring network. Fleet selection does not change this workspace-wide scope. An observer outage produces gaps.</p>
-      <p>A good check meets your expected HTTP status and response-header latency limit. Error budgets use scheduled check slots, not customer traffic or a duration-based uptime SLA. Missing, interrupted and late checks stay unknown. At least ten mature slots are needed for a budget verdict.</p>
-      <p>Budgets are advisory: they never pause a release or stop an application. For deduplicated failure/recovery notifications, subscribe to Runtime signals in an enabled Edge Integration. This is not on-call paging.</p>
-      <p>Samples expire after 30 days. Saving changes starts a new series; deleting a monitor removes its check history, not any application data.</p>
+    <details class="iv-theme-advanced iv-rel-method"><summary><span>How checks, budgets and notifications work</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></summary><div class="iv-rel-method-body">
+      <p><strong>Checks.</strong> One Infraveil-hosted observer sends periodic GET requests to the public HTTPS endpoint you authorize. A good result matches the expected HTTP status and response-header latency limit. The check is workspace-wide, regardless of fleet selection. Observer outages leave measurement gaps.</p>
+      <p><strong>Budgets.</strong> The selected window counts scheduled check slots, not customer requests or minutes of uptime. Missing, interrupted and late slots are unknown; at least ten mature slots are needed for a verdict. An incomplete window is identified as such. The budget is advisory and never pauses a release or stops an application.</p>
+      <p><strong>Notifications.</strong> To receive deduplicated failure and recovery signals, subscribe to Runtime signals in an enabled Edge Integration. This does not provide on-call paging.</p>
+      <p>Samples expire after 30 days. Saving changes starts a new measurement series; deleting a monitor removes its check history, not application data.</p>
     </div></details>
   </footer>
 

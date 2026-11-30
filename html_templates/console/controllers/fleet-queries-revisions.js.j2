@@ -170,8 +170,26 @@
             command_receipts: receipts,
             inventory,
             resource_mode: "paged",
+            resource_page: true,
           };
         }
+
+        function fleetSurfacePayload(view) {
+          const kinds = FLEET_SURFACES[view], state = fleetSurfaceState.get(view);
+          if (!kinds || !state || state.loadedScopeGeneration !== (window.__ivFleetScopeGeneration || 0) || state.loadedAccessEpoch !== (dashboardAccess.epoch || 0) || state.loadedQueryRevision !== state.queryRevision ||
+              state.loadedResourceUrl !== fleetResourceUrl(view, kinds, state) ||
+              !kinds.every((kind) => Array.isArray(state.payloads[kind]?.items))) return null;
+          return fleetStatusSlice(state);
+        }
+        window.ivFleetSurfacePayload = fleetSurfacePayload;
+
+        function fleetSurfaceReadState(view) {
+          const state = fleetSurfaceState.get(view), context = state?.errorContext;
+          if (context && context.scopeGeneration === (window.__ivFleetScopeGeneration || 0) && context.accessEpoch === (dashboardAccess.epoch || 0) && context.queryRevision === state.queryRevision &&
+              context.resourceUrl === fleetResourceUrl(view, FLEET_SURFACES[view], state)) return "unavailable";
+          return fleetSurfacePayload(view) ? "current" : "loading";
+        }
+        window.ivFleetSurfaceReadState = fleetSurfaceReadState;
 
         function mergeOperationsFleetState(payload, view = getCurrentViewId()) {
           if (!payload || !["catalog", "status-page"].includes(view)) return payload;
@@ -222,32 +240,81 @@
           return tracked;
         }
 
+        const telemetryReadSources = new Map();
+        function setTelemetryReadState(view, failed, source = view === "security" ? "events" : "telemetry") {
+          if (!telemetryReadSources.has(view)) telemetryReadSources.set(view, new Map());
+          const sources = telemetryReadSources.get(view),
+            previous = sources.get(source),
+            scope = !failed
+              ? view === "security" && ["policy", "insights"].includes(source)
+                ? "this workspace" : window.getFleetScope?.()?.label || "Entire fleet"
+              : previous?.scope || "";
+          sources.set(source, { failed: !!failed, scope });
+          const unavailable = [...sources.entries()].filter(([, state]) => state.failed);
+          const root = document.getElementById(`view-${view}`);
+          if (!root) return;
+          let notice = root.querySelector("[data-telemetry-read-state]");
+          if (!notice && unavailable.length) {
+            notice = document.createElement("p");
+            notice.className = "iv-telemetry-scope-note";
+            notice.dataset.telemetryReadState = "unavailable";
+            notice.setAttribute("role", "status");
+            root.prepend(notice);
+          }
+          if (notice) {
+            notice.hidden = unavailable.length === 0;
+            notice.dataset.telemetryReadState = unavailable.length ? "unavailable" : "current";
+            const labels = { events: "Security activity", insights: "Security overview", policy: "Security policy", inventory: "Fleet inventory", telemetry: "Telemetry" };
+            notice.textContent = unavailable.length
+              ? "Refresh unavailable. " + unavailable.map(([key, state]) => {
+                  const label = labels[key] || "Telemetry";
+                  return state.scope ? `${label}: last received data for ${state.scope} may be stale.`
+                    : `${label}: current data is unknown.`;
+                }).join(" ")
+              : "";
+          }
+        }
+
         async function renderFleetTelemetrySurface(view, state) {
-          const explicitScope = [...(window.getFleetAgentScope?.() || [])].filter(Boolean).slice(0, 100),
+          const generation = window.__ivFleetScopeGeneration || 0,
+            queryRevision = state.queryRevision,
+            currentRead = () => generation === (window.__ivFleetScopeGeneration || 0) &&
+              queryRevision === state.queryRevision && getCurrentViewId() === view,
+            explicitScope = [...(window.getFleetAgentScope?.() || [])].filter(Boolean).slice(0, 100),
             ids = view === "app-logs"
               ? explicitScope
               : (state.payloads.agents?.items || []).map((item) => item.agent_id).filter(Boolean).slice(0, 50),
             query = ids.length ? `?agent_ids=${encodeURIComponent(ids.join(","))}` : "";
           state.agentQuery = query;
-          if (view === "app-logs") {
-            await fetchAppLogs(true);
-          } else if (view === "console") {
-            const payload = await fetchAPI(`/client/api/console${query}`, true);
-            payload && renderConsole(payload);
-          } else if (view === "network") {
-            const payload = await fetchAPI(`/client/api/network_logs${query}`, true);
-            payload && renderNetwork(payload);
-          } else if (view === "pipeline-logs") {
-            const payload = await fetchAPI(`/client/api/security/pipeline_logs${query}`, true);
-            _pipelineLogs = Array.isArray(payload?.logs) ? payload.logs : [];
+          if (view === "app-logs") return fetchAppLogs(true);
+          const endpoints = {
+            console: "/client/api/console",
+            network: "/client/api/network_logs",
+            "pipeline-logs": "/client/api/security/pipeline_logs",
+            security: "/client/api/security/events",
+          };
+          if (!endpoints[view]) return true;
+          const payload = await fetchAPI(endpoints[view], true);
+          if (!currentRead()) return false;
+          const rows = view === "security" ? payload?.events : payload?.logs;
+          if (!Array.isArray(rows)) {
+            setTelemetryReadState(view, true);
+            return false;
+          }
+          setTelemetryReadState(view, false);
+          if (view === "console") renderConsole(payload);
+          else if (view === "network") renderNetwork(payload);
+          else if (view === "pipeline-logs") {
+            window.ivRenderProtectionTotals?.(payload.overview,payload.scope_required);
+            _pipelineLogs = rows;
             renderPipelineLogs();
           } else if (view === "security") {
-            const payload = await fetchAPI(`/client/api/security/events${query}`, true);
-            _securityEvents = Array.isArray(payload?.events) ? payload.events : [];
+            _securityEvents = rows;
             window.__latestSecurityEvents = _securityEvents;
             renderSecurityEvents();
             renderTrafficChart();
           }
+          return true;
         }
 
         function renderFleetSurface(view, state) {
@@ -261,7 +328,7 @@
           });
           if (view === "deployments") {
             renderInfo({ ...(window.__latestInfoPayload || {}), agents, launcher_hosts: hosts, inventory: payload.inventory, resource_page: true });
-          } else if (view === "launcher") renderLauncherFleet(hosts, agents, payload.inventory);
+          } else if (view === "launcher") renderLauncherFleet(hosts, agents, payload.inventory, false);
           else if (view === "rollout") renderRolloutPlan(payload);
           else if (view === "capacity-audit") renderCapacityAudit(payload);
           else if (view === "runtime-evidence") renderRuntimeEvidence(payload);
@@ -284,21 +351,48 @@
           if (!FLEET_SURFACES[view]) return true;
           const state = fleetSurfaceViewState(view);
           if (state.loading) {
+            if (getCurrentViewId() === view && ["cache-queue", "process-supervisor", "gateway-routes"].includes(view) && !fleetSurfacePayload(view)) renderRuntimeSurfacePending(view);
             options.force && (state.refreshQueued = true);
             return state.promise || true;
           }
           state.loading = true;
+          state.errorContext = null;
+          if (getCurrentViewId() === view && ["cache-queue", "process-supervisor", "gateway-routes"].includes(view) && !fleetSurfacePayload(view)) renderRuntimeSurfacePending(view);
           const toolbar = ensureFleetSurfaceToolbar(view);
           toolbar && (toolbar.dataset.loading = "true");
           const request = (async () => {
             do {
               state.refreshQueued = false;
-              const queryRevision = state.queryRevision;
-              const response = await freshFetch(fleetResourceUrl(view, FLEET_SURFACES[view], state));
-              if (!response.ok) throw new Error("Fleet query failed");
-              const payload = await response.json();
+              const queryRevision = state.queryRevision,
+                scopeGeneration = window.__ivFleetScopeGeneration || 0,
+                accessEpoch = dashboardAccess.epoch || 0,
+                resourceUrl = fleetResourceUrl(view, FLEET_SURFACES[view], state);
+              state.activeRequest = { scopeGeneration, accessEpoch, queryRevision, resourceUrl };
+              let response, payload;
+              try {
+                response = await freshFetch(resourceUrl);
+                if (!response.ok) throw new Error("Fleet query failed");
+                payload = await response.json();
+              } catch (error) {
+                if (scopeGeneration !== (window.__ivFleetScopeGeneration || 0) || accessEpoch !== (dashboardAccess.epoch || 0) || queryRevision !== state.queryRevision || state.refreshQueued) {
+                  if (state.refreshQueued) continue;
+                  return false;
+                }
+                throw error;
+              }
+              if (scopeGeneration !== (window.__ivFleetScopeGeneration || 0) || accessEpoch !== (dashboardAccess.epoch || 0)) {
+                if (state.refreshQueued) continue;
+                return false;
+              }
               if (state.refreshQueued || queryRevision !== state.queryRevision) continue;
-              state.payloads = payload.resources || {};
+              if (!FLEET_SURFACES[view].every((kind) => Array.isArray(payload?.resources?.[kind]?.items))) throw new Error("Invalid fleet resource response");
+              state.payloads = payload.resources;
+              state.loadedScopeGeneration = scopeGeneration;
+              state.loadedAccessEpoch = accessEpoch;
+              state.loadedQueryRevision = queryRevision;
+              state.loadedResourceUrl = resourceUrl;
+              state.errorContext = null;
+              setTelemetryReadState(view, false, "inventory");
               getCurrentViewId() === view && renderFleetSurface(view, state);
             } while (state.refreshQueued);
             return true;
@@ -307,6 +401,13 @@
           try {
             return await request;
           } catch (error) {
+            const context = state.activeRequest;
+            if (context?.scopeGeneration === (window.__ivFleetScopeGeneration || 0) && context.accessEpoch === (dashboardAccess.epoch || 0) && context.queryRevision === state.queryRevision &&
+                context.resourceUrl === fleetResourceUrl(view, FLEET_SURFACES[view], state)) {
+              state.errorContext = context;
+              setTelemetryReadState(view, true, "inventory");
+              if (getCurrentViewId() === view && ["cache-queue", "process-supervisor", "gateway-routes"].includes(view) && !fleetSurfacePayload(view)) renderRuntimeSurfacePending(view);
+            }
             console.error(error);
             showToast("Fleet query failed", "error");
             return false;
@@ -319,7 +420,23 @@
           }
         }
 
-        window.ivMacroAgentQuery = (view = getCurrentViewId()) => fleetSurfaceViewState(view).agentQuery || "";
+        function gatewayObservationQuery(search = "") {
+          const scope = window.getFleetScope?.();
+          if (!scope) return search;
+          const params = new URLSearchParams(search);
+          params.delete("agent_id");
+          params.delete("agent_ids");
+          params.set("scope_kind", scope.kind);
+          params.set("scope_id", scope.id || "");
+          params.set("scope_ids", (scope.ids || []).join(","));
+          params.set("scope_host_ids", (scope.hostIds || []).join(","));
+          params.set("scope_selection_type", scope.selectionType || "agent");
+          return "?" + params;
+        }
+        window.ivMacroAgentQuery = (view = getCurrentViewId()) => {
+          const page = fleetSurfaceViewState(view).agentQuery || "";
+          return view === "security" || view === "pipeline-logs" ? gatewayObservationQuery(page) : page;
+        };
         window.applyGlobalFleetScope = () => {
           fleetSurfaceState.forEach((state) => {
             state.page = 1;
@@ -411,6 +528,7 @@
           pendingDashboardSections.size && scheduleDashboardDrain(0);
         }
         function scheduleDashboardRevisionPoll(delay) {
+          if(window.ivWorkspace && (!window.ivWorkspace.allowed('workspace.read') || window.ivWorkspace.stale))return;
           dashboardPollingInterval && clearTimeout(dashboardPollingInterval);
           dashboardPollingInterval = null;
           if (dashboardAccess.paused) return;
@@ -468,6 +586,7 @@
           }
         }
         function startDashboardPolling() {
+          if(window.ivWorkspace && (!window.ivWorkspace.allowed('workspace.read') || window.ivWorkspace.stale))return;
           dashboardPollingInterval && clearTimeout(dashboardPollingInterval);
           scheduleDashboardRevisionPoll(0);
         }
@@ -479,6 +598,12 @@
           return `${e}${t}_ts=${Date.now()}`;
         }
         async function freshFetch(e, t = {}) {
+          if(String(e).split("?")[0]==="/client/api/internal_network_logs" && window.ivDesk){
+            const url=new URL(e,location.origin);
+            for(const [key,value] of window.ivDesk.sourceParams("internal-network"))if(key!=="source_page")url.searchParams.set(key,value);
+            e=url.pathname+"?"+url.searchParams;
+          }
+
           const n = { ...t, cache: "no-store" },
             o = new Headers(n.headers || {}),
             r = new AbortController(),
@@ -493,17 +618,16 @@
             fetch(freshUrl(e), n).finally(() => clearTimeout(s))
           );
         }
-        async function fetchAPI(e, t = !1) {
+        async function fetchAPI(e, t = !1, options = {}) {
           const scopeGeneration = window.__ivFleetScopeGeneration || 0;
-          const selectedScope = window.getFleetScope?.();
-          const telemetryPaths = ["/client/api/console", "/client/api/network_logs", "/client/api/security/events", "/client/api/security/pipeline_logs"];
-          if (selectedScope && selectedScope.kind !== "fleet" && telemetryPaths.includes(String(e).split("?")[0])) {
-            const ids = [...(window.getFleetAgentScope?.() || [])];
-            if (!ids.length) return { logs: [], events: [], overview: { available: true, pressure: "No workloads selected", requests: 0, denied: 0, buckets: [] } };
-            const parts = String(e).split("?"), query = new URLSearchParams(parts[1] || "");
-            if (!query.has("agent_ids") && !query.has("agent_id")) query.set("agent_ids", ids.slice(0, 50).join(","));
-            e = parts[0] + "?" + query.toString();
-            window.ivSetTelemetryScopeNotice?.(getCurrentViewId(), 50, ids.length);
+          const rawPath=String(e).split("?")[0];
+          const sourceView={"/client/api/console":"console","/client/api/network_logs":"network"}[rawPath];
+          if(sourceView && !String(e).includes("agent_id=")){
+            const query=window.ivDesk?.sourceParams(sourceView) || new URLSearchParams();
+            e=rawPath+"?"+query;
+          }
+          if (["/client/api/security/events","/client/api/security/pipeline_logs"].includes(rawPath)) {
+            e = rawPath + gatewayObservationQuery(String(e).slice(rawPath.length));
           }
           try {
             const started = performance.now();
@@ -520,14 +644,18 @@
             const n = await freshFetch(e);
             if ([401, 403, 402, 423].includes(n.status)) {
               if (!t) console.warn(`Access denied to ${e}`);
-              if (n.status === 401 || n.status === 403) redirectToLoginOnSessionExpiry();
-              else pauseDashboardForAccess(n.status);
+              if (await dashboardLocalReadDenial(n, String(e).split("?")[0])) return null;
+              pauseDashboardForAccess(n.status);
               return null;
             }
             if (!n.ok) return null;
-            const data = await n.json();
+            const rawJSON = options.rawJSON === true;
+            if (rawJSON && !/^application\/(?:json|[a-z0-9!#$&^_.+-]+\+json)$/i.test(String(n.headers.get("Content-Type") || "").split(";")[0].trim())) return null;
+            const data = await (rawJSON ? n.clone() : n).json();
+            const blob = rawJSON ? await n.blob() : null;
             if (scopeGeneration !== (window.__ivFleetScopeGeneration || 0)) return null;
-            if (String(e).split("?")[0] === "/client/api/security/events") { window.__ivSecurityOverview = data.overview || null; window.ivRenderSecurityOverview?.(data.overview); }
+            if(sourceView && data.source_page)window.ivDesk?.sourcePage(sourceView,data.source_page);
+            if (["/client/api/security/events","/client/api/security/pipeline_logs"].includes(String(e).split("?")[0])) { window.__ivSecurityOverview = data.overview || null; window.ivRenderSecurityOverview?.(data.overview); window.ivRenderProtectionTotals?.(data.overview,data.scope_required); }
             if (String(e).split("?")[0] === "/client/api/status") {
               const serverNow = Date.parse(n.headers.get("Date")) / 1000;
               const ageHeader = n.headers.get("Age");
@@ -541,26 +669,9 @@
                 } }));
               }
             }
-            return data;
+            return rawJSON ? { data, blob } : data;
           } catch (e) {
             return null;
           }
         }
-        window.fetch = function (e, t = {}) {
-          try {
-            const n = "string" == typeof e ? e : e?.url || "",
-              o = new Headers(
-                t?.headers || ("string" != typeof e ? e.headers : void 0) || {},
-              );
-            return (
-              _activeActionPin &&
-                n.includes("/client/api/") &&
-                !o.has("X-Account-Pin") &&
-                o.set("X-Account-Pin", _activeActionPin),
-              t && "object" == typeof t && (t = { ...t, headers: o }),
-              dashboardFetch(e, t)
-            );
-          } catch (n) {
-            return Promise.reject(n);
-          }
-        };
+{% include "identity/approved-fetch.js.j2" %}

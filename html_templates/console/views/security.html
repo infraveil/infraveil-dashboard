@@ -20,17 +20,14 @@
                   >
                     Policy target
                   </div>
-                  <select
-                    id="sec-scope-select"
-                    aria-label="Security policy target"
-                    title="Policy edits apply to this target. Activity follows the fleet selection in the top bar."
-                    onchange="onSecurityScopeChange()"
-                    class="ink-input rounded-lg px-3 py-2 text-xs font-bold w-48"
-                  >
-                    <option value="global">All apps — workspace policy</option>
-                  </select>
+                  <details id="policy-target-picker"><summary>Edit policy for Entire workspace</summary>
+                    <button type="button" id="policy-target-all" class="iv-button">Use the workspace policy</button>
+                    <label for="policy-target-search">Find a workload override</label><input id="policy-target-search" class="ink-input" type="search" autocomplete="off">
+                    <p id="policy-target-status" role="status"></p><div id="policy-target-results"></div>
+                    <nav aria-label="Policy targets"><button type="button" class="iv-button" id="policy-target-prev">Previous</button><button type="button" class="iv-button" id="policy-target-next">Next</button></nav>
+                  </details><select id="sec-scope-select" hidden aria-label="Selected policy edit target" onchange="reloadSecurityTarget()"><option value="global">Entire workspace</option></select>
                 </div>
-                <div
+                <fieldset disabled data-policy-editor aria-label="Policy inheritance"
                   id="sec-inherit-toggle-wrap"
                   class="hidden flex items-center gap-2"
                 >
@@ -50,9 +47,21 @@
                       class="toggle-track"
                     ></span
                   ></label>
-                </div>
+                </fieldset>
+                <span id="policy-editor-status" class="iv-caption" role="status">Loading the selected policy…</span>
+                <button id="policy-editor-retry" type="button" class="iv-button" hidden onclick="fetchSecuritySettings()">Retry policy load</button>
               </div>
             </div>
+            <details id="gateway-groups" class="protection-composer waf-editor">
+              <summary>Shared protection policies</summary>
+              <p class="iv-caption">Assign saved settings to many workloads or launcher hosts. A workload group takes precedence over a host group. Individual workload overrides have highest priority.</p>
+              <label>Saved group<select id="gg-groups"><option value="">New group</option></select></label>
+              <div class="waf-form-grid"><label>Group name<input id="gg-name" maxlength="100" disabled></label><label>Assign to<select id="gg-kind" disabled><option value="hosts">Launcher hosts and their workloads</option><option value="agents">Workloads</option></select></label></div>
+              <fieldset><legend>Copy from the saved edit target</legend><div class="check-list"><label><input type="checkbox" value="waf" checked> Firewall</label><label><input type="checkbox" value="rate"> Rate limits</label><label><input type="checkbox" value="geo"> Country rules</label><label><input type="checkbox" value="decoy"> Honeypots</label></div></fieldset>
+              <section id="gg-targets" class="pipeline-target-browser"></section>
+              <div class="iv-tour-actions"><button type="button" class="iv-button" id="gg-preview" disabled>Review targets</button><button type="button" class="iv-button" id="gg-remove" disabled hidden>Review removal</button><button type="button" class="iv-button primary" id="gg-apply" disabled>Approve group change</button><button type="button" class="iv-button" id="gg-reload">Reload groups</button></div>
+              <div id="gg-status" class="break-words" role="status" aria-atomic="true"></div>
+            </details>
             <div class="acrylic-panel rounded-2xl overflow-hidden mb-6">
               <div
                 class="flex border-b"
@@ -137,6 +146,31 @@
               </div>
             </div>
             <div id="sec-panel-overview" class="sec-panel space-y-6">
+              <section class="protection-composer gateway-assessment" id="gateway-assessment" aria-labelledby="ga-heading">
+                <header class="iv-pane-head"><div><h2 id="ga-heading">Gateway threat assessment</h2><p id="ga-scope" class="iv-caption"></p></div><button type="button" id="ga-refresh" class="iv-button">Refresh</button></header>
+                <details id="ga-explore"><summary>Explore workspace, server or workload</summary><button type="button" id="ga-entire" class="iv-button">Show entire workspace</button>
+                  <label>Inspect <select id="ga-kind" class="ink-input"><option value="agents">Workloads</option><option value="hosts">Launcher hosts</option></select></label>
+                  <section id="ga-picker" class="pipeline-target-browser"></section></details>
+                <nav class="ga-window" aria-label="Assessment time window"><button type="button" class="iv-button" id="ga-earlier">Earlier 5 minutes</button>
+                  <button type="button" class="iv-button" id="ga-later" hidden>Later 5 minutes</button><button type="button" class="iv-button" id="ga-latest" hidden>Return to latest</button></nav>
+                <p id="ga-status" role="status">Waiting for gateway reports.</p>
+                <div id="ga-results" hidden>
+                  <div class="ga-summary">
+                    <div><h3>Investigation priority</h3><strong id="ga-score"></strong><meter id="ga-meter" min="0" max="100" low="35" high="70" optimum="0" aria-label="Investigation priority out of 100"></meter><span id="ga-coverage"></span></div>
+                    <div><h3>Last five closed minutes</h3><div id="ga-timeline" role="group" aria-label="Completed requests by minute"></div><p id="ga-point" class="iv-caption"></p></div>
+                  </div>
+                  <div id="ga-findings" aria-label="Current findings"></div>
+                  <details id="ga-explanation"><summary>What contributed to the score?</summary><div id="ga-drivers"></div><p id="ga-baseline" class="iv-caption"></p><p class="iv-caption">The assessment allows one minute for reports to arrive. Priority summarizes rule activity, spread, persistence, traffic growth and service effects. The evidence can flag a traffic surge or distributed pressure. Confirm cause and user impact separately.</p></details>
+                  <section class="ga-inventory"><header class="iv-pane-head"><h3>Contributing workloads</h3><label>Find a workload or server<input id="ga-search" class="ink-input" type="search" autocomplete="off"></label></header>
+                    <div id="ga-families" class="ga-families" role="group" aria-label="Filter contributing workloads by signal"></div><p id="ga-rules" class="iv-caption"></p>
+                    <ol id="ga-contributors"></ol><nav aria-label="Contributing workload pages"><button type="button" id="ga-prev" class="iv-button">Previous</button><span id="ga-page"></span><button type="button" id="ga-next" class="iv-button">Next</button></nav>
+                  </section>
+                </div>
+              </section>
+              <section class="protection-composer"><header><h2>Traffic &amp; protection</h2><p id="protection-scope-title">Workspace gateway activity</p></header><div class="policy-flow"><span>Incoming request</span><b aria-hidden="true">→</b><span>Managed gateway policy</span><b aria-hidden="true">→</b><span>Application route</span></div>
+              <details><summary>Evidence sources</summary><p>Totals use received gateway observations. Unreported minutes are marked as gaps. Rule points belong to individual gateway matches. Decoy and WAF signals supply points; a configured policy can score the request and compare its total with a threshold. Establish service impact using application health and external checks.</p><p>Host history follows the assignment at receipt. Earlier records without a recorded host remain available by workload or workspace.</p></details>
+              <button type="button" id="protection-archive" class="btn-secondary" hidden>Read retained workload events</button><ol id="protection-archive-rows"></ol></section>
+
               <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div class="acrylic-panel p-5 rounded-2xl">
                   <div
@@ -152,13 +186,7 @@
                   >
                     Awaiting report
                   </div>
-                  <div class="w-full h-1.5 rounded-full mt-3 bg-gray-800">
-                    <div
-                      id="sec-threat-bar"
-                      class="h-1.5 rounded-full bg-emerald-500 transition-all"
-                      style="width: 15%"
-                    ></div>
-                  </div>
+                  <label class="protection-coverage"><span id="protection-coverage">Waiting for receipt coverage</span><meter id="sec-threat-bar" min="0" max="15" hidden></meter></label>
                   <div
                     class="text-[10px] mt-2"
                     style="color: var(--text-subtle)"
@@ -237,34 +265,17 @@
                     >
                       Requests · last 15 minutes
                     </div>
-                    <div
-                      class="flex gap-3 text-[9px] uppercase tracking-widest font-mono-cli"
-                    >
-                      <span class="flex items-center gap-1.5"
-                        ><span class="w-2 h-2 rounded-full bg-blue-500"></span
-                        ><span style="color: var(--text-muted)"
-                          >Observed</span
-                        ></span
-                      >
-                      <span class="flex items-center gap-1.5"
-                        ><span class="w-2 h-2 rounded-full bg-red-500"></span
-                        ><span style="color: var(--text-muted)"
-                          >Blocked</span
-                        ></span
-                      >
-                      <span class="flex items-center gap-1.5"
-                        ><span class="w-2 h-2 rounded-full bg-amber-500"></span
-                        ><span style="color: var(--text-muted)"
-                          >Flagged</span
-                        ></span
-                      >
-                    </div>
-                  </div>
-                  <div
-                    id="sec-traffic-chart"
-                    class="h-44 flex items-end gap-[3px] w-full border-b pb-1"
+                    <div class="protection-key"><span>Allowed</span><span>Rate limited</span><span>Blocked</span><span>Decoy</span><span>Unknown</span></div></div>
+<div
+                    aria-label="Gateway outcomes by minute" id="sec-traffic-chart"
+                    class="protection-chart"
                     style="border-color: var(--table-border)"
-                  ></div>
+                  ></div><p id="protection-bucket-detail" aria-live="polite">Select a minute to inspect its outcomes.</p>
+<section id="gateway-minute-evidence" class="iv-pane" hidden aria-labelledby="minute-records-heading">
+ <div class="iv-pane-head"><h3 id="minute-records-heading">Security records for this minute</h3><button type="button" id="minute-records-close" class="iv-button">Close records</button></div>
+ <p id="minute-records-status" role="status" class="iv-caption"></p><ol id="minute-records-list"></ol>
+ <button type="button" id="minute-records-more" class="iv-button" hidden>Older records in this minute</button>
+</section>
                   <div
                     class="flex justify-between text-[9px] uppercase tracking-widest mt-2 font-mono-cli"
                     style="color: var(--text-subtle)"
@@ -277,14 +288,14 @@
                     class="text-[10px] uppercase tracking-widest font-bold mb-4"
                     style="color: var(--text-subtle)"
                   >
-                    Top Threat Sources
+                    Workloads with gateway events
                   </div>
                   <div id="sec-top-threats" class="space-y-3">
                     <div
                       class="text-xs text-center py-6"
                       style="color: var(--text-subtle)"
                     >
-                      No threats detected
+                      Awaiting gateway events
                     </div>
                   </div>
                 </div>
@@ -294,10 +305,10 @@
                   class="text-[10px] uppercase tracking-widest font-bold mb-1"
                   style="color: var(--text-subtle)"
                 >
-                  Attack Pattern Classification
+                  Observed gateway events
                 </div>
                 <div class="text-xs mb-4" style="color: var(--text-muted)">
-                  Detected attack attempts grouped by technique.
+                  Event counts from the selected scope over the last 15 minutes.
                 </div>
                 <div
                   id="sec-attack-patterns"
@@ -312,16 +323,14 @@
                   >
                     <div
                       class="text-xl font-mono-cli text-red-400"
-                      id="sec-pat-bruteforce"
+                      id="sec-pat-bruteforce" data-observed-type="ratelimit,rate_limit"
                     >
                       0
                     </div>
                     <div
                       class="text-[9px] uppercase tracking-widest mt-1"
                       style="color: var(--text-subtle)"
-                    >
-                      Brute Force
-                    </div>
+                    >Rate limits</div>
                   </div>
                   <div
                     class="p-3 rounded-xl text-center"
@@ -332,16 +341,14 @@
                   >
                     <div
                       class="text-xl font-mono-cli text-amber-400"
-                      id="sec-pat-scanning"
+                      id="sec-pat-scanning" data-observed-type="honeypot"
                     >
                       0
                     </div>
                     <div
                       class="text-[9px] uppercase tracking-widest mt-1"
                       style="color: var(--text-subtle)"
-                    >
-                      Port Scanning
-                    </div>
+                    >Decoy hits</div>
                   </div>
                   <div
                     class="p-3 rounded-xl text-center"
@@ -352,16 +359,14 @@
                   >
                     <div
                       class="text-xl font-mono-cli text-purple-400"
-                      id="sec-pat-injection"
+                      id="sec-pat-injection" data-observed-type="waf"
                     >
                       0
                     </div>
                     <div
                       class="text-[9px] uppercase tracking-widest mt-1"
                       style="color: var(--text-subtle)"
-                    >
-                      Injection
-                    </div>
+                    >Firewall events</div>
                   </div>
                   <div
                     class="p-3 rounded-xl text-center"
@@ -372,16 +377,14 @@
                   >
                     <div
                       class="text-xl font-mono-cli text-cyan-400"
-                      id="sec-pat-ddos"
+                      id="sec-pat-ddos" data-observed-type="auto_block"
                     >
                       0
                     </div>
                     <div
                       class="text-[9px] uppercase tracking-widest mt-1"
                       style="color: var(--text-subtle)"
-                    >
-                      DDoS / Flood
-                    </div>
+                    >Source auto-blocks</div>
                   </div>
                   <div
                     class="p-3 rounded-xl text-center"
@@ -392,21 +395,19 @@
                   >
                     <div
                       class="text-xl font-mono-cli text-orange-400"
-                      id="sec-pat-enumeration"
+                      id="sec-pat-enumeration" data-observed-type="policy"
                     >
                       0
                     </div>
                     <div
                       class="text-[9px] uppercase tracking-widest mt-1"
                       style="color: var(--text-subtle)"
-                    >
-                      Enumeration
-                    </div>
+                    >Policy signals</div>
                   </div>
                 </div>
               </div>
             </div>
-            <div id="sec-panel-ratelimit" class="sec-panel hidden space-y-6">
+            <fieldset disabled data-policy-editor aria-label="Rate limit policy" id="sec-panel-ratelimit" class="sec-panel hidden space-y-6 min-w-0">
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div class="acrylic-panel p-6 rounded-2xl space-y-6">
                   <div
@@ -559,6 +560,7 @@
                       <div>
                         <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)">Bypass IPs / CIDRs</label>
                         <textarea id="sec-rl-bypass-ips" rows="2" class="ink-input w-full rounded-lg px-3 py-2.5 text-xs font-mono-cli" placeholder="127.0.0.1&#10;10.0.0.0/8"></textarea>
+                          <p id="sec-rate-summary" class="iv-caption"></p>
                       </div>
                     </div>
                   </div>
@@ -664,7 +666,7 @@
                   Policy
                 </button>
               </div>
-            </div>
+            </fieldset>
             <div id="sec-panel-firewall" class="sec-panel hidden space-y-6">
               <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-2">
                 <div class="acrylic-panel p-5 rounded-2xl">
@@ -710,7 +712,7 @@
                   </div>
                 </div>
               </div>
-              <div class="acrylic-panel rounded-lg overflow-hidden">
+              <fieldset disabled data-policy-editor aria-label="Web application firewall policy" class="acrylic-panel rounded-lg overflow-hidden min-w-0">
                 <div class="p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-4" style="border-color: var(--table-border)">
                   <div>
                     <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Web Application Firewall</div>
@@ -766,6 +768,46 @@
                       <input id="sec-waf-decode-rounds" type="number" min="0" max="3" value="2" class="ink-input w-full rounded-lg px-3 py-2.5 text-sm font-mono-cli" />
                     </div>
                   </div>
+                  <section class="protection-composer waf-editor" aria-labelledby="waf-path-heading">
+                    <h3 id="waf-path-heading">Custom firewall rules</h3>
+                    <p class="iv-caption" id="waf-rollout" role="status"></p>
+                    <label>Find a configured rule<input id="waf-rule-search" type="search" autocomplete="off"></label>
+                    <ul id="waf-rule-list" aria-label="Custom firewall rules"></ul>
+                    <button type="button" id="waf-more-rules" class="iv-button" hidden>Show more rules</button>
+                    <fieldset><legend id="waf-rule-title">Add a rule</legend>
+                      <div class="waf-form-grid">
+                        <label>Rule name<input id="waf-path-name" maxlength="120" placeholder="Checkout requests"></label>
+                        <label>Inspect<select id="waf-rule-target"></select></label>
+                        <label>Match<select id="waf-rule-operator"></select></label>
+                        <label id="waf-value-field">Match value<input id="waf-path-prefix" maxlength="1024" placeholder="/api/checkout"></label>
+                        <label>When it matches<select id="waf-path-action"><option value="log">Record the match</option><option value="score">Add rule points</option><option value="block">Block the request</option><option value="rate_limit">Rate limit</option><option value="allow">Allow at WAF evaluation</option></select></label>
+                        <label id="waf-path-score-field" hidden>Rule points<input id="waf-path-score" type="number" min="0" max="100" value="20"></label>
+                      </div>
+                      <fieldset id="waf-rate-fields" hidden><legend>Rate budget per gateway</legend><div class="waf-form-grid">
+                        <label>Budget model<select id="waf-rate-algorithm"><option value="token_bucket">Smooth refill with burst</option><option value="fixed_window">Fixed window</option></select></label>
+                        <label>Requests<input id="waf-rate-requests" type="number" min="1" max="100000" value="60"></label><label>Over seconds<input id="waf-rate-seconds" type="number" min="1" max="3600" value="60"></label>
+                        <label id="waf-burst-field">Initial burst<input id="waf-rate-burst" type="number" min="1" max="100000" value="10"></label>
+                        <label>Share the budget across<select id="waf-rate-scope"><option value="ip">One client address</option><option value="ip_path">One client and path</option><option value="global">All clients on this gateway</option></select></label>
+                      </div><p id="waf-rate-preview" class="iv-caption"></p></fieldset>
+                      <details><summary>Methods, priority and normalization</summary>
+                        <div class="waf-form-grid"><label>HTTP methods (optional)<input id="waf-rule-methods" placeholder="GET, POST"></label><label>Priority<input id="waf-rule-priority" min="1" max="100000" type="number"></label>
+                        <label>Category<input id="waf-rule-category" maxlength="80" value="custom"></label><label>Severity<select id="waf-rule-severity"><option>info</option><option>low</option><option selected>medium</option><option>high</option><option>critical</option></select></label></div>
+                        <label>Normalization step<select id="waf-transform"></select></label><button type="button" class="iv-button" id="waf-add-transform">Append step</button><ol id="waf-transforms"></ol>
+                        <label>Operator note<input id="waf-rule-note" maxlength="500"></label>
+                      </details>
+                      <div class="check-list"><label><input id="waf-rule-enabled" type="checkbox" checked> Rule enabled when policy is saved</label></div>
+                      <button type="button" id="waf-add-path" class="iv-button">Add to policy draft</button> <button type="button" id="waf-cancel-rule" hidden class="iv-button">Cancel edit</button>
+                    </fieldset>
+                    <output id="waf-path-feedback" aria-live="polite"></output>
+                    <button type="button" class="iv-button" id="waf-reload-policy">Reload saved policy</button>
+                    <details><summary>Rule exclusions</summary><ul id="waf-exclusions-list"></ul>
+                      <label>Rule identifiers<input id="waf-ex-rule-ids" list="waf-known-ids" placeholder="Choose or enter rule IDs separated by commas"><datalist id="waf-known-ids"></datalist></label>
+                      <div class="waf-form-grid"><label>Path prefix<input id="waf-ex-path" placeholder="/api/checkout"></label><label>Methods (optional)<input id="waf-ex-methods" placeholder="POST"></label>
+                        <label>Expiry (optional, local time)<input id="waf-ex-until" type="datetime-local"></label><label>Owner<input id="waf-ex-owner" maxlength="120"></label></div>
+                      <label>Reason<input id="waf-ex-note" maxlength="500"></label><button type="button" class="iv-button" id="waf-add-exclusion">Add exclusion to draft</button> <button type="button" class="iv-button" id="waf-cancel-exclusion" hidden>Cancel exclusion edit</button>
+                    </details>
+                  </section>
+                  <details class="waf-advanced"><summary>Advanced rules and exclusions</summary>
                   <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
                     <div>
                       <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)">Custom Rules</label>
@@ -776,6 +818,7 @@
                       <textarea id="sec-waf-exclusions" rows="9" spellcheck="false" class="ink-input w-full rounded-lg px-3 py-2.5 text-xs font-mono-cli custom-scroll" placeholder='[{"rule_ids":["managed-rule-id"],"path_prefix":"/trusted-callback","methods":["POST"]}]'></textarea>
                     </div>
                   </div>
+                  </details>
                   <div>
                     <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)">Control-Plane Exempt Paths</label>
                     <textarea id="sec-waf-control-paths" rows="2" class="ink-input w-full rounded-lg px-3 py-2.5 text-xs font-mono-cli" placeholder="/agent/heartbeat"></textarea>
@@ -784,7 +827,7 @@
                     <button onclick="saveSecuritySettings()" class="btn-primary px-6 py-2.5 rounded-lg text-xs font-bold uppercase tracking-widest flex items-center gap-2"><i data-lucide="save" class="w-4 h-4"></i> Save WAF Policy</button>
                   </div>
                 </div>
-              </div>
+              </fieldset>
               <div class="acrylic-panel rounded-2xl overflow-hidden">
                 <div
                   class="p-5 border-b flex items-center justify-between"
@@ -902,7 +945,7 @@
             </div>
             <div id="sec-panel-geo" class="sec-panel hidden space-y-6">
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div class="acrylic-panel p-6 rounded-2xl space-y-5">
+                <fieldset disabled data-policy-editor aria-label="Geography policy" class="acrylic-panel p-6 rounded-2xl space-y-5 min-w-0">
                   <div
                     class="flex items-center justify-between border-b pb-4"
                     style="border-color: var(--table-border)"
@@ -969,7 +1012,7 @@
                   >
                     <i data-lucide="save" class="w-4 h-4"></i> Save Geo Policy
                   </button>
-                </div>
+                </fieldset>
                 <div class="space-y-6">
                   <div class="acrylic-panel p-6 rounded-2xl">
                     <div
@@ -1011,7 +1054,7 @@
             </div>
             <div id="sec-panel-honeypot" class="sec-panel hidden space-y-6">
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div class="acrylic-panel p-6 rounded-2xl space-y-5">
+                <fieldset disabled data-policy-editor aria-label="Honeypot policy" class="acrylic-panel p-6 rounded-2xl space-y-5 min-w-0">
                   <div
                     class="flex items-center justify-between border-b pb-4"
                     style="border-color: var(--table-border)"
@@ -1266,7 +1309,7 @@
                     <i data-lucide="save" class="w-4 h-4"></i> Save Honeypot
                     Config
                   </button>
-                </div>
+                </fieldset>
                 <div class="space-y-6">
                   <div class="acrylic-panel p-6 rounded-2xl">
                     <div

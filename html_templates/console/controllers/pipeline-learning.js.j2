@@ -44,7 +44,7 @@
           o.innerHTML = n
             .map((e) => {
               const n = s.has(e);
-              return `<button type="button" onclick="toggleLearningValue('${t}', '${e.replace(/'/g, "\\'")}')" class="px-2.5 py-1.5 rounded-lg text-[10px] font-mono-cli border transition-colors ${n ? "text-blue-300" : "text-gray-400"}" style="border-color:${n ? "rgba(59,130,246,0.35)" : "var(--table-border)"};background:${n ? "rgba(59,130,246,0.12)" : "var(--nav-hover)"}">${e}</button>`;
+              return `<button type="button" data-field="${escapeHtml(t)}" data-value="${escapeHtml(e)}" onclick="toggleLearningValue(this.dataset.field, this.dataset.value)" class="px-2.5 py-1.5 rounded-lg text-[10px] font-mono-cli border transition-colors ${n ? "text-blue-300" : "text-gray-400"}" style="border-color:${n ? "rgba(59,130,246,0.35)" : "var(--table-border)"};background:${n ? "rgba(59,130,246,0.12)" : "var(--nav-hover)"}">${escapeHtml(e)}</button>`;
             })
             .join("");
         }
@@ -396,6 +396,7 @@
               )
             );
           const i = _securityInsights.summary || {},
+            summaryCount = value => Number.isSafeInteger(value) && value >= 0 ? value : "—",
             l = 0 === r && 0 === s && 0 === a;
           (t &&
             (t.innerHTML = !appliedKnown
@@ -407,26 +408,26 @@
                 _renderMetricCard(
                   "activity",
                   "Requests Seen",
-                  i.network_events || 0,
-                  "captured from live traffic",
+                  summaryCount(i.network_events),
+                  "retained request reports",
                 ),
                 _renderMetricCard(
                   "shield",
-                  "Security Hits",
-                  i.security_events || 0,
-                  "blocks, traps, limits",
+                  "Security Events",
+                  summaryCount(i.security_events),
+                  "separate security event reports",
                 ),
                 _renderMetricCard(
                   "bug",
                   "Trap Hits",
-                  i.trap_requests || 0,
-                  "requests matched trap routes",
+                  summaryCount(i.trap_requests),
+                  "reported deception or honeypot outcomes",
                 ),
                 _renderMetricCard(
                   "layers-3",
                   "Pipeline Stacks",
-                  (i.pipeline && i.pipeline.stack_count) || 1,
-                  "stacks executing",
+                  summaryCount(i.pipeline?.stack_count),
+                  "configured stacks",
                 ),
               ].join("")));
           const c = [
@@ -464,9 +465,9 @@
                           : "rgba(59,130,246,0.25)",
                       n = e.tool || "suggestion",
                       o = e.suggested_stage
-                        ? `<button onclick="applySuggestedStage('${e.suggested_stage}')" class="btn-secondary px-2.5 py-1.5 rounded text-[9px] font-bold uppercase tracking-widest">Add</button>`
+                        ? `<button data-stage="${escapeHtml(e.suggested_stage)}" onclick="applySuggestedStage(this.dataset.stage)" class="btn-secondary px-2.5 py-1.5 rounded text-[9px] font-bold uppercase tracking-widest">Add</button>`
                         : "";
-                    return `<div class="rounded-xl border p-4 space-y-3" style="border-color:${t}; background: var(--nav-hover)">\n                        <div class="flex items-start justify-between gap-3">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold text-blue-300">${n}</div>\n                                <div class="text-sm mt-1" style="color: var(--text-main)">${e.title}</div>\n                            </div>\n                            ${o}\n                        </div>\n                        <div class="text-xs" style="color: var(--text-muted)">${e.detail}</div>\n                    </div>`;
+                    return `<div class="rounded-xl border p-4 space-y-3" style="border-color:${t}; background: var(--nav-hover)">\n                        <div class="flex items-start justify-between gap-3">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold text-blue-300">${escapeHtml(n)}</div>\n                                <div class="text-sm mt-1" style="color: var(--text-main)">${escapeHtml(e.title)}</div>\n                            </div>\n                            ${o}\n                        </div>\n                        <div class="text-xs" style="color: var(--text-muted)">${escapeHtml(e.detail)}</div>\n                    </div>`;
                   })
                   .join("")}`)
               : (e.innerHTML =
@@ -564,7 +565,7 @@
           }
           APP_STATE.demo_mode
             ? showToast("Demo validation passed. Saving requires your own workspace.", "info")
-            : showTotpPrompt(
+            : showActionPrompt(
                 "Update Security Pipelines & Adaptive Engine",
                 async (e) => {
                   try {
@@ -725,8 +726,9 @@
                       c = await fetch("/client/api/security/global", {
                         method: "POST",
                         headers: {
+                          ...(window.ivPipelineEditRevision?{"If-Match":window.ivPipelineEditRevision}:{}),
                           "Content-Type": "application/json",
-                          "X-TOTP-Auth": e,
+                          "X-Infraveil-Approval": e,
                         },
                         body: JSON.stringify(l),
                       });
@@ -817,7 +819,7 @@
               }, 2e3)
             );
           }
-          showTotpPrompt("Clear internal trace", async (e) => {
+          showActionPrompt("Clear internal trace", async (e) => {
             const t = document.getElementById("internal-network-feed");
             t &&
               (t.innerHTML =
@@ -827,7 +829,7 @@
                 method: "POST",
                 headers: {
                   "Content-Type": "application/json",
-                  "X-TOTP-Auth": e,
+                  "X-Infraveil-Approval": e,
                 },
                 body: JSON.stringify({}),
               });

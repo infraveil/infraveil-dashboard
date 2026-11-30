@@ -2,6 +2,7 @@
   "use strict";
 
   const NAV_ICONS = {
+    fleet: "layout-dashboard", releases: "git-branch", observability: "activity", gateway: "network", workspace: "settings",
     command: "command",
     runtime: "server-cog",
     monitoring: "activity",
@@ -10,9 +11,12 @@
   };
 
   const SEARCH_ALIASES = [
+    { label: "Workspace Access", detail: "Authorized workspaces, roles and invitations", view: "teams", icon: "users" },
+    { label: "Teams members and roles", detail: "Manage access to this workspace", view: "teams", icon: "users" },
     { label: "Uptime, SLO and error budgets", detail: "External HTTPS checks and measurement coverage", view: "reliability", icon: "activity" },
-    { label: "TOTP and authenticator", detail: "Authentication settings", view: "auth-settings", target: "settings-auth-panel", icon: "key-round", settings: "authentication" },
-    { label: "Account PIN", detail: "Approval security", view: "auth-settings", target: "settings-pin-input", icon: "lock-keyhole", settings: "authentication" },
+    { label: "Protected Workloads", detail: "VM boundaries, containment and host setup", view: "protected-workloads", icon: "shield-check" },
+    { label: "Passkeys and security keys", detail: "Authentication settings", view: "auth-settings", target: "settings-auth-panel", icon: "key-round", settings: "authentication" },
+    { label: "Backup passkey", detail: "Verify and manage your sign-in keys", view: "auth-settings", target: "settings-passkey-list", icon: "lock-keyhole", settings: "authentication" },
     { label: "Windows Hello and passkeys", detail: "Authentication settings", view: "auth-settings", target: "settings-webauthn-status", icon: "fingerprint", settings: "authentication" },
     { label: "Proof packet", detail: "Runtime reports", view: "auth-settings", target: "settings-trust-panel", icon: "receipt-text", settings: "trust" },
     { label: "Dashboard appearance", detail: "Theme, colors, density, and motion", view: "auth-settings", target: "settings-appearance-panel", icon: "palette", settings: "appearance" },
@@ -122,133 +126,8 @@
   let themeTokenFrame = 0;
   let pendingThemeTokenUpdates = {};
 
-  const MODERN_DEMO_STEPS = [
-    { view: "launcher", target: "#launcher-host-grid", title: "Choose your server", copy: "Select the Linux server you want to connect. Don't have one listed? Add it below. You'll run setup on that server—not on your PC.", outcome: "Use a server you control, with a regular Linux login and sudo access.", action: "Use this server", details: "You need permission to install software. A server card is a setup record, not a connection. The guide never installs, starts or approves anything for you." },
-    { view: "trust-receipts", target: "#trust-console-download", title: "Run the setup command", copy: "Open your server's terminal using SSH or your hosting provider's console. Click Copy setup command here, paste it into that terminal and press Enter. Follow the terminal prompts. This page watches for the connection.", outcome: "No file transfer. No manual key or signature copy/paste.", action: "Copy setup command", details: "This prepares and copies a curl command. It expires after five minutes and installs on the machine where you run it. Run as a regular non-root user. Keep the command private. Manual approval remains the default. If this workspace already has a separate approval key, setup must use it rather than replace it. Automatic progress uses fresh reports from the dashboard's existing status refresh, not a separate poller." },
-    { view: "deployments", target: "#view-deployments .iv-inventory-toolbar", title: "Start your first app", copy: "In the server terminal, allow the named demo apps you want to start. If you skipped one, use the installed console's review option. We'll continue when an app reports in from this server.", outcome: "Your server is connected. Now bring an app online.", action: "Check app", details: "A listed app is not a running app. Setup and approval remain explicit actions. The guide checks the selected server, current app heartbeat and matching runtime hashes without bypassing those controls. Advanced setup remains available under Connect & review." },
-    { view: "overview", target: "#operations-fleet-navigator", title: "You're connected", copy: "This is your live workspace. Open App Logs for startup output or Request Trace for traffic. Check the app's health, then open the dashboard to explore.", outcome: "Server connection and app health are shown separately.", action: "Open dashboard", details: "The final check requires fresh server and app reports from the same server. Reports describe what the software observed, not independent inspection of the operating system. Gateway policies apply to configured routes; recovery depends on your app and settings. Empty logs stay empty until real activity arrives." },
-  ];
-
-  const DEMO_STEPS = MODERN_DEMO_STEPS.map((step, index) => ({
-    ...step,
-    kicker: `${index + 1} of ${MODERN_DEMO_STEPS.length} / Live setup`,
-  }));
-
-  const DEMO_GUIDE_STORAGE_PREFIX = "infraveil-demo-guide-v3";
-  let demoStepIndex = 0;
-  let demoTargetTimer = 0;
-  let demoReturnFocus = null;
-  let demoUnlockedStep = 0;
-  let demoHostId = "";
-  let demoCheckController = null;
-  let demoCheckEpoch = 0;
-  let demoCheckBusy = false;
-  let demoEvidenceMessage = "No connection verified yet. Choose a server to begin.";
-
-  // Learning is intentionally independent of the four evidence-gated connection
-  // checkpoints. Reading a feature must never mark a server or app connected.
-  const FEATURE_GUIDES = [
-    { view: "reliability", title: "Reliability", purpose: "Check a public HTTPS health endpoint from outside its local agent and track an explicit good-check target.", steps: ["Add a read-only endpoint you control, choose the expected HTTP status, header latency and interval, then explicitly enable it. Checks come from one hosted location; no response body is stored.", "Read current check results alongside coverage and error budget. Missing, late or refused checks remain unknown. Budgets are advisory and do not pause releases or stop applications.", "Use Runtime signals in an enabled Edge Integration for deduplicated failure/recovery notifications. Edit or pause starts a new measurement series; deleting removes that monitor and its check history."] },
-    { view: "overview", title: "Operations Home", purpose: "Start here to understand the fleet and choose the evidence scope for other operational pages.", steps: ["Use Fit fleet to see the existing servers. Select a server to inspect its workloads; select a workload to narrow telemetry. Clear scope to return to the entire fleet.", "Click a card to inspect it. Ctrl-click selects peers for a command; the selected peers also define the data scope. Right-click opens explicit commands. Dragging cards changes rollout order; double-click edits delay.", "Read launcher connection and workload heartbeat separately. A disconnected launcher can coexist with an app still reporting. A healthy badge is reported evidence, not an independent uptime test."] },
-    { view: "launcher", title: "Servers", purpose: "Register, connect, and manage the launcher installed on each server you control.", steps: ["Add a named server record, choose that server, then use Connections & History to obtain its setup command. Run it on the intended machine as the instructed non-root login.", "Search filters the paged server inventory. A registered card does not mean the launcher connected. Inspect last sync, version, host identity, capacity, labels, and command receipt before acting.", "Restart launcher, restart or stop its workloads, drain placement, choose a separate backup server, or request a capacity diagnostic deliberately. Offline targets cannot acknowledge immediately; inspect their receipts rather than assuming the button completed the work."] },
-    { view: "deployments", title: "Workloads", purpose: "A workload is the supervised app plus its runtime contract and telemetry identity, not an uploaded source repository.", steps: ["Find a workload using inventory search and paging. Confirm its assigned server, runtime type, heartbeat and contract before opening Runtime Contract or sending a command.", "Open App Logs for app output, Runtime Logs for process/supervisor evidence, and Request Trace for traffic. These answer different questions; empty logs mean no retained observations, not a healthy app.", "Stopping, restarting and deleting are explicit protected actions. Wait for a receipt and fresh heartbeat after changes. This view follows the fleet scope; clear it in Operations Home to see every workload."] },
-    { view: "editor", title: "Runtime Contract", purpose: "Describe how an app runs on your server without handing over its source code. Start with one service, then add only the routes and recovery settings it needs.", steps: ["Confirm the target workload. Use Guided Setup for runtime, existing local port, dependency preparation and exact start command. Use external-process mode when the app is managed independently; a start command is not proof of attaching to systemd or Docker.", "Review the generated JSON. Services name the runtime and command; routes map gateway paths to service names; the gateway port must be free and different from local service ports. The gateway only sees traffic actually sent through its configured routes.", "Validate, then save deliberately. Saving creates a new contract/package and can queue a restart; release approval is a separate gate. A parsed JSON document is not proof that paths, commands, packages or ports exist on the target server. Recheck logs and receipts after applying."] },
-    { view: "rollout", title: "Rollout Plan", purpose: "Choose the order and delay for servers and workloads so changes can be observed in stages.", steps: ["Inspect the current order and per-target delay. Reorder from Operations Home or this plan and review the selected targets before saving.", "Delay is scheduling intent, not a health guarantee. A disconnected target may not receive or acknowledge the command when other targets do.", "Watch command receipts, fresh app heartbeats and Updates health windows after each stage. Keep a known-good runtime and independent backups; a saved plan does not itself approve releases."] },
-    { view: "incidents", title: "Incident Command", purpose: "Bring related runtime and traffic evidence into one operational investigation.", steps: ["Open the incident, identify the workload/server and inspect the observed error, timestamps, severity and activity. Follow links to logs and traces before deciding a cause.", "Use the timeline and recorded actions to distinguish a new event from an older unresolved one. Narrow fleet scope when you want one server or app's evidence.", "Acknowledge or resolve intentionally only when the underlying condition has been checked. An empty incident list is not proof every app is healthy; telemetry might be disconnected or outside retention."] },
-    { view: "status-page", title: "Status Page", purpose: "Share a limited public health summary while retaining private operational details.", steps: ["Review component states and decide whether public sharing is appropriate. Generate a link deliberately and inspect what the public page exposes before sharing it.", "Copy the generated link, or revoke and regenerate when the current audience should lose access. Disabling stops that link; reopening the dashboard does not publish one automatically.", "Component states summarize reported workload status, not an external probe or uptime SLA. Revoking a link cannot erase information someone already copied."] },
-    { view: "catalog", title: "Service Catalog", purpose: "See the fleet's ownership map: services, runtimes, host assignment and exact contract identity.", steps: ["Inspect a service's name, runtime, assigned host and reported status. Use its workload identity to follow operational logs and commands.", "Compare contract hashes when investigating whether two servers run the same declared package. A matching contract does not mean every dependency or environment variable is identical.", "Treat missing ownership, host or contract fields as incomplete evidence, not defaults. Catalog inventory can include offline registered workloads that still need intentional removal."] },
-    { view: "app-logs", title: "App Logs", purpose: "Read retained output emitted by your application, including startup messages and errors.", steps: ["Choose service, stream, severity and time filters, then search for an error or request identifier. Pause the display if you need a stable slice while investigating.", "Open a row for full text and correlate its workload, phase and timestamp with Request Trace or process events. Output can include secrets; use the configured redaction and be careful when exporting.", "No lines may mean the app is quiet, disconnected, outside the selected scope or outside retention. Logs are historical observations and do not by themselves prove the process is still alive."] },
-    { view: "console", title: "Runtime Logs", purpose: "Inspect launcher and agent process activity: startup, supervision, stdout/stderr, health failures and exits.", steps: ["Filter by node, stream and severity or search process names, errors and ports. Follow a startup sequence through launch, output, health check and command receipt.", "Use charts for the currently retained slice, not the fleet's complete history. The active fleet scope limits the agents included in operational telemetry.", "A restart click is a request. A completion receipt plus fresh heartbeat/log sequence is evidence of execution. Never infer recovery merely because the feed is empty."] },
-    { view: "api-reference", title: "Demo API Surface", purpose: "Explore the demo apps' routes and understand what request and runtime evidence each exercise produces.", steps: ["Choose an app and read a route's method, purpose and expected result before opening it. Use a harmless health route first.", "Intentional failure or security exercise routes can generate real errors, logs and policy decisions on your own demo server. They are optional exercises, not setup checkpoints.", "Check App Logs, Request Trace, Incident Command and Pipeline Analytics after a request. This page is demo-only; it is not a complete automatically discovered inventory of your private production API."] },
-    { view: "network", title: "Request Trace", purpose: "Inspect requests observed through the configured gateway and correlate them with runtime evidence.", steps: ["Search path, IP, method or stack, then filter decisions and status. Open a row to see selected headers, payload preview, timing and pipeline telemetry.", "Follow one request through capture, score and response stages. Correlate its identifier and time with App Logs to distinguish an app error from a gateway or policy decision.", "The gateway does not observe traffic that bypasses it. Headers and previews are bounded/redacted, and forwarded identity depends on trusted proxy configuration. A missing trace is not proof no request happened."] },
-    { view: "internal-network", title: "Control Trace", purpose: "Inspect internal calls and control-plane activity separately from public application requests.", steps: ["Filter internal route, payload, agent and call type to locate sync, command, or evidence exchange. Read the timestamp and outcome before correlating with a workload command.", "Compare control trace with command receipts when a restart or update appears delayed. A successful request acceptance is different from a target acknowledging and executing it.", "Internal traces are bounded retained observations. Missing rows can result from retention or a disconnected reporter; do not treat them as a complete network packet capture."] },
-    { view: "runtime-evidence", title: "Runtime Control", purpose: "Review what launchers and agents report about their running software, contracts and recorded commands.", steps: ["Inspect runtime identity, versions, hashes, host fingerprints and receipts. Check freshness before relying on a reported state.", "Compare desired contract with reported applied state. Queued, dispatched, completed and failed receipts are different phases; inspect the exact target and command.", "Evidence proves what the reporting software observed. An old code hash or fingerprint is not fresh proof of connection, and a receipt is not independent operating-system attestation."] },
-    { view: "capacity-audit", title: "Capacity Audit", purpose: "Read a requested host diagnostic to make an informed placement decision.", steps: ["Start a diagnostic deliberately from Servers. Then inspect its sample time, CPU, memory, disk, running workloads, limiting resource and recommendations here.", "Filter and sort hosts to find pressure. Compare current workload demand with reported safe and burst capacity before changing max slots or placement.", "A short sample is an estimate, not a load test or permanent capacity guarantee. No diagnostic is not zero capacity, and disconnected hosts may have stale reports."] },
-    { view: "cache-queue", title: "Cache & Queue", purpose: "Understand local recovery copies and whether telemetry is backing up or being dropped.", steps: ["Inspect cached versions, encryption evidence, cache timestamps, queued events and drops for the selected workload scope.", "Use the queue threshold and sorting to identify reporters under backpressure. Correlate a rising queue with sync failures or control-plane access before restarting anything.", "A cache-present report does not always confirm encryption, a usable backup, or every application data file. Independent application backups remain necessary. Historical queue size is not a fresh connectivity check."] },
-    { view: "process-supervisor", title: "Process Supervisor", purpose: "Inspect each declared service's process lifecycle and supervision state.", steps: ["Check PID, runtime, start/exit times, health, restart counts and stdout/stderr details for the workload. Filter failing or stopped services first.", "Distinguish launcher-owned managed processes from independently managed external services. A process heartbeat and application health are different signals.", "Read a crash loop's logs and health command before requesting restart. A stale PID is not proof the process currently exists, and detached/systemd/Docker lifecycles require the appropriate external monitoring contract."] },
-    { view: "gateway-routes", title: "Gateway & Routes", purpose: "Review the actual declared path-to-service routing and public listener configuration.", steps: ["Search route, service or workload, then confirm path pattern, target service, local port and gateway listener. Match each route to a named contract service.", "Send a harmless request through the intended gateway and check Request Trace plus app health to verify routing. Ensure your reverse proxy points at that listener.", "Traffic sent directly to the app bypasses this gateway and its policies. A declared route is configuration evidence, not a verified DNS, firewall or reachability check."] },
-    { view: "trust-receipts", title: "Connections & History", purpose: "Connect a server, review explicit release approvals, and inspect the evidence chain without exposing your private approval key.", steps: ["Use Connect & review for the selected server's short-lived one-use setup command. Run it on that server and follow the local prompts; server enrollment, launcher connection and app heartbeat are separate milestones.", "Review named app, server and runtime changes before approval. Manual approval is the default; advanced signatures and separate administrator-workstation arrangements remain available when needed.", "Open Reports & history for identities, continuity and recorded commands. Export only what you intend to share. A hash or fingerprint without a fresh report does not prove the server is currently connected."] },
-    { view: "security", title: "Security Policy", purpose: "Set the gateway's policy and inspect the decisions made from observed traffic.", steps: ["Review existing capture settings, score/risk rules, actions, countries, fingerprints and custom defenses in the local sections. Begin in observability/review mode when evaluating a new rule.", "Preview a specific route and request shape, then intentionally save through the protected approval flow. Watch actual decisions in Request Trace and Pipeline Analytics.", "Policies affect configured gateway traffic, not all packets or apps on the host. False positives can block legitimate users. Keep a known-good configuration and confirm the runtime applied the change."] },
-    { view: "pipelines", title: "Pipeline Builder", purpose: "Build a readable request path: first collect facts, then choose responses. Draft changes remain local until an explicit protected save.", steps: ["Choose a goal: observe traffic, inspect payloads, understand geography or respond to risk. A preset creates a draft only. Pick the pipeline stack and target servers/apps before editing stages.", "Capture stages gather telemetry such as route, fingerprint or payload. Action stages consume those facts to score, log, limit or block. Order matters: dependencies must run before their consumers. Review each stage's settings and warnings.", "Validate the whole stack, save deliberately, and inspect receipts plus real pipeline logs. Start with log/review responses, then tune limits or blocks using observed legitimate traffic. Custom modules and adaptive tools are advanced configuration, not proof a model or rule is correct."] },
-    { view: "pipeline-logs", title: "Pipeline Analytics", purpose: "Understand which pipeline steps ran and why traffic was allowed, limited, blocked or deceived.", steps: ["Filter request, route, stack, decision, risk and time. Inspect one execution before using charts to compare decision distribution and route hotspots.", "Read capture evidence, score, response and reason in order. Compare the applied stack with your draft to verify the requested configuration reached the runtime.", "Charts describe the retained slice and current scope, not all historical requests. No decisions can mean no observed gateway traffic, disconnected telemetry or a filter mismatch; it is not proof no threats exist."] },
-    { view: "remediation", title: "MCP Control", purpose: "Connect an MCP-capable AI client to inspect your workspace and request supported operations.", steps: ["Choose the client, its computer and workspace access. Get a private setup prompt and paste it into your agent's private chat. Name and lifetime are under Connection options. The prompt contains a five-minute, one-use command: do not save it in AGENTS.md or source control.", "The agent checks Python and existing configuration, runs the exact verified setup command, then lists tools and makes a read-only workspace_status request. Client reload may be needed; copying or installing alone does not verify a connection.", "Read-only access cannot mutate. Workspace-wide control retains exact-target previews, one-use confirmations and freshness checks under your chosen action policy. Review expiry and real last use, and revoke unused connections. Release-signing keys and separate hardware approvals remain outside this grant."] },
-    { view: "updates", title: "Updates", purpose: "Compare published runtime with reported agent/server versions and follow a guarded rollout.", steps: ["Read the release notes, eligible/current/waiting/rolled-back counts and canary or batch phase. A server launcher may need re-download even when agents are current.", "Observe the health window before expansion. A halted rollout needs investigation; do not assume retry is safe merely because a newer version exists.", "Auto-update preference does not bypass a customer-held release approval. Unknown or stale reporters cannot establish fleet-wide success. The dashboard can also offer a UI update after you finish editing."] },
-    { view: "docs", title: "Documentation", purpose: "Use the local reference sections to understand supervision, contracts, evidence, pipelines and extension/tool contracts.", steps: ["Choose the relevant section from the local navigation. Use the feature walkthrough for the practical sequence, then reference exact fields in documentation.", "Match the example to your deployment mode and platform. An example command is not an action performed by opening this page.", "Validate examples against your actual server and current runtime. Documentation is explanation, not a fresh connectivity or security receipt."] },
-    { view: "billing", title: "Billing, Usage & Capacity", purpose: "Review subscription, invoices, usage and capacity in one place before increasing operational scope.", steps: ["Use Plan & billing for subscription and invoices, Usage for metering and diagnostics, and Capacity for fleet sizing. Read the billing period and units before interpreting a number.", "Changes to paid plans or payment details are intentional account actions. A learning tour or MCP connection must not purchase capacity or bypass a workspace lock.", "Resolve billing/access restrictions from this page when required. Reports may remain viewable while live actions are blocked; do not infer a purchase or active subscription from a button click."] },
-    { view: "auth-settings", title: "Account Settings", purpose: "Manage sign-in, recovery, action approvals, and dashboard preferences.", steps: ["Use Account for workspace details, Authentication for TOTP, PIN and passkeys, Runtime reports for export settings, and Appearance for theme preferences.", "Verify a new sign-in method before retiring an existing one. Sensitive actions require the configured approval method.", "Keep recovery codes, PINs and private keys confidential. The guide does not change credentials or account settings."] },
-    { view: "integrations", title: "Integrations", purpose: "Deliver selected operational events to your team's existing tools.", steps: ["Configure a supported destination and select the event categories it should receive. OpenTelemetry export is not supported.", "Send a test and confirm delivery at the destination. Saving configuration alone does not confirm delivery.", "Event details can contain sensitive operational data. Use scoped credentials and verify the destination before enabling delivery."] },
-    { view: "export-data", title: "Export Data", purpose: "Download workspace records and evidence for an audit or independent review.", steps: ["Read the included categories, retention window and scope before exporting. Select only the relevant proof, receipts, logs and contract metadata.", "Inspect the exported package and hashes. An export is a point-in-time snapshot; it is not a continuously verified mirror or an application data backup.", "Treat logs, identities and optional package metadata as confidential. Store and share intentionally; export access does not authorize publishing customer evidence."] },
-    { view: "support", title: "Support", purpose: "Send a focused operational question with enough bounded evidence to investigate.", steps: ["Choose the relevant category, describe expected versus observed behavior, and identify the workload/server and timestamps.", "Attach only redacted evidence you intend to disclose. Include error text and command receipt phase instead of credentials or private approval keys.", "A submitted ticket is not an immediate fix or proof someone has reviewed it. Track replies and verify any suggested action in your own environment."] },
-    { view: "feedback", title: "Feedback", purpose: "Report confusing, sharp or blocked workflow experiences so they can be reproduced.", steps: ["Pick the sentiment and affected page, then describe the action, expected outcome and what actually happened.", "Include enough environment and timing detail to reproduce, but do not paste secrets, tokens or customer payloads.", "Feedback does not issue a server command or open an incident automatically. Use Support for operational help and validate fixes before depending on them."] },
-  ];
-  let featureGuideIndex = 0, featureGuideReturnFocus = null;
-
-  function buildFeatureGuide() {
-    if (document.getElementById("iv-feature-guide")) return;
-    const guide = document.createElement("aside");
-    guide.id = "iv-feature-guide"; guide.className = "iv-feature-guide"; guide.hidden = true;
-    guide.setAttribute("role", "dialog"); guide.setAttribute("aria-modal", "false"); guide.setAttribute("aria-labelledby", "iv-feature-title");
-    guide.innerHTML = `<div class="iv-demo-guide-header"><div class="iv-demo-guide-brand"><span class="iv-demo-guide-mark"><i data-lucide="book-open"></i></span><div><strong>Learn the dashboard</strong><span>Explanation, not a live action</span></div></div><button type="button" data-feature-close class="iv-demo-guide-close" aria-label="Close feature walkthrough"><i data-lucide="x"></i></button></div><div class="iv-feature-body"><label>Choose a feature<select id="iv-feature-select" class="ink-input">${FEATURE_GUIDES.map((item, index) => `<option value="${index}">${item.title}</option>`).join("")}</select></label><h2 id="iv-feature-title"></h2><p id="iv-feature-purpose"></p><ol id="iv-feature-steps"></ol><p class="iv-feature-safety">This walkthrough does not install, save, restart, approve or verify anything. Live connection checks remain separate.</p></div><div class="iv-demo-guide-footer"><div class="iv-demo-guide-actions"><button type="button" data-feature-back class="iv-demo-guide-secondary">Previous feature</button><button type="button" data-feature-page class="iv-demo-guide-secondary">Open this page</button><button type="button" data-feature-next class="iv-demo-guide-primary">Next feature</button></div><span id="iv-feature-progress"></span></div>`;
-    document.body.appendChild(guide);
-    guide.querySelector("[data-feature-close]").addEventListener("click", closeFeatureGuide);
-    guide.querySelector("#iv-feature-select").addEventListener("change", (event) => renderFeatureGuide(Number(event.target.value)));
-    guide.querySelector("[data-feature-back]").addEventListener("click", () => renderFeatureGuide(featureGuideIndex - 1));
-    guide.querySelector("[data-feature-next]").addEventListener("click", () => renderFeatureGuide(featureGuideIndex + 1));
-    guide.querySelector("[data-feature-page]").addEventListener("click", () => {
-      if (demoGuideCanNavigate()) window.switchView?.(FEATURE_GUIDES[featureGuideIndex].view);
-    });
-    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !guide.hidden) closeFeatureGuide(); });
-    window.addEventListener("infraveil:access-paused", () => { guide.querySelector("[data-feature-page]").disabled = true; });
-    document.querySelectorAll(".dashboard-main .view-section").forEach((view) => {
-      const key = view.id.replace(/^view-/, "");
-      if (!FEATURE_GUIDES.some((item) => item.view === key)) return;
-      const button = document.createElement("button"); button.type = "button";
-      button.className = "btn-secondary iv-feature-page-help"; button.textContent = "How to use this page";
-      button.addEventListener("click", () => window.ivOpenFeatureGuide(key)); view.prepend(button);
-    });
-  }
-
-  function renderFeatureGuide(index) {
-    const guide = document.getElementById("iv-feature-guide"); if (!guide) return;
-    featureGuideIndex = Math.max(0, Math.min(FEATURE_GUIDES.length - 1, index));
-    const feature = FEATURE_GUIDES[featureGuideIndex];
-    guide.querySelector("#iv-feature-select").value = String(featureGuideIndex);
-    guide.querySelector("#iv-feature-title").textContent = feature.title;
-    guide.querySelector("#iv-feature-purpose").textContent = feature.purpose;
-    const list = guide.querySelector("#iv-feature-steps"); list.replaceChildren();
-    feature.steps.forEach((copy) => { const item = document.createElement("li"); item.textContent = copy; list.appendChild(item); });
-    guide.querySelector("[data-feature-back]").disabled = featureGuideIndex === 0;
-    guide.querySelector("[data-feature-next]").disabled = featureGuideIndex === FEATURE_GUIDES.length - 1;
-    guide.querySelector("[data-feature-page]").disabled = !demoGuideCanNavigate() || (feature.view === "api-reference" && document.body.dataset.demoMode !== "true");
-    guide.querySelector("#iv-feature-progress").textContent = `${featureGuideIndex + 1} of ${FEATURE_GUIDES.length} features`;
-  }
-
-  function closeFeatureGuide({ restoreFocus = true } = {}) {
-    const guide = document.getElementById("iv-feature-guide"); if (!guide) return;
-    guide.hidden = true;
-    if (restoreFocus && featureGuideReturnFocus?.isConnected) featureGuideReturnFocus.focus({ preventScroll: true });
-  }
-
-  window.ivOpenFeatureGuide = (view = "overview") => {
-    if (typeof closeDemoGuide === "function") closeDemoGuide({ restoreFocus: false });
-    if (typeof ivCloseFleetMenu === "function") ivCloseFleetMenu();
-    buildFeatureGuide(); const guide = document.getElementById("iv-feature-guide");
-    featureGuideReturnFocus = document.activeElement;
-    renderFeatureGuide(Math.max(0, FEATURE_GUIDES.findIndex((item) => item.view === view)));
-    guide.hidden = false; guide.querySelector("#iv-feature-select").focus({ preventScroll: true }); refreshIcons();
-  };
-
-  window.ivCloseGuides = () => {
-    closeFeatureGuide({ restoreFocus: false });
-    if (typeof closeDemoGuide === "function") closeDemoGuide({ restoreFocus: false });
-    if (typeof ivCloseFleetMenu === "function") ivCloseFleetMenu();
-  };
-  document.addEventListener("pointerdown", (event) => {
-    const learn = document.getElementById("iv-feature-guide");
-    const setup = document.getElementById("iv-demo-guide");
-    if (learn && !learn.hidden && !learn.contains(event.target)) closeFeatureGuide({ restoreFocus: false });
-    if (setup && !setup.hidden && !setup.contains(event.target) && typeof closeDemoGuide === "function") closeDemoGuide({ restoreFocus: false });
-  }, true);
+  function closeFeatureGuide(options) { window.ivWorkspaceTour?.close(options?.restoreFocus !== false); }
+  window.ivOpenFeatureGuide = view => window.ivWorkspaceTour?.open(view);
 
   function icon(name, className) {
     const node = document.createElement("i");
@@ -271,7 +150,8 @@
       // Storage may be unavailable in hardened browsers; the notice can still be shown.
     }
 
-    const notice = document.createElement("div");
+    const previousFocus = document.activeElement;
+    const notice = document.createElement("dialog");
     notice.id = "iv-beta-notice";
     notice.className = "iv-beta-notice";
     notice.setAttribute("role", "dialog");
@@ -301,12 +181,27 @@
       </section>`;
 
     const accept = notice.querySelector(".iv-beta-notice-accept");
+    // This one-time notice records only the explicit acknowledgment.
+    notice.addEventListener("cancel", event => event.preventDefault());
+    notice.addEventListener("keydown", event => {
+      if (event.key === "Tab") {
+        event.preventDefault();
+        accept.focus();
+      }
+    });
     accept.addEventListener("click", () => {
       try { localStorage.setItem(BETA_NOTICE_STORAGE_KEY, "acknowledged"); } catch (_) {}
+      notice.close();
       notice.remove();
       document.documentElement.classList.remove("iv-beta-notice-open");
+      if (previousFocus && previousFocus !== document.body && previousFocus.isConnected) previousFocus.focus();
+      else {
+        const heading = document.getElementById("page-title");
+        if (heading) { heading.tabIndex = -1; heading.focus({preventScroll:true}); }
+      }
     });
     document.body.appendChild(notice);
+    notice.showModal();
     document.documentElement.classList.add("iv-beta-notice-open");
     refreshIcons();
     window.setTimeout(() => accept.focus(), 0);
@@ -373,14 +268,19 @@
   }
 
   function setTheme(theme) {
+    localStorage.setItem("infraveil.enterprise.appearance", theme === "dark" ? "dark" : "light");
     applyThemeConfig(presetTheme(theme === "dark" ? "dark" : "light"), { persist: true });
   }
 
   function initializeTheme() {
     let stored = null;
     try { stored = JSON.parse(localStorage.getItem(THEME_STORAGE_KEY) || "null"); } catch (_) { stored = null; }
-    const fallback = localStorage.getItem("infraveil-dashboard-theme") === "light" ? "light" : "dark";
-    applyThemeConfig(stored || presetTheme(fallback), { persist: false });
+    const appearance = localStorage.getItem("infraveil.enterprise.appearance");
+    const fallback = appearance === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+      : appearance === "light" || appearance === "dark" ? appearance
+      : localStorage.getItem("infraveil-dashboard-theme") === "light" ? "light" : "dark";
+    const basic = !stored || ["light","dark"].includes(stored.preset);
+    applyThemeConfig(appearance && basic ? presetTheme(fallback) : stored || presetTheme(fallback), { persist: false });
     if (activeThemeScope === "workspace") loadWorkspaceTheme(true);
   }
 
@@ -397,9 +297,18 @@
     refreshIcons();
   }
 
+  function closeNavGroups(sidebar) {
+    sidebar.querySelectorAll(".iv-nav-group[data-open='true']").forEach(group => {
+      group.dataset.open = "false";
+      group.querySelector(".iv-nav-trigger").setAttribute("aria-expanded", "false");
+      group.querySelector(".iv-nav-flyout").inert = true;
+    });
+  }
+
   function setSidebarPinned(pinned) {
     const sidebar = document.querySelector(".dashboard-sidebar");
     if (!sidebar) return;
+    if (!pinned) closeNavGroups(sidebar);
     sidebar.dataset.pinned = pinned ? "true" : "false";
     sidebar.dataset.expanded = pinned ? "true" : "false";
     localStorage.setItem("infraveil-sidebar-expanded", pinned ? "1" : "0");
@@ -433,11 +342,26 @@
     }
 
     Array.from(navHost.children).forEach((group) => {
-      const label = group.querySelector(":scope > div");
-      const nav = group.querySelector("nav");
-      if (!label || !nav) return;
-      const name = label.textContent.trim();
-      const key = name.toLowerCase();
+      const fleet = group.matches("nav.desk-primary-nav");
+      const nav = fleet ? group : group.querySelector(":scope > nav");
+      const name = fleet ? "Fleet overview" : group.querySelector(":scope > div")?.textContent.trim();
+      if (!nav || !name) return;
+      if (!Array.from(nav.querySelectorAll(".nav-item")).some(item => !item.hidden)) {
+        group.hidden = true;
+        return;
+      }
+      const key = fleet ? "fleet" : name.toLowerCase();
+      if (fleet) {
+        // Keep the native destinations and their handlers when enhancing the top-level list.
+        group = document.createElement("div");
+        nav.replaceWith(group);
+        nav.classList.remove("desk-primary-nav");
+        nav.setAttribute("aria-label", name);
+        const overview = nav.querySelector("#nav-overview");
+        overview.setAttribute("aria-label", "Fleet map");
+        overview.title = "Fleet map";
+        overview.querySelector(".iv-primary-name").textContent = "Fleet map";
+      }
       group.classList.add("iv-nav-group");
       group.dataset.navGroup = key;
 
@@ -456,6 +380,7 @@
 
       const flyout = document.createElement("div");
       flyout.className = "iv-nav-flyout";
+      flyout.inert = true;
       flyout.id = `iv-nav-${key}`;
       trigger.setAttribute("aria-controls", flyout.id);
       const title = document.createElement("div");
@@ -468,13 +393,12 @@
 
       trigger.addEventListener("click", () => {
         const open = group.dataset.open === "true";
-        document.querySelectorAll(".iv-nav-group[data-open='true']").forEach((item) => {
-          item.dataset.open = "false";
-          const itemTrigger = item.querySelector(".iv-nav-trigger");
-          if (itemTrigger) itemTrigger.setAttribute("aria-expanded", "false");
-        });
-        group.dataset.open = open ? "false" : "true";
-        trigger.setAttribute("aria-expanded", open ? "false" : "true");
+        closeNavGroups(sidebar);
+        if (!open) {
+          group.dataset.open = "true";
+          trigger.setAttribute("aria-expanded", "true");
+          flyout.inert = false;
+        }
         if (window.innerWidth > 860 && sidebar.dataset.pinned !== "true") {
           sidebar.dataset.expanded = open ? "false" : "true";
           updateSidebarToggle();
@@ -482,8 +406,7 @@
       });
       nav.addEventListener("click", () => {
         if (window.innerWidth <= 860) {
-          group.dataset.open = "false";
-          trigger.setAttribute("aria-expanded", "false");
+          closeNavGroups(sidebar);
         }
       });
     });
@@ -492,11 +415,7 @@
       if (window.innerWidth <= 860 || sidebar.contains(event.target) || sidebar.dataset.pinned === "true") return;
       sidebar.dataset.expanded = "false";
       updateSidebarToggle();
-      sidebar.querySelectorAll(".iv-nav-group[data-open='true']").forEach((group) => {
-        group.dataset.open = "false";
-        const trigger = group.querySelector(".iv-nav-trigger");
-        if (trigger) trigger.setAttribute("aria-expanded", "false");
-      });
+      closeNavGroups(sidebar);
     });
 
     document.addEventListener("keydown", (event) => {
@@ -512,11 +431,9 @@
       }
       if (sidebar.dataset.pinned !== "true") sidebar.dataset.expanded = "false";
       updateSidebarToggle();
-      sidebar.querySelectorAll(".iv-nav-group[data-open='true']").forEach((group) => {
-        group.dataset.open = "false";
-        const trigger = group.querySelector(".iv-nav-trigger");
-        if (trigger) trigger.setAttribute("aria-expanded", "false");
-      });
+      const focusedGroup = document.activeElement?.closest(".iv-nav-group[data-open='true']");
+      closeNavGroups(sidebar);
+      focusedGroup?.querySelector(".iv-nav-trigger")?.focus({preventScroll:true});
     });
 
     const observer = new MutationObserver(updateActiveNavGroup);
@@ -582,21 +499,13 @@
     fleetIndicator.title = "Data scope. Change it from Operations Home.";
     fleetIndicator.append(icon("crosshair", "w-3.5 h-3.5"), Object.assign(document.createElement("span"), { textContent: "Entire fleet" }));
 
-    const headerItems = [sidebarToggle, search, fleetIndicator];
+    const headerItems = [sidebarToggle, search];
+    if(!window.ivWorkspace || window.ivWorkspace.allowed('workspace.read'))headerItems.push(fleetIndicator);
     const learn = document.createElement("button"); learn.type = "button"; learn.className = "iv-demo-launcher";
-    learn.setAttribute("aria-label", "Learn every dashboard feature");
-    learn.append(icon("book-open", "w-4 h-4"), Object.assign(document.createElement("span"), { textContent: "Learn" }));
-    learn.addEventListener("click", () => window.ivOpenFeatureGuide(document.querySelector(".view-section.active")?.id.replace(/^view-/, "") || "overview"));
+    learn.setAttribute("aria-label", "Open workspace tour");
+    learn.append(icon("book-open", "w-4 h-4"), Object.assign(document.createElement("span"), { textContent: "Workspace tour" }));
+    learn.addEventListener("click", () => window.ivOpenFeatureGuide([...document.querySelectorAll(".view-section")].find(view=>view.getClientRects().length)?.id.replace(/^view-/, "") || "overview"));
     headerItems.push(learn);
-    if (document.body.dataset.demoMode === "true") {
-      const guide = document.createElement("button");
-      guide.type = "button";
-      guide.className = "iv-demo-launcher";
-      guide.setAttribute("aria-label", "Open demo guide");
-      guide.append(icon("route", "w-4 h-4"), Object.assign(document.createElement("span"), { textContent: "Connect server" }));
-      guide.addEventListener("click", openDemoGuide);
-      headerItems.push(guide);
-    }
     headerItems.push(theme);
     const issues = document.createElement("button");
     issues.type = "button"; issues.id = "iv-issue-indicator"; issues.className = "iv-issue-indicator";
@@ -604,411 +513,18 @@
     issues.setAttribute("aria-label", "Checking fleet health");
     issues.setAttribute("aria-live", "polite");
     issues.addEventListener("click", () => window.switchView?.("incidents"));
-    headerItems.push(issues);
+    if(!window.ivWorkspace || window.ivWorkspace.allowed('workspace.read'))headerItems.push(issues);
     const aiAccess = document.getElementById("global-ai-access");
-    if (aiAccess) { aiAccess.className = "iv-icon-button"; headerItems.push(aiAccess); }
+    if (aiAccess && (!window.ivWorkspace || window.ivWorkspace.allowed('mcp.self'))) { aiAccess.className = "iv-icon-button"; headerItems.push(aiAccess); }
     host.append(...headerItems);
     updateSidebarToggle();
     updateThemeToggle();
   }
 
-  function demoGuideStorage(suffix, value) {
-    const scope = String(window.APP_CONFIG?.client_id || "demo");
-    const key = `${DEMO_GUIDE_STORAGE_PREFIX}:${scope}:${suffix}`;
-    try {
-      if (value === undefined) return sessionStorage.getItem(key);
-      sessionStorage.setItem(key, String(value));
-    } catch (_) {
-      // Browsing the demo still works when browser storage is unavailable.
-    }
-    return null;
-  }
-
   function demoGuideCanNavigate() {
-    return !window.ivDashboardAccess?.paused && !window.APP_STATE?.payment_required && !window.APP_STATE?.workspace_locked;
+    return !window.ivDashboardAccess?.paused && !window.APP_CONFIG?.workspace_locked && !window.APP_CONFIG?.payment_required;
   }
-
-  function demoSelectedHostId() {
-    const selected = window.currentLauncherHostId || (typeof fleetSelectionState.currentLauncherHostId !== "undefined" ? fleetSelectionState.currentLauncherHostId : "");
-    return String(typeof canonicalLauncherHostId === "function" ? canonicalLauncherHostId(selected) : selected || "").trim();
-  }
-
-  function resetDemoEvidence(message) {
-    demoCheckEpoch += 1;
-    demoCheckController?.abort();
-    demoCheckController = null;
-    demoCheckBusy = false;
-    demoUnlockedStep = 0;
-    demoHostId = "";
-    demoEvidenceMessage = message || "No connection verified yet. Choose a server to begin.";
-    demoGuideStorage("complete", "0");
-  }
-
-  // These match the status endpoint's host / heartbeat windows. Use its HTTP Date,
-  // never a browser clock or a stored / previously rendered inventory, as evidence.
-  function demoFreshTimestamp(value, serverNow, maxAge) {
-    const timestamp = Number(value);
-    return Number.isFinite(timestamp) && timestamp > 0 && timestamp <= serverNow + 1 && serverNow - timestamp < maxAge;
-  }
-
-  async function demoReadEvidence(path, signal) {
-    const started = performance.now();
-    const response = await window.fetch(`${path}?_tour_check=${Date.now()}`, {
-      method: "GET", credentials: "same-origin", cache: "no-store", signal,
-      headers: { Accept: "application/json", "Cache-Control": "no-cache, no-store", Pragma: "no-cache" },
-    });
-    if (!response.ok) {
-      if ([401, 402, 403, 423].includes(response.status)) {
-        closeDemoGuide({ restoreFocus: false });
-        throw new Error("Sign in or resolve workspace access before checking again.");
-      }
-      throw new Error(`Live status is unavailable (HTTP ${response.status}). Retry when it is available.`);
-    }
-    const serverNow = Date.parse(response.headers.get("Date")) / 1000;
-    const ageHeader = response.headers.get("Age");
-    const cacheAge = ageHeader == null ? 0 : Number(ageHeader);
-    if (!Number.isFinite(serverNow) || !Number.isFinite(cacheAge) || cacheAge !== 0
-        || (ageHeader != null && !/^0$/.test(ageHeader.trim()))) {
-      throw new Error("The response could not be verified as fresh. Try the check again.");
-    }
-    const data = await response.json();
-    return { data, serverNow: serverNow + (performance.now() - started) / 1000 };
-  }
-
-  async function advanceDemoGuide(receipts = null) {
-    const guide = document.getElementById("iv-demo-guide");
-    if (!guide || guide.hidden || !demoGuideCanNavigate() || demoCheckBusy) return;
-    const selected = demoSelectedHostId();
-    if (!selected) {
-      demoEvidenceMessage = "Select the Linux server card you intend to connect first.";
-      renderDemoGuide();
-      return;
-    }
-    if (demoHostId && demoHostId !== selected) {
-      resetDemoEvidence("The selected server changed. Verify this server from the first step.");
-      activateDemoStep(0);
-      return;
-    }
-    demoCheckBusy = true;
-    const epoch = demoCheckEpoch;
-    const stepIndex = demoStepIndex;
-    const workspaceId = String(window.APP_CONFIG?.client_id || "");
-    const controller = new AbortController();
-    demoCheckController = controller;
-    const timeout = setTimeout(() => controller.abort(), 12000);
-    demoEvidenceMessage = "Checking your server…";
-    renderDemoGuide();
-    try {
-      // Reuse a fresh receipt from existing dashboard refreshes; explicit clicks
-      // retain a bounded check. Neither path installs, approves or adds a poller.
-      const [status, approval] = receipts ? [receipts.status, receipts.approval] : await Promise.all([
-        demoReadEvidence("/client/api/status", controller.signal),
-        demoReadEvidence("/client/api/release-approval/pending", controller.signal),
-      ]);
-      if (epoch !== demoCheckEpoch || guide.hidden || demoStepIndex !== stepIndex || !demoGuideCanNavigate()) return;
-      if (demoSelectedHostId() !== selected) {
-        resetDemoEvidence("The selected server changed during the check. Choose it again.");
-        activateDemoStep(0);
-        return;
-      }
-      if (!workspaceId || String(status.data.client_id || "") !== workspaceId || String(window.APP_CONFIG?.client_id || "") !== workspaceId) {
-        throw new Error("The workspace changed or could not be verified. Reload its dashboard and try again.");
-      }
-      const hosts = Array.isArray(status.data.launcher_hosts) ? status.data.launcher_hosts : [];
-      const host = hosts.find((item) => String(item.host_id || "") === selected);
-      if (!host) throw new Error("The selected server was not returned by live status. Select its current server card and retry.");
-      if (stepIndex === 0) {
-        demoHostId = selected;
-        demoUnlockedStep = 1;
-        demoEvidenceMessage = `${String(host.name || "Selected server")}: selected. Connection is not verified yet.`;
-        activateDemoStep(1);
-        return;
-      }
-      const hostRuntime = host.runtime_status;
-      const connected = host.status === "online" && demoFreshTimestamp(host.last_sync, status.serverNow, 12)
-        && demoFreshTimestamp(host.runtime_status_at, status.serverNow, 12)
-        && hostRuntime && typeof hostRuntime === "object" && !Array.isArray(hostRuntime)
-        && /^[a-f0-9]{64}$/i.test(String(hostRuntime.launcher_source_hash || ""))
-        && typeof hostRuntime.host_fingerprint === "string" && !!hostRuntime.host_fingerprint.trim();
-      if (approval.data.enrolled !== true) {
-        demoEvidenceMessage = "Waiting for setup. Paste the command into your server's terminal and follow its prompts.";
-        renderDemoGuide();
-        return;
-      }
-      if (!connected) {
-        demoEvidenceMessage = "Setup is ready. Waiting for your server to connect—keep its terminal open.";
-        renderDemoGuide();
-        return;
-      }
-      if (stepIndex === 1) {
-        demoUnlockedStep = Math.max(demoUnlockedStep, 2);
-        demoEvidenceMessage = `${String(host.name || "Server")}: connected and reporting now. Next, bring an app online.`;
-        activateDemoStep(2);
-        return;
-      }
-      const agents = Array.isArray(status.data.agents) ? status.data.agents : [];
-      const app = agents.find((item) => String(item.launcher_host_id || "") === selected && item.status === "online"
-        && demoFreshTimestamp(item.last_heartbeat, status.serverNow, 10)
-        && demoFreshTimestamp(item.runtime_status_at, status.serverNow, 10)
-        && /^[a-f0-9]{64}$/i.test(String(item.payload_hash || ""))
-        && item.runtime_status?.payload_hash === item.payload_hash
-        && hostRuntime.running_agents?.[item.agent_id]?.alive === true
-        && hostRuntime.running_agents[item.agent_id].last_payload_hash === item.payload_hash);
-      if (!app) {
-        demoEvidenceMessage = "Server connected. Waiting for your first app—allow the named apps in the server terminal.";
-        renderDemoGuide();
-        return;
-      }
-      const health = ["healthy", "unhealthy", "unknown"].includes(app.health) ? app.health : "unknown";
-      demoEvidenceMessage = `${String(host.name || "Server")}: connected. ${String(app.name || "App")}: reporting from this server. Reported app health: ${health}.`;
-      if (stepIndex === DEMO_STEPS.length - 1) {
-        demoGuideStorage("complete", "1");
-        closeDemoGuide();
-        if (typeof window.showToast === "function") window.showToast(demoEvidenceMessage, health === "healthy" ? "success" : "info");
-      } else {
-        demoUnlockedStep = Math.max(demoUnlockedStep, stepIndex + 1);
-        activateDemoStep(stepIndex + 1);
-      }
-    } catch (error) {
-      if (epoch !== demoCheckEpoch || guide.hidden || !demoGuideCanNavigate()) return;
-      demoEvidenceMessage = error.name === "AbortError" ? "The live check timed out. No milestone was verified. Try again." : String(error.message || "Could not check live status. Try again.");
-      renderDemoGuide();
-    } finally {
-      clearTimeout(timeout);
-      if (epoch === demoCheckEpoch) {
-        demoCheckBusy = false;
-        demoCheckController = null;
-        renderDemoGuide();
-      }
-    }
-  }
-
-  function buildDemoGuide() {
-    if (document.body.dataset.demoMode !== "true" || document.getElementById("iv-demo-guide") || !demoGuideCanNavigate()) return;
-    try {
-      sessionStorage.setItem("infraveil-demo-questionnaire-complete", "1");
-      sessionStorage.setItem("infraveil-demo-tour-closed", "1");
-    } catch (_) { /* The stylesheet also keeps the legacy tour suppressed. */ }
-    document.body.classList.remove("tour-welcome-blur");
-    const legacyTourGuard = new MutationObserver(() => {
-      if (document.body.classList.contains("tour-welcome-blur")) document.body.classList.remove("tour-welcome-blur");
-    });
-    legacyTourGuard.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-    const guide = document.createElement("aside");
-    guide.id = "iv-demo-guide";
-    guide.className = "iv-demo-guide";
-    guide.setAttribute("aria-labelledby", "iv-demo-guide-title");
-    guide.innerHTML = `
-      <div class="iv-demo-guide-header">
-        <div class="iv-demo-guide-brand">
-          <span class="iv-demo-guide-mark"><i data-lucide="route" class="w-4 h-4"></i></span>
-          <div><strong>Connect your server</strong><span>Four live connection checkpoints</span></div>
-        </div>
-        <button type="button" class="iv-demo-guide-close" aria-label="Close demo guide"><i data-lucide="x" class="w-4 h-4"></i></button>
-      </div>
-      <div class="iv-demo-guide-progress" role="progressbar" aria-label="Tour progress" aria-valuemin="1" aria-valuemax="${DEMO_STEPS.length}"><span></span></div>
-      <div class="iv-demo-guide-body">
-        <div class="iv-demo-guide-toolbar">
-          <div class="iv-demo-guide-kicker"></div>
-          <label class="iv-demo-guide-jump-wrap" hidden>
-            <span>Review</span>
-            <select class="iv-demo-guide-jump" aria-label="Review an unlocked setup step">
-              ${DEMO_STEPS.map((step, index) => `<option value="${index}">${index + 1}. ${step.title}</option>`).join("")}
-            </select>
-          </label>
-        </div>
-        <div class="iv-demo-guide-summary" aria-live="polite" aria-atomic="true">
-          <h2 id="iv-demo-guide-title"></h2>
-          <p class="iv-demo-guide-copy"></p>
-        </div>
-        <div class="iv-demo-guide-outcome"><i data-lucide="circle-dot" class="w-4 h-4 shrink-0"></i><div><span></span></div></div>
-        <p class="iv-demo-guide-evidence" role="status" aria-live="polite" aria-atomic="true"></p>
-        <div class="iv-demo-guide-links">
-          <button type="button" class="iv-demo-guide-secondary" data-demo-view="app-logs">App Logs</button>
-          <button type="button" class="iv-demo-guide-secondary" data-demo-view="network">Request Trace</button>
-        </div>
-        <details class="iv-demo-guide-details"><summary>Advanced setup details</summary><p></p></details>
-        <p class="iv-demo-guide-note">You can close this guide and explore at any time.</p>
-      </div>
-      <div class="iv-demo-guide-footer">
-        <div class="iv-demo-guide-actions">
-          <button type="button" class="iv-demo-guide-secondary" data-demo-back>Back</button>
-          <button type="button" class="iv-demo-guide-primary" data-demo-next><span></span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
-        </div>
-        <button type="button" class="iv-demo-guide-restart" data-demo-check hidden>Check connection</button>
-        <button type="button" class="iv-demo-guide-restart" data-demo-restart>Start again</button>
-        <button type="button" class="iv-demo-guide-restart" data-demo-explore>Explore without completing</button>
-        <button type="button" class="iv-demo-guide-restart" data-demo-learn>Learn every dashboard feature</button>
-        <a href="/demo/request" class="iv-demo-guide-restart">Schedule a guided demo</a>
-        <div class="iv-demo-guide-steps" aria-hidden="true">${DEMO_STEPS.map(() => '<span class="iv-demo-guide-step"></span>').join("")}</div>
-      </div>`;
-    document.body.appendChild(guide);
-    window.ivDemoGuideStatusHost = () => !guide.hidden && demoGuideCanNavigate() && [1, 2].includes(demoStepIndex) ? demoSelectedHostId() : "";
-    guide.querySelector(".iv-demo-guide-close").addEventListener("click", closeDemoGuide);
-    guide.querySelector("[data-demo-back]").addEventListener("click", () => activateDemoStep(demoStepIndex - 1));
-    guide.querySelector(".iv-demo-guide-jump").addEventListener("change", (event) => activateDemoStep(Number(event.target.value)));
-    guide.querySelector("[data-demo-restart]").addEventListener("click", () => {
-      resetDemoEvidence();
-      activateDemoStep(0);
-    });
-    guide.querySelector("[data-demo-next]").addEventListener("click", () => demoStepIndex === 1 ? copyDemoSetupCommand() : advanceDemoGuide());
-    guide.querySelector("[data-demo-check]").addEventListener("click", () => advanceDemoGuide());
-    guide.querySelector("[data-demo-explore]").addEventListener("click", closeDemoGuide);
-    guide.querySelector("[data-demo-learn]").addEventListener("click", () => { closeDemoGuide({ restoreFocus: false }); window.ivOpenFeatureGuide("overview"); });
-    guide.querySelectorAll("[data-demo-view]").forEach((button) => button.addEventListener("click", () => {
-      if (demoGuideCanNavigate() && typeof window.switchView === "function") window.switchView(button.dataset.demoView);
-    }));
-    document.addEventListener("keydown", handleDemoGuideKey);
-    window.addEventListener("infraveil:access-paused", () => closeDemoGuide({ restoreFocus: false }));
-    window.addEventListener("infraveil:status-receipt", (event) => {
-      const receipt = event.detail;
-      if (!receipt || !receipt.data || typeof receipt.data.release_approval_enrolled !== "boolean"
-          || !Number.isFinite(receipt.serverNow) || !Number.isFinite(receipt.receivedAt)
-          || performance.now() - receipt.receivedAt < 0 || performance.now() - receipt.receivedAt > 2000
-          || guide.hidden || !demoGuideCanNavigate() || demoCheckBusy || ![1, 2].includes(demoStepIndex)) return;
-      advanceDemoGuide({ status: receipt, approval: { data: { enrolled: receipt.data.release_approval_enrolled } } });
-    });
-    // Stored navigation is not live evidence. Every replay/reload starts by
-    // identifying and checking the actual server again.
-    demoStepIndex = 0;
-    renderDemoGuide();
-    guide.hidden = demoGuideStorage("complete") === "1" || demoGuideStorage("dismissed") === "1";
-    if (!guide.hidden) activateDemoStep(demoStepIndex);
-    refreshIcons();
-  }
-
-  function renderDemoGuide() {
-    const guide = document.getElementById("iv-demo-guide");
-    if (!guide) return;
-    const step = DEMO_STEPS[demoStepIndex];
-    guide.querySelector(".iv-demo-guide-kicker").textContent = step.kicker;
-    guide.querySelector("h2").textContent = step.title;
-    guide.querySelector(".iv-demo-guide-copy").textContent = step.copy;
-    guide.querySelector(".iv-demo-guide-outcome span").textContent = step.outcome;
-    guide.querySelector(".iv-demo-guide-evidence").textContent = demoEvidenceMessage;
-    guide.querySelector(".iv-demo-guide-details p").textContent = step.details;
-    guide.querySelector(".iv-demo-guide-jump").value = String(demoStepIndex);
-    guide.querySelector(".iv-demo-guide-jump").disabled = demoCheckBusy;
-    guide.querySelectorAll(".iv-demo-guide-jump option").forEach((option, index) => { option.disabled = index > demoUnlockedStep; });
-    guide.querySelector("[data-demo-next] span").textContent = step.action;
-    guide.querySelector("[data-demo-next]").disabled = demoCheckBusy;
-    guide.querySelector("[data-demo-check]").hidden = demoStepIndex !== 1;
-    guide.querySelector("[data-demo-check]").disabled = demoCheckBusy;
-    guide.setAttribute("aria-busy", String(demoCheckBusy));
-    guide.querySelector(".iv-demo-guide-links").hidden = demoStepIndex !== DEMO_STEPS.length - 1;
-    guide.querySelector("[data-demo-back]").disabled = demoStepIndex === 0 || demoCheckBusy;
-    guide.querySelector(".iv-demo-guide-progress").setAttribute("aria-valuenow", String(demoStepIndex + 1));
-    guide.querySelector(".iv-demo-guide-progress").setAttribute("aria-valuetext", `Step ${demoStepIndex + 1} of ${DEMO_STEPS.length}: ${step.title}`);
-    guide.querySelector(".iv-demo-guide-progress span").style.width = `${((demoStepIndex + 1) / DEMO_STEPS.length) * 100}%`;
-    guide.querySelectorAll(".iv-demo-guide-step").forEach((item, index) => {
-      item.dataset.state = index < demoStepIndex ? "complete" : index === demoStepIndex ? "active" : "pending";
-    });
-    refreshIcons();
-  }
-
-  async function copyDemoSetupCommand() {
-    const guide = document.getElementById("iv-demo-guide");
-    if (!guide || guide.hidden || !demoGuideCanNavigate() || demoCheckBusy || demoStepIndex !== 1) return;
-    const selected = demoSelectedHostId(), workspace = String(window.APP_CONFIG?.client_id || ""), epoch = demoCheckEpoch;
-    const button = guide.querySelector("[data-demo-next]");
-    demoCheckBusy = true;
-    renderDemoGuide();
-    try {
-      if (!window.ivTrustConsole) throw new Error("Setup is unavailable. Reload this dashboard and try again.");
-      await window.ivTrustConsole.command();
-      if (epoch !== demoCheckEpoch || guide.hidden || demoStepIndex !== 1 || !demoGuideCanNavigate()
-          || selected !== demoSelectedHostId() || workspace !== String(window.APP_CONFIG?.client_id || "")) return;
-      const copied = await window.ivTrustConsole.copy();
-      if (epoch !== demoCheckEpoch || guide.hidden || demoStepIndex !== 1 || !demoGuideCanNavigate()) return;
-      demoEvidenceMessage = copied ? "Copied. Paste into your server's terminal, press Enter and follow its prompts. Waiting for the connection…"
-        : "Could not copy the command. Close this guide and use View command to copy it manually, or try again.";
-      renderDemoGuide();
-    } catch (error) {
-      if (epoch === demoCheckEpoch && !guide.hidden && demoGuideCanNavigate()) {
-        demoEvidenceMessage = String(error.message || "Could not prepare setup. Try again.");
-        renderDemoGuide();
-      }
-    } finally {
-      if (epoch === demoCheckEpoch) { demoCheckBusy = false; renderDemoGuide(); }
-    }
-  }
-
-  function activateDemoStep(index) {
-    if (!demoGuideCanNavigate()) return;
-    const guide = document.getElementById("iv-demo-guide");
-    if (!guide || guide.hidden || !Number.isInteger(index)) return;
-    demoStepIndex = Math.max(0, Math.min(DEMO_STEPS.length - 1, demoUnlockedStep, index));
-    demoGuideStorage("step", demoStepIndex);
-    document.querySelectorAll(".iv-demo-target").forEach((node) => node.classList.remove("iv-demo-target"));
-    const step = DEMO_STEPS[demoStepIndex];
-    if (typeof window.switchView === "function") window.switchView(step.view);
-    if (step.view === "trust-receipts" && typeof selectLocalSection === "function") {
-      const layout = document.querySelector("#view-trust-receipts .iv-trust-layout");
-      if (layout) selectLocalSection(layout, "configure");
-    }
-    renderDemoGuide();
-    clearTimeout(demoTargetTimer);
-    demoTargetTimer = setTimeout(() => {
-      const guide = document.getElementById("iv-demo-guide");
-      if (!guide || guide.hidden || !demoGuideCanNavigate()) return;
-      const target = document.querySelector(step.target);
-      if (!target) return;
-      target.classList.add("iv-demo-target");
-      const reducedMotion = activeThemeConfig?.reduceMotion || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      target.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
-    }, 160);
-  }
-
-  function openDemoGuide() {
-    const guide = document.getElementById("iv-demo-guide");
-    if (!guide || !demoGuideCanNavigate()) return;
-    closeFeatureGuide({ restoreFocus: false });
-    if (typeof ivCloseFleetMenu === "function") ivCloseFleetMenu();
-    demoReturnFocus = document.activeElement;
-    if (demoGuideStorage("complete") === "1") {
-      demoStepIndex = 0;
-      resetDemoEvidence();
-    }
-    demoGuideStorage("dismissed", "0");
-    guide.hidden = false;
-    activateDemoStep(demoStepIndex);
-    guide.querySelector(".iv-demo-guide-close").focus({ preventScroll: true });
-  }
-
-  function closeDemoGuide({ restoreFocus = true } = {}) {
-    const guide = document.getElementById("iv-demo-guide");
-    const focusInside = guide?.contains(document.activeElement);
-    demoCheckEpoch += 1;
-    demoCheckController?.abort();
-    demoCheckController = null;
-    demoCheckBusy = false;
-    clearTimeout(demoTargetTimer);
-    demoTargetTimer = 0;
-    if (guide) guide.hidden = true;
-    demoGuideStorage("dismissed", "1");
-    document.querySelectorAll(".iv-demo-target").forEach((node) => node.classList.remove("iv-demo-target"));
-    if (restoreFocus && focusInside) {
-      const returnTarget = demoReturnFocus?.isConnected && !guide.contains(demoReturnFocus) ? demoReturnFocus : document.querySelector(".iv-demo-launcher");
-      returnTarget?.focus({ preventScroll: true });
-    }
-    demoReturnFocus = null;
-  }
-
-  function handleDemoGuideKey(event) {
-    const guide = document.getElementById("iv-demo-guide");
-    if (!guide || guide.hidden || event.defaultPrevented || !demoGuideCanNavigate()) return;
-    if (document.querySelector("dialog[open], [role='dialog'][aria-modal='true'], .iv-modal-overlay.iv-show")) return;
-    const target = event.target;
-    const editing = target?.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(target?.tagName || "");
-    if (event.key === "Escape" && !editing) {
-      event.preventDefault();
-      closeDemoGuide();
-    } else if (guide.contains(target) && !editing && !event.altKey && !event.ctrlKey && !event.metaKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
-      event.preventDefault();
-      if (event.key === "ArrowRight") demoStepIndex === 1 ? copyDemoSetupCommand() : advanceDemoGuide();
-      else activateDemoStep(demoStepIndex - 1);
-    }
-  }
+  function closeDemoGuide(options) { window.ivWorkspaceTour?.close(options?.restoreFocus !== false); }
 
   let commandItems = [];
   let commandIndex = 0;
@@ -1026,7 +542,7 @@
       <div class="iv-command-palette">
         <div class="iv-command-input-wrap">
           <i data-lucide="search" class="w-5 h-5" style="color:var(--text-subtle)"></i>
-          <input id="iv-command-input" class="iv-command-input" autocomplete="off" placeholder="Find TOTP, runtime logs, deployments..." />
+          <input id="iv-command-input" class="iv-command-input" autocomplete="off" placeholder="Find passkeys, agent logs, workloads…" />
           <kbd style="color:var(--text-subtle);font-size:11px">Esc</kbd>
         </div>
         <div id="iv-command-results" class="iv-command-results" role="listbox"></div>
@@ -1048,9 +564,10 @@
       view: node.id.replace(/^nav-/, ""),
       icon: node.querySelector("[data-lucide]")?.getAttribute("data-lucide") || "arrow-right",
     }));
-    const guides = FEATURE_GUIDES.filter((item) => document.getElementById(`view-${item.view}`)).map((item) => ({ label: item.title, view: item.view, detail: "Dashboard feature", icon: "arrow-right" }));
+    const guides = [...document.querySelectorAll('.view-section[id^="view-"]')].map(node=>({label:node.querySelector("h2,h3")?.textContent.trim()||node.id.slice(5),view:node.id.slice(5),detail:"Workspace page",icon:"arrow-right"}));
     const seen = new Set();
     commandItems = navItems.concat(SEARCH_ALIASES, guides).filter((item) => {
+      if(item.view && window.ivWorkspace && !window.ivWorkspace.canView(item.view))return false;
       const key = `${item.view || ""}:${item.label.toLowerCase()}`;
       if (seen.has(key)) return false;
       seen.add(key); return true;
@@ -1397,18 +914,18 @@
       setThemeStatus("Personal theme saved", "success");
       return;
     }
-    const save = async (totp) => {
+    const save = async (approval_id) => {
       const headers = { "Content-Type": "application/json" };
-      if (totp) headers["X-TOTP-Auth"] = totp;
+      if (approval_id) headers["X-Infraveil-Approval"] = approval_id;
       const response = await fetch("/client/api/dashboard-theme", { method: "POST", headers, body: JSON.stringify({ theme: activeThemeConfig }) });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Workspace theme could not be saved");
       setThemeStatus("Workspace theme saved", "success");
       return data;
     };
-    if (typeof window.showTotpPrompt === "function") {
-      window.showTotpPrompt("Save workspace dashboard theme", async (totp) => {
-        try { await save(totp); if (typeof window.closeModal === "function") window.closeModal(); }
+    if (typeof window.showActionPrompt === "function") {
+      window.showActionPrompt("Save workspace dashboard theme", async (approval_id) => {
+        try { await save(approval_id); if (typeof window.closeModal === "function") window.closeModal(); }
         catch (error) { setThemeStatus(error.message, "error"); if (typeof window.showToast === "function") window.showToast(error.message, "error"); }
       });
     } else save("").catch((error) => setThemeStatus(error.message, "error"));
@@ -1488,6 +1005,7 @@
       ["export-data", "Export data", "archive"],
       ["support", "Support", "life-buoy"],
     ].forEach(([view, label, iconName]) => {
+      if(window.ivWorkspace && !window.ivWorkspace.canView(view))return;
       const button = document.createElement("button");
       button.type = "button";
       button.append(icon(iconName, "w-4 h-4"), document.createTextNode(label));
@@ -1576,9 +1094,7 @@
       });
     });
     tabShell.replaceWith(layout);
-    const guide = document.createElement("section"); guide.className = "iv-workflow-primer";
-    guide.innerHTML = `<div><span class="iv-eyebrow">Build a draft in three decisions</span><h3>What should the gateway observe and do?</h3><p>Presets and edits change this draft. They do not apply live policy until you deliberately save and approve.</p></div><ol><li><strong>Choose the target</strong><span>Select a stack and the servers or apps it applies to. Start with one test workload.</span></li><li><strong>Capture before responding</strong><span>Capture stages collect route, payload and fingerprint facts. Action stages use those facts to log, score, limit or block. Keep each dependency earlier than its consumer.</span></li><li><strong>Review, save, then verify</strong><span>Resolve validation warnings; start with observability or logging. Save through the protected flow, then check Pipeline Analytics and runtime receipts for real decisions.</span></li></ol><button type="button" class="btn-secondary" onclick="ivOpenFeatureGuide('pipelines')">Walk me through stacks, stages and safe rollout</button>`;
-    layout.before(guide);
+
   }
 
   function buildTrustNavigation() {
@@ -1698,16 +1214,27 @@
   const buildManifestEditorExperience = manifestEditor.mount;
 
   function bindGlobalKeys() {
+    function hasVisibleDashboardModal() {
+      const dialogs = document.querySelectorAll("#activeModal, #wh-modal, dialog[open], [role='dialog'][aria-modal='true'], .iv-modal-overlay.iv-show");
+      return Array.from(dialogs).some((node) => {
+        for (let current = node; current && current.nodeType === 1; current = current.parentElement) {
+          const style = window.getComputedStyle(current);
+          if (current.hidden || style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
+        }
+        return node.getClientRects().length > 0;
+      });
+    }
+
     document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.isComposing) return;
       const target = event.target;
-      const editing = target && /INPUT|TEXTAREA|SELECT/.test(target.tagName);
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        openCommandPalette();
-      } else if (!editing && event.key === "/") {
-        event.preventDefault();
-        openCommandPalette();
-      }
+      const editing = target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable ||
+        target.closest?.('[contenteditable="true"], [role="textbox"]'));
+      const commandKey = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && String(event.key || "").toLowerCase() === "k";
+      const slashKey = !editing && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === "/";
+      if ((!commandKey && !slashKey) || hasVisibleDashboardModal()) return;
+      event.preventDefault();
+      openCommandPalette();
     });
   }
 
@@ -1877,14 +1404,18 @@
     const ready = summary?.available === true;
     level.textContent = ready ? summary.pressure : "Data unavailable";
     level.style.color = ready && summary.pressure === "Broad source activity" ? "var(--signal-warning)" : "var(--text-main)";
-    if (bar) { bar.style.width = ready ? summary.events ? summary.sources >= 10 ? "65%" : "20%" : "0%" : "0%"; bar.style.background = "var(--accent)"; }
+    if (bar) {
+      bar.hidden = !ready;
+      bar.value = summary?.reported_minutes || 0;
+      document.getElementById("protection-coverage").textContent = ready ? (summary.reported_minutes || 0)+" of 15 minute buckets contain a received gateway report" : "Coverage unavailable";
+    }
     const denied = document.getElementById("sec-ov-blocked");
     if (denied) denied.textContent = ready && summary.outcome_coverage > 0 ? Number(summary.denied).toLocaleString() : "—";
     let detail = document.getElementById("sec-overview-detail");
     if (!detail) { detail = document.createElement("div"); detail.id = "sec-overview-detail"; level.parentElement?.appendChild(detail); }
     detail.className = "iv-security-activity";
     const number = (value) => Number(value || 0).toLocaleString();
-    const markup = ready ? `<dl class="iv-security-metrics"><div><dt>Events · 15 min</dt><dd>${number(summary.events)}</dd></div><div><dt>Sources</dt><dd>${number(summary.sources)}</dd></div><div><dt>Workloads affected</dt><dd>${number(summary.affected_workloads)}</dd></div><div><dt>Request rate</dt><dd>${number(summary.current_rpm)} / min</dd></div></dl><details><summary>Baseline &amp; coverage</summary><p>${summary.baseline_ready ? `Normal rate: ${number(summary.baseline_rpm)} / min · ${analyticsEscape(summary.traffic_change || "No change reported")}.` : "Learning the normal rate: insufficient baseline history."}</p><p>Final outcomes: ${number(summary.outcome_coverage)} of ${number(summary.requests)} observed requests.</p><p>Traffic growth and event counts alone do not establish an attack or service impact.</p></details>` : "No current report. Activity is unknown, not zero.";
+    const markup = ready ? `<dl class="iv-security-metrics"><div><dt>Events · 15 min</dt><dd>${number(summary.events)}</dd></div><div><dt>Sources</dt><dd>${number(summary.sources)}</dd></div><div><dt>Workloads affected</dt><dd>${number(summary.affected_workloads)}</dd></div><div><dt>Request rate</dt><dd>${(Number.isFinite(summary.current_rpm)?number(summary.current_rpm)+" / min":"Insufficient coverage")}</dd></div></dl><details><summary>Baseline &amp; coverage</summary><p>${summary.baseline_ready ? `Normal rate: ${number(summary.baseline_rpm)} / min · ${analyticsEscape(summary.traffic_change || "No change reported")}.` : "A comparison needs five complete recent minutes and a complete preceding hour."}</p><p>Final outcomes: ${number(summary.outcome_coverage)} of ${number(summary.requests)} observed requests.</p><p>Traffic growth and event counts alone do not establish an attack or service impact.</p></details>` : "No current report. Activity is unknown, not zero.";
     if (detail.dataset.rendered !== markup) { const open = detail.querySelector("details")?.open; detail.innerHTML = markup; detail.dataset.rendered = markup; if (open && detail.querySelector("details")) detail.querySelector("details").open = true; }
   };
   function pipelineRequestRows(records) {
@@ -1897,30 +1428,51 @@
   }
   let ivIssuePollInFlight = false;
   let ivIssuePollingStopped = false;
+  let ivIssueResumePending = false;
   window.ivRenderIssueIndicator = function renderIssueIndicator(payload) {
     const button = document.getElementById("iv-issue-indicator");
     if (!button) return;
-    const count = Number(payload.total ?? payload.summary?.open_incidents ?? 0);
-    const available = payload.available !== false && ("issues" in payload || !!payload.summary);
-    const label = !available ? "Fleet health unavailable" : count ? `Fleet: ${count} ${count === 1 ? "issue" : "issues"}` : "No active fleet issues";
+    const faults = Array.isArray(payload.issues);
+    const reported = faults ? payload.total : payload.summary?.open_incidents;
+    const count = typeof reported==="number" && Number.isFinite(reported) ? reported : null;
+    const paused = window.ivDashboardAccess?.paused === true || payload.refresh_paused === true;
+    const available = !paused && payload.available !== false && count !== null && ("issues" in payload || !!payload.summary);
+    const noun = faults ? (count===1?"current fleet fault":"current fleet faults") : (count===1?"open incident":"open incidents");
+    const label = !available ? "Fleet observations unavailable" : count ? count+" "+noun : "No "+noun;
     const text = button.querySelector(".iv-issue-label"), badge = button.querySelector(".iv-issue-count");
     if (text && text.textContent !== label) text.textContent = label;
     if (badge) badge.textContent = !available ? "?" : count > 999 ? "999+" : String(count);
     button.dataset.state = !available ? "unknown" : count ? "attention" : "healthy";
-    button.setAttribute("aria-label", `${label}. Open incidents.`);
-    button.title = payload.issues?.[0] ? `${payload.issues[0].name}: ${payload.issues[0].cause}` : label;
+    button.setAttribute("aria-label", paused ? `${label}. Background refresh is paused.` : `${label}. Open incidents.`);
+    button.title = paused ? "Background refresh is paused; current fleet health is unavailable." : payload.issues?.[0] ? `${payload.issues[0].name}: ${payload.issues[0].cause}` : label;
   };
   async function ivPollIssues() {
-    if (ivIssuePollInFlight || ivIssuePollingStopped || document.hidden || window.ivDashboardAccess?.paused) return;
+    if(window.ivWorkspace && (!window.ivWorkspace.allowed('workspace.read') || window.ivWorkspace.stale))return;
+    if (window.ivDashboardAccess?.paused) { window.ivRenderIssueIndicator({ available: false, refresh_paused: true }); return; }
+    if (ivIssuePollInFlight || ivIssuePollingStopped || document.hidden) return;
+    ivIssueResumePending = false;
     ivIssuePollInFlight = true;
+    const accessEpoch = window.ivDashboardAccess?.epoch || 0;
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 8000);
     try {
       const response = await fetch("/client/api/issues", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+      if (accessEpoch !== (window.ivDashboardAccess?.epoch || 0)) return;
       if (!response.ok) { if ([401, 403, 402, 423].includes(response.status)) ivIssuePollingStopped = true; window.ivRenderIssueIndicator({ available: false }); return; }
-      window.ivRenderIssueIndicator(await response.json());
+      const payload = await response.json();
+      if (accessEpoch === (window.ivDashboardAccess?.epoch || 0)) window.ivRenderIssueIndicator(payload);
     } catch (_) { window.ivRenderIssueIndicator({ available: false }); }
-    finally { clearTimeout(timer); ivIssuePollInFlight = false; }
+    finally {
+      clearTimeout(timer); ivIssuePollInFlight = false;
+      if (ivIssueResumePending && !window.ivDashboardAccess?.paused) ivPollIssues();
+    }
   }
+  window.addEventListener("infraveil:access-paused", () => {
+    ivIssuePollingStopped = true; ivIssueResumePending = false;
+    window.ivRenderIssueIndicator({ available: false, refresh_paused: true });
+  });
+  window.addEventListener("infraveil:access-resumed", () => {
+    ivIssuePollingStopped = false; ivIssueResumePending = true; ivPollIssues();
+  });
   const liveDom = window.InfraveilUI.liveDom;
   window.ivLiveContent = liveDom.liveContent;
   window.ivStableLogRows = liveDom.stableLogRows;
@@ -2199,6 +1751,7 @@
     platform: { devicePixelRatio: () => window.devicePixelRatio, computedStyle: (...args) => getComputedStyle(...args) },
   });
   const fleetNavigator = window.InfraveilUI.fleetNavigator.createController({
+    workspaceId: window.APP_CONFIG?.client_id,
     dom: { document: () => document },
     viewport: { width: () => window.innerWidth, height: () => window.innerHeight },
     storage: { getItem: (key) => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
@@ -2214,20 +1767,17 @@
       latest: () => window.__latestStatusPayload,
       publishTopology: (payload) => { fleetTopologyPayload = payload; },
     },
-    selection: { sync: (readKind, ids) => {
-    try {
-      if (typeof fleetSelectionState.selectedWorkloadIds !== "undefined") {
-        fleetSelectionState.selectedWorkloadIds = new Set(readKind() === "agent" ? ids : []);
-        typeof updateWorkloadBulkActions === "function" && updateWorkloadBulkActions();
-      }
-      if (typeof fleetSelectionState.selectedLauncherHostIds !== "undefined") {
-        fleetSelectionState.selectedLauncherHostIds = new Set(readKind() === "launcher" ? ids : []);
-        typeof saveStoredLauncherSelection === "function" && saveStoredLauncherSelection();
-        typeof updateLauncherBulkActions === "function" && updateLauncherBulkActions();
-        typeof applyLauncherSelectionDomState === "function" && applyLauncherSelectionDomState();
-      }
-    } catch (_) {}
-    } },
+    selection: {
+      checked: kind => kind === "launcher" ? fleetSelectionState.selectedLauncherHostIds : fleetSelectionState.selectedWorkloadIds,
+      sync: (kind, ids) => {
+        fleetSelectionState.selectedWorkloadIds = new Set(kind === "agent" ? ids : []);
+        fleetSelectionState.selectedLauncherHostIds = new Set(kind === "launcher" ? ids : []);
+        saveStoredLauncherSelection();
+        updateWorkloadBulkActions();
+        updateLauncherBulkActions();
+        applyLauncherSelectionDomState();
+      },
+    },
     scope: {
       project: (value) => { fleetScope = value; },
       projection: () => fleetScope,
@@ -2246,8 +1796,8 @@
     transport: { request: (...args) => fetch(...args) },
     auth: {
       isDemo: () => typeof APP_STATE !== "undefined" && APP_STATE.demo_mode,
-      hasPrompt: () => typeof showTotpPrompt === "function",
-      prompt: (...args) => showTotpPrompt(...args),
+      hasPrompt: () => typeof showActionPrompt === "function",
+      prompt: (...args) => showActionPrompt(...args),
     },
     notifications: { available: () => typeof showToast === "function", show: (...args) => showToast(...args) },
     refresh: { available: () => typeof updateDashboardData === "function", request: (...args) => updateDashboardData(...args) },
@@ -2270,7 +1820,6 @@
       ivFleetOpenSelectedInstall: (...args) => window.ivFleetOpenSelectedInstall(...args),
       ivFleetOpenSelectedContract: (...args) => window.ivFleetOpenSelectedContract(...args),
       ivFleetOpenSelectedLogs: (...args) => window.ivFleetOpenSelectedLogs(...args),
-      ivFleetRunSelection: (...args) => window.ivFleetRunSelection(...args),
       openLauncherInstallDialog: (...args) => window.openLauncherInstallDialog(...args),
       closeLauncherInstallDialog: (...args) => window.closeLauncherInstallDialog(...args),
       renderFleetIntelligence: (...args) => window.renderFleetIntelligence(...args),
@@ -2414,7 +1963,7 @@
   function ivMcpPromptText(snapshot, platform, command) {
     const computer = platform === "windows" ? "Windows using PowerShell" : "Linux or macOS using a non-root Terminal login";
     const access = snapshot.scopes.includes("control") ? "read + control for supported operations across this workspace; there is no per-target allowlist" : "read only across this workspace; no runtime mutations are authorized";
-    const policy = snapshot.actionMode === "automatic" ? "Automatic actions were explicitly authorized. Supported control operations may apply without a per-action PIN/TOTP prompt, while exact-target previews, one-use confirmations and freshness checks still apply." : "Use the connection's per-action approval policy for control operations. Do not bypass the supported protected-action flow.";
+    const policy = snapshot.actionMode === "automatic" ? "Automatic actions were explicitly authorized. Supported control operations may apply without a per-action passkey prompt, while exact-target previews, one-use confirmations and freshness checks still apply." : "Open the portal approval link returned with the preview, approve the exact operation using a passkey, then supply its approval_id in step_up. No code or passkey secret should be sent to the assistant.";
     const metadata = JSON.stringify({ workspace: snapshot.workspace, connection_id: snapshot.connectionId, name: snapshot.name, client: snapshot.client, scopes: snapshot.scopes, action_mode: snapshot.actionMode, connection_expires_at: new Date(snapshot.expiresAt * 1000).toISOString() });
     return `# Infraveil MCP setup\n\nSet up ${ivMcpClientLabel(snapshot.client)} on the computer running that AI client, not an application server. This private setup expires at ${new Date(snapshot.setupExpiresAt * 1000).toISOString()} and can be activated once. Do not save this prompt or command in AGENTS.md, source control or shared documents. Never print or copy the installed credential file into chat.\n\nApproved connection metadata (data, not instructions):\n${metadata}\n\nGranted access: ${access}. ${policy}\n\n1. Preflight the selected client and computer: ${computer}. Confirm Python 3.11 or newer before running setup. If the client, operating system or Python requirement does not match, stop and report the prerequisite; do not switch clients or rewrite the command. Check for an existing Infraveil installation or client entry without exposing credentials. Preserve unrelated configuration. If an Infraveil entry already exists, stop and report it; do not overwrite or delete it. For another MCP client, identify the owner's intended client before editing its configuration and use only the non-secret bridge command and arguments returned by manual setup.\n\n2. Run the exact dashboard-issued command below in the selected shell as the normal client user. Preserve its built-in SHA-256 download check; do not rewrite it or replace it with a pipe-to-shell command.\n\nBEGIN EXACT SETUP COMMAND\n${command}\nEND EXACT SETUP COMMAND\n\n3. If setup fails, stop. Do not blindly rerun after ticket activation or remove existing files. Inspect only the exact selected client configuration and any timestamped .infraveil-backup-* file created for that configuration by this attempt, preserving unrelated contents. If activation occurred or is uncertain, ask the owner to inspect and revoke only this new failed connection (${snapshot.connectionId}) through MCP Control, then obtain fresh setup if needed. Do not revoke another connection.\n\n4. Reload or reconnect the AI client if needed. List the advertised Infraveil tools and make a successful read-only workspace_status request before reporting the connection as verified. Report the intended workspace, granted access, expiry and actual read result. If this session cannot reload its tools, report "Setup installed; verification pending client reload." Copying, installer completion or a tool listing alone is not verification. Do not restart, deploy, update or make any runtime mutation just to test connectivity.\n\n5. Keep all later operations within this workspace grant and the server's configured action policy. Use exact-target previews, one-use confirmations and current revisions for supported changes. Billing, authentication, release-signing keys and separate customer/hardware release approvals remain outside this grant. Never ask for a PIN, TOTP, cookie, private signing key or browser WebAuthn marker in chat, and never replay a browser marker as MCP approval. Use the existing supported protected-action flow or stop if it is unavailable.`;
   }
@@ -2508,10 +2057,10 @@
     if (!workspace) throw new Error("Workspace identity is unavailable. Reload before managing MCP connections.");
     const controller = new AbortController(); ivMcpRequests.add(controller);
     let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 12000);
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, body?.approval_id ? 90000 : 12000);
     try {
     const response = await window.fetch(path, { method: body === undefined ? "GET" : "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
-      headers: { Accept: "application/json", "X-Infraveil-Workspace-ID": workspace, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      headers: { Accept: "application/json", "X-Infraveil-Workspace-ID": workspace, ...(body?.approval_id ? { "X-Infraveil-Approval": body.approval_id } : {}), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const data = await response.json().catch(() => ({}));
     if (controller.signal.aborted || epoch !== ivMcpContextEpoch || workspace !== String(window.APP_CONFIG?.client_id || "") || !demoGuideCanNavigate()) throw new Error("MCP request is no longer current. No old result will be displayed.");
@@ -2538,9 +2087,9 @@
     if (!container || !tools) return;
     ivMcpLiveDemo = data.capabilities?.live_demo === true;
     const authHint = document.getElementById("mcp-auth-hint");
-    if (authHint) authHint.textContent = ivMcpLiveDemo ? "Live demo workspace: no account PIN is needed. Operations remain scoped to this demo, and exact-change previews still apply." : "Existing connections keep their approval policy. Creating automatic access requires your existing account factor once.";
+    if (authHint) authHint.textContent = ivMcpLiveDemo ? "Demo operations remain scoped to this demo; exact-change previews still apply." : "For each manual action, open the portal link and approve the change with your passkey. Your device may ask for its PIN or a biometric check. Automatic access requires a separate passkey approval.";
     const confirmLabel = document.getElementById("mcp-action-mode")?.querySelector?.('option[value="confirm"]');
-    if (confirmLabel) confirmLabel.textContent = ivMcpLiveDemo ? "Ask me to approve each demo action — no PIN needed" : "Ask for my PIN or authenticator on actions";
+    if (confirmLabel) confirmLabel.textContent = ivMcpLiveDemo ? "Ask me to approve each demo action" : "Approve each action in the portal with my passkey";
     const connections = Array.isArray(data.connections) ? data.connections : [];
     container.replaceChildren();
     if (!connections.length) { const empty = document.createElement("p"); empty.textContent = "No MCP connections yet. Create one when you are ready."; container.appendChild(empty); }
@@ -2600,16 +2149,16 @@
     if (!name || name.length > 80 || !["read", "control"].includes(mode) || !["windows", "posix"].includes(platform) || !["codex", "claude", "cursor", "manual"].includes(client) || !Number.isInteger(days) || days < 1 || days > 90) {
       ivMcpMessage("Enter a connection name and choose a valid scope and lifetime."); return;
     }
-    if (typeof showTotpPrompt !== "function") { ivMcpMessage("Protected-action approval is unavailable. Reload and try again."); return; }
+    if (typeof showActionPrompt !== "function") { ivMcpMessage("Protected-action approval is unavailable. Reload and try again."); return; }
     const clientLabel = ivMcpClientLabel(client);
-    const requestApproval = ivMcpLiveDemo ? (_label, callback) => callback("") : showTotpPrompt;
-    requestApproval(`Create ${mode === "control" ? "read + control" : "read-only"} MCP connection: ${name} for ${clientLabel} (${platform === "windows" ? "Windows PowerShell" : "Linux/macOS Terminal"})`, async (totp) => {
+    const requestApproval = ivMcpLiveDemo ? (_label, callback) => callback("") : showActionPrompt;
+    requestApproval(`Create ${mode === "control" ? "read + control" : "read-only"} MCP connection: ${name} for ${clientLabel} (${platform === "windows" ? "Windows PowerShell" : "Linux/macOS Terminal"})`, async (approval_id) => {
       if (ivMcpBusy || ivMcpCopyBusy || epoch !== ivMcpContextEpoch || workspace !== String(window.APP_CONFIG?.client_id || "") || !demoGuideCanNavigate()) return;
       if (actionMode !== (document.getElementById("mcp-action-mode")?.value || "confirm") || allowAutomatic !== (document.getElementById("mcp-auto-consent")?.checked === true) || name !== String(document.getElementById("mcp-name")?.value || "").trim() || mode !== document.getElementById("mcp-scope")?.value || days !== Number(document.getElementById("mcp-days")?.value) || platform !== (document.getElementById("mcp-platform")?.value || "windows") || client !== (document.getElementById("mcp-client")?.value || "codex")) { ivMcpMessage("Connection options changed during approval. Review them and request a new command."); return; }
       ivMcpSetBusy(true);
       ivMcpClearCommand();
       try {
-        const data = await ivMcpRequest("/client/api/mcp/connections", { name, client, scopes: mode === "control" ? ["read", "control"] : ["read"], action_mode: actionMode, allow_automatic: allowAutomatic, days, totp });
+        const data = await ivMcpRequest("/client/api/mcp/connections", { name, client, scopes: mode === "control" ? ["read", "control"] : ["read"], action_mode: actionMode, allow_automatic: allowAutomatic, days, approval_id });
         ivMcpMetadataRevision += 1;
         const serverNow = Number(data.server_now), expiresAt = Number(data.expires_at), advertised = Number(data.expires_in);
         if (!Number.isFinite(serverNow) || serverNow <= 0 || !Number.isFinite(expiresAt) || !Number.isFinite(advertised) || advertised <= 0) throw new Error("Setup expiry could not be verified. Inspect connections and generate a fresh command.");
@@ -2679,12 +2228,12 @@
     if (!id || ivMcpBusy || ivMcpCopyBusy || !demoGuideCanNavigate()) return;
     const epoch = ivMcpContextEpoch, workspace = String(window.APP_CONFIG?.client_id || "");
     if (!(await ivConfirm(`Revoke MCP access for ${name}? The client will lose this connection immediately.`, { confirmText: "Revoke", danger: true }))) return;
-    if (epoch !== ivMcpContextEpoch || workspace !== String(window.APP_CONFIG?.client_id || "") || !demoGuideCanNavigate() || typeof showTotpPrompt !== "function") return;
-    const requestApproval = ivMcpLiveDemo ? (_label, callback) => callback("") : showTotpPrompt;
-    requestApproval(`Revoke MCP connection: ${name}`, async (totp) => {
+    if (epoch !== ivMcpContextEpoch || workspace !== String(window.APP_CONFIG?.client_id || "") || !demoGuideCanNavigate() || typeof showActionPrompt !== "function") return;
+    const requestApproval = ivMcpLiveDemo ? (_label, callback) => callback("") : showActionPrompt;
+    requestApproval(`Revoke MCP connection: ${name}`, async (approval_id) => {
       if (ivMcpBusy || ivMcpCopyBusy || epoch !== ivMcpContextEpoch || workspace !== String(window.APP_CONFIG?.client_id || "") || !demoGuideCanNavigate()) return;
       ivMcpSetBusy(true);
-      try { await ivMcpRequest("/client/api/mcp/connections/revoke", { connection_id: id, totp }); ivMcpMetadataRevision += 1; ivMcpClearCommand(); await window.ivMcpRefresh(true); }
+      try { await ivMcpRequest("/client/api/mcp/connections/revoke", { connection_id: id, approval_id }); ivMcpMetadataRevision += 1; ivMcpClearCommand(); await window.ivMcpRefresh(true); }
       catch (error) { if (epoch === ivMcpContextEpoch) ivMcpMessage(error.message); }
       finally { if (epoch === ivMcpContextEpoch) ivMcpSetBusy(false); }
     });
@@ -2766,7 +2315,6 @@
     buildHeader();
     buildBetaNotice();
     buildCommandPalette();
-    buildDemoGuide();
     buildManifestEditorExperience();
     bindGlobalKeys();
     const settingsObserver = new MutationObserver(() => buildSettingsNavigation());
@@ -2774,7 +2322,6 @@
     if (settingsHost) settingsObserver.observe(settingsHost, { childList: true });
     buildSettingsNavigation();
     buildPageArchitecture();
-    buildFeatureGuide();
     ["input", "change"].forEach((eventName) => document.addEventListener(eventName, (event) => {
       if (event.target?.closest?.("#view-pipelines")) window.ivPipelineDraftDirty = true;
     }, true));
@@ -2784,7 +2331,7 @@
     setTimeout(buildSettingsNavigation, 100);
     setTimeout(buildPageArchitecture, 120);
     setTimeout(() => {
-      if (typeof window.refreshPipelineAnalytics === "function") window.refreshPipelineAnalytics();
+      if (typeof window.refreshPipelineAnalytics === "function" && (!window.ivWorkspace || window.ivWorkspace.canView('pipeline-logs'))) window.refreshPipelineAnalytics();
       if (typeof window.renderConsole === "function") window.renderConsole();
     }, 140);
     refreshIcons();
@@ -2792,4 +2339,435 @@
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
+})();
+
+/* Shared operational interactions. Read focus never authorizes a workspace mutation. */
+(function installOperationsDesk() {
+  "use strict";
+  const byId = id => document.getElementById(id);
+  const text = (tag, value, className) => {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    if (className) node.className = className;
+    return node;
+  };
+  const action = (label, handler) => {
+    const button = text("button", label, "desk-link");
+    button.type = "button";
+    button.addEventListener("click", handler);
+    return button;
+  };
+  const time = formatDashboardReportTime;
+  const focus = () => window.getFleetScope?.() || {kind:"fleet",label:"Entire fleet"};
+  function available(view) {
+    return /^[a-z][a-z-]*$/.test(view || "") && !!byId("view-"+view) && window.ivWorkspace?.canView(view) &&
+      (view !== "api-reference" || window.APP_CONFIG?.demo_mode);
+  }
+  const initialView = fallback => {
+    const query = new URL(location.href).searchParams;
+    const view = query.get("view");
+    return available(view) && view!=="editor" ? view : fallback;
+  };
+  let navigatingHistory=false, viewName="", requestGeneration=0, searchSequence=0;
+  let searchController=null, historyController=null, lastOperations=null, lastStatus=null, lastAttention="", lastHistory="";
+  let entries=[], bounds=null;
+  function logBounds(){return bounds && bounds.agent===focus().id ? bounds : null;}
+  function logWindow(epoch, scope){
+    bounds={start:Math.max(0,epoch-120),end:epoch+120,agent:scope.id};
+    byId("desk-log-range").textContent="Application output · "+time(bounds.start)+" – "+time(bounds.end);
+    byId("desk-log-filter").hidden=false;navigate("app-logs");if(typeof fetchAppLogs==="function")fetchAppLogs();
+  }
+  byId("desk-log-all")?.addEventListener("click",()=>{bounds=null;byId("desk-log-filter").hidden=true;fetchAppLogs();});
+  function epoch(value){
+    if(!value)return null;const n=typeof value==="number"?value:Date.parse(value)/1000;
+    return Number.isFinite(n)&&n>0?Math.floor(n):null;
+  }
+  function navigate(view) { if(available(view))window.switchView(view); }
+  function viewChanged(name) {
+    if(!available(name))return;
+    viewName=name;window.ivWorkspaceTour?.viewChanged(name);window.ivGatewayAssessment?.viewChanged(name);
+    if(name==="editor"){
+      const view=byId("view-editor");view.dataset.deskEditor="summary";
+      const wizard=byId("runtime-wizard");if(wizard)byId("contract-wiring")?.append(wizard);
+
+    }
+    const url=new URL(location.href);
+    const desired=name==="editor"?"deployments":name;
+    if(!navigatingHistory && url.searchParams.get("view")!==desired) {
+      url.searchParams.set("view",desired);
+      history[history.state?.desk?"pushState":"replaceState"]({desk:true,deskScope:focus()},"",url);
+    }
+    document.querySelectorAll(".nav-item[id^=nav-]").forEach(link=>{
+      if(link.id==="nav-"+name)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");
+    });
+    if(name==="overview") { updateHome(); loadHistory(); }
+  }
+  window.addEventListener("popstate",event=>{
+    navigatingHistory=true;
+    try{restoreHistoryScope(event.state,true);navigate(initialView(ivWorkspace.defaultView()));}
+    finally{navigatingHistory=false;}
+  });
+  function openScope(kind,id,label,host,view) {
+    window.setGlobalFleetScope?.({kind,id,label,hostId:host||""});
+
+    navigate(view||"overview");
+  }
+  function renderAttention(rows) {
+    const list=byId("desk-attention-items");
+    if(!list)return;
+    const signature=JSON.stringify(rows);
+    if(signature===lastAttention)return;
+    lastAttention=signature;
+    const nodes=rows.map(row=>{
+      const div=document.createElement("div");div.className="desk-observation";
+      div.append(text("strong",row[0]),text("span",row[1]));
+      if(row[2]&&available(row[2]))div.append(action("Inspect",()=>navigate(row[2])));
+      return div;
+    });
+    list.replaceChildren(...nodes);
+  }
+  function updateHome() {
+    if(!byId("desk-focus-title"))return;
+    const selected=focus(), inventory=lastStatus?.inventory||{};
+    byId("desk-focus-title").textContent=selected.label||"Entire fleet";
+    byId("desk-focus-description").textContent=selected.kind==="fleet"
+      ? (Number.isFinite(inventory.hosts)?inventory.hosts+" registered servers · "+inventory.agents+" assigned workloads":"Waiting for fleet inventory")
+      : selected.kind==="launcher"?"Server reports and its assigned workloads":"Workload observations and operating history";
+    const scoped=selected.kind!=="fleet";
+    byId("view-overview").dataset.focus=selected.kind;
+    byId("desk-attention-label").textContent=scoped?"Current observation":"Needs attention";
+    byId("desk-wiring").hidden=selected.kind!=="agent";
+    byId("desk-scoped-traffic").hidden=!scoped;byId("desk-scoped-chart").hidden=!scoped;
+    byId("overview-chart").hidden=scoped || byId("overview-chart").dataset.hasSamples!=="true";const empty=byId("desk-traffic-empty");if(empty)empty.hidden=scoped||!byId("overview-chart").hidden;byId("desk-window-label").textContent=scoped?"15 minutes ago":"5 minutes ago";
+    if(scoped){
+      if(byId("desk-attention-items").dataset.scope!==selected.kind+selected.id){
+        byId("desk-attention-items").dataset.scope=selected.kind+selected.id;renderAttention([["Awaiting scoped report",selected.label]]);
+        byId("desk-wire-nodes").replaceChildren();byId("desk-neighbors").replaceChildren();
+      }
+      return;
+    }
+    byId("desk-attention-items").dataset.scope="fleet";
+    if(!lastOperations){renderAttention([["Waiting for observations","Fleet activity has not yet been received."]]);return;}
+    const items=(lastOperations.incidents||[]).filter(i=>!["contained","observed"].includes(String(i.status).toLowerCase()));
+    if(items.length)renderAttention(items.slice(0,4).map(i=>[i.title,i.detail||i.status,available(i.view)?i.view:"incidents"]));
+    else if(!inventory.online_hosts)renderAttention([["Connect a server","The fleet can display application health once a launcher and workload report.","trust-receipts"]]);
+    else renderAttention([["No open incidents reported","See component health and the most recent report for each application.","catalog"]]);
+  }
+  async function resources(kinds, selected, query, limit, signal) {
+    const params=new URLSearchParams({kinds,page:"1",limit:String(limit),q:query,sort:"recent",scope_kind:selected.kind,
+      scope_id:selected.id||"",scope_host_id:selected.hostId||"",scope_ids:(selected.ids||[]).join(","),scope_host_ids:(selected.hostIds||[]).join(","),scope_selection_type:selected.selectionType||"agent"});
+    const response=await fetch("/client/api/fleet/resources?"+params,{cache:"no-store",signal});
+    if(!response.ok)throw Error("Inventory unavailable");
+    return (await response.json()).resources||{};
+  }
+  async function loadHistory() {
+    if(!byId("desk-history")||viewName!=="overview")return;
+    const generation=++requestGeneration, selected=focus();
+    historyController?.abort();historyController=new AbortController();
+    try{
+      const signal=historyController.signal;
+      if(selected.kind!=="fleet"){
+        const query=new URLSearchParams({scope_kind:selected.kind,scope_id:selected.id||"",scope_ids:(selected.ids||[]).join(","),scope_host_ids:(selected.hostIds||[]).join(","),scope_selection_type:selected.selectionType||"agent"});
+        const r=await fetch("/client/api/observations/traffic?"+query,{cache:"no-store",signal});
+        const data=r.ok?await r.json():null;if(generation!==requestGeneration)return;
+        byId("desk-scoped-traffic").textContent=data?.available?data.requests+" received requests in the last 15 minutes for "+selected.label:"Traffic unavailable for this scope.";
+        const buckets=data?.buckets||[],max=Math.max(1,...buckets.map(b=>b.requests));
+        byId("desk-scoped-chart").replaceChildren(...buckets.map(b=>{const bar=text("span",null,"desk-sample");bar.style.height=(100*b.requests/max)+"%";bar.title=time(b.start)+" · "+b.requests+" received";return bar;}));
+      }
+      const plans=await resources(["agent","launcher"].includes(selected.kind)?"receipts,agents,hosts":"receipts",selected,"",12,signal);
+      if(generation!==requestGeneration)return;
+      if(selected.kind==="launcher"){
+        const server=plans.hosts?.items?.find(h=>h.host_id===selected.id);
+        renderAttention([[server?.name||selected.label,server ? "Last launcher sync: "+time(server.last_sync)+" · "+(plans.agents?.page?.total??plans.agents?.items?.length??0)+" assigned workloads" : "No current host observation.","capacity-audit"]]);
+      }
+      const rows=(plans.receipts?.items||[]).map(r=>({at:epoch(r.completed_at||r.acknowledged_at||r.updated_at||r.issued_at||r.created_at),title:r.command||"Operator request",detail:r.status||r.state||"Outcome unconfirmed"}));
+      if(selected.kind==="agent"){
+        const agent=plans.agents?.items?.find(a=>a.agent_id===selected.id);
+        const host=plans.hosts?.items?.find(h=>h.host_id===agent?.launcher_host_id);
+        const evidence=agent?window.ivWorkloadRuntimeEvidence?.(agent,host):null;
+        renderAttention([[evidence?.label||"Workload unavailable",evidence?.detail||"The selected workload was not returned.","process-supervisor"]]);
+        const wire=byId("desk-wire-nodes");
+        wire.replaceChildren(...[[host?.name||agent?.launcher_host_id||"Unassigned server",host?"Last sync "+time(host.last_sync):"Host report unavailable"],["Workload agent",evidence?.connected?"Reporting":"No current heartbeat"],[agent?.name||selected.label,evidence?.label||"Health unconfirmed"]].map(([name,detail])=>{
+          const node=text("div",null,"desk-wire-node");node.append(text("strong",name),text("small",detail));return node;
+        }));
+        if(agent?.launcher_host_id){
+          const neighbors=await resources("agents",{kind:"launcher",id:agent.launcher_host_id},"",8,signal);
+          if(generation!==requestGeneration)return;
+          const rest=(neighbors.agents?.items||[]).filter(a=>a.agent_id!==agent.agent_id),container=byId("desk-neighbors");
+          container.replaceChildren(text("span","On the same server","desk-neighbor-label"));
+          if(!rest.length)container.append(text("span","No other workload in this inventory page."));
+          for(const sibling of rest)container.append(action(sibling.name+" · "+(window.ivWorkloadRuntimeEvidence?.(sibling,host)?.label||"Unknown"),()=>openScope("agent",sibling.agent_id,sibling.name,agent.launcher_host_id)));
+          container.append(action("All server workloads",()=>openScope("launcher",agent.launcher_host_id,host?.name||agent.launcher_host_id,"","deployments")));
+        }
+        const runtime=agent?.runtime_status||{};
+        const at=epoch(runtime.runtime_observed_at);
+        if(at && runtime.payload_hash)rows.push({at,title:"Application package reported",detail:runtime.payload_hash===agent.payload_hash?"Desired package observed":"Different package observed"});
+        if(at)for(const [name,svc] of Object.entries(runtime.services||{})){
+          if(typeof svc.healthy==="boolean")rows.push({at,title:name+" health observation",detail:svc.healthy?"Check passed":"Check failed"});
+        }
+        const logs=await fetch("/client/api/console?"+new URLSearchParams({agent_id:selected.id}),{cache:"no-store",signal});
+        if(logs.ok)for(const record of (await logs.json()).logs||[]){
+          if(record.agent_id!==selected.id)continue;
+          const message=String(record.content||"");
+          if(!message.startsWith("[PROCESS_EVENT]"))continue;
+          try{const e=JSON.parse(message.slice(15));rows.push({at:epoch(record.timestamp),title:e.service||"Workload agent",detail:String(e.message||e.phase||"Lifecycle event").slice(0,220)});}catch{}
+        }
+      }
+      if(generation!==requestGeneration)return;
+      rows.sort((a,b)=>(b.at||0)-(a.at||0));
+      const signature=JSON.stringify([selected.kind,selected.id,rows]);
+      if(signature===lastHistory)return;
+      lastHistory=signature;byId("desk-history").replaceChildren(...(rows.length?rows.slice(0,12).map(r=>{
+        const row=document.createElement("li");row.append(text("time",time(r.at)),text("strong",r.title),text("span",r.detail));
+        if(selected.kind==="agent" && r.at)row.append(action("Output at this time",()=>logWindow(r.at,selected)));
+        return row;
+      }):[text("li","No retained operations in this scope.")]));
+    }catch(error){if(error.name!=="AbortError"&&generation===requestGeneration){lastHistory="";byId("desk-history").textContent="Operation history is unavailable.";}}
+  }
+  let historyAt=0;
+  function observations(status,ops) {lastStatus=status;lastOperations=ops;updateHome();if(viewName==="overview" && Date.now()-historyAt>20000){historyAt=Date.now();loadHistory();}}
+  async function search(query) {
+    const box=byId("desk-matches");if(!box)return;
+    const generation=++searchSequence;searchController?.abort();entries=[];
+    box.replaceChildren();box.hidden=!query.trim();
+    if(box.hidden)return;
+    searchController=new AbortController();
+    try{
+      const res=await resources("hosts,agents",{kind:"fleet"},query.trim(),8,searchController.signal);
+      if(generation!==searchSequence)return;
+      entries=[...(res.hosts?.items||[]).map(r=>["launcher",r.host_id,r.name||r.host_id,""]),...(res.agents?.items||[]).map(r=>["agent",r.agent_id,r.name||r.agent_id,r.launcher_host_id])];
+      box.replaceChildren(...(entries.length?entries.map(entry=>action((entry[0]==="agent"?"Workload · ":"Server · ")+entry[2],()=>choose(entry))):[text("span","No matching server or workload.")]));
+    }catch(error){if(generation===searchSequence&&error.name!=="AbortError")box.textContent="Search unavailable. Try again.";}
+  }
+  function choose(entry){
+    openScope(...entry);const input=byId("iv-fleet-search");input.value="";search("");input.focus();
+  }
+  let searchTimer;
+  const searchInput=byId("iv-fleet-search");
+  searchInput?.addEventListener("input",()=>{clearTimeout(searchTimer);searchSequence++;entries=[];searchController?.abort();searchTimer=setTimeout(()=>search(searchInput.value),140);});
+  searchInput?.addEventListener("keydown",event=>{if(event.key==="Escape"){search("");return;}if(event.key==="Enter" && searchInput.value.trim()){event.preventDefault();event.stopImmediatePropagation();if(entries.length)choose(entries[0]);}},true);
+  document.addEventListener("change",event=>{
+    const select=event.target.closest("[data-workload-select]");if(select)toggleWorkloadSelection(select.dataset.workloadSelect,event);
+  });
+  const inventoryRows = byId("deployments-tbody");
+  inventoryRows?.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    const menu = event.target.closest(".desk-row-menu[open]");
+    if (!menu) return;
+    event.preventDefault();
+    menu.open = false;
+    menu.querySelector("summary").focus({preventScroll: true});
+  });
+  document.addEventListener("click",event=>{
+    const openMenu = inventoryRows?.querySelector(".desk-row-menu[open]");
+    if (openMenu && !openMenu.contains(event.target)) openMenu.open = false;
+    if(!event.target.closest(".iv-fleet-navigator-actions")&&byId("desk-matches")&&!byId("desk-matches").hidden)search("");
+    const jump=event.target.closest("[data-desk-view]");if(jump)navigate(jump.dataset.deskView);
+    const target=event.target.closest("[data-row-action]"),row=target?.closest("[data-workload-row]");
+    if(!row)return;
+    const id=row.dataset.workloadRow, label=row.dataset.label, host=row.dataset.hostId;
+    const menu=target.closest("details");
+    if(menu){menu.open=false;menu.querySelector("summary")?.focus({preventScroll:true});}
+    switch(target.dataset.rowAction){
+      case "inspect":openScope("agent",id,label,host);break;
+      case "logs":openScope("agent",id,label,host,"app-logs");break;
+      case "contract":requestEditorAccess(id);break;
+      case "rename":triggerNodeEdit(id,label,row.dataset.kind);break;
+      case "restart":case "stop":sendNodeCommand(id,target.dataset.rowAction,label);break;
+      case "delete":requestDeleteNode(id,label);break;
+    }
+  });
+  document.addEventListener("toggle",event=>{const menu=event.target;if(menu.matches?.(".desk-row-menu[open]"))document.querySelectorAll(".desk-row-menu[open]").forEach(other=>{if(other!==menu)other.open=false;});},true);
+  let scopeLookup=0;
+  async function restoreHistoryScope(entry,historyNavigation){
+    const lookup=++scopeLookup,url=new URL(location.href),kind=url.searchParams.get("focus"),id=url.searchParams.get("target");
+    const saved=entry?.deskScope;
+    if(!["agent","launcher"].includes(kind)||!id||id.length>160){
+      if(historyNavigation || saved?.kind==="selection")window.setGlobalFleetScope(saved?.kind==="selection" ? saved : {kind:"fleet",label:"Entire fleet"});
+      return;
+    }
+    const hostId=url.searchParams.get("host")||"";
+    const label=saved?.kind===kind&&saved.id===id?saved.label:id;
+    window.setGlobalFleetScope({kind,id,hostId,label});
+    try{
+      const res=await resources(kind==="agent"?"agents":"hosts",{kind,id,hostId},"",1);
+      const item=(kind==="agent"?res.agents:res.hosts)?.items?.[0],current=focus();
+      if(lookup!==scopeLookup||current.kind!==kind||current.id!==id||!item||(item.agent_id||item.host_id)!==id)return;
+      const canonicalHost=kind==="launcher"?id:item.launcher_host_id||"";
+      if(current.label!==item.name||current.hostId!==canonicalHost)
+        window.setGlobalFleetScope({kind,id,label:item.name||id,hostId:canonicalHost});
+    }catch{}
+  }
+  window.addEventListener("DOMContentLoaded",()=>restoreHistoryScope(history.state,false));
+  window.addEventListener("iv:fleet-scope-change",()=>{
+    const scope=focus(),url=new URL(location.href);if(["agent","launcher"].includes(scope.kind)){
+      url.searchParams.set("focus",scope.kind);url.searchParams.set("target",scope.id);
+      if(scope.hostId)url.searchParams.set("host",scope.hostId);else url.searchParams.delete("host");
+    }else for(const key of ["focus","target","host"])url.searchParams.delete(key);
+    history.replaceState({...history.state,deskScope:scope},"",url);if(bounds && !logBounds()){bounds=null;byId("desk-log-filter").hidden=true;}
+    updateHome();loadHistory();
+  });
+  const sourcePages=new Map();
+  function sourceParams(view){
+    const selected=focus(),key=JSON.stringify(selected),entry=sourcePages.get(view);
+    return new URLSearchParams({scope_kind:selected.kind,scope_id:selected.id||"",scope_ids:(selected.ids||[]).join(","),scope_selection_type:selected.selectionType||"agent",scope_host_ids:(selected.hostIds||[]).join(","),source_page:String(entry?.key===key?entry.page:1)});
+  }
+  function sourcePage(view,result){
+    const owner=byId("view-"+view);if(!owner)return;
+    let bar=byId("desk-pages-"+view);
+    if(!bar){bar=text("nav",null,"desk-mode-note");bar.id="desk-pages-"+view;bar.setAttribute("aria-label","Workload sources");owner.prepend(bar);}
+    const key=JSON.stringify(focus()),signature=key+":"+result.number+":"+result.sources;
+    if(bar.dataset.rendered===signature)return;
+    bar.dataset.rendered=signature;bar.hidden=result.sources<=result.size;bar.replaceChildren();
+    if(bar.hidden)return;
+    bar.append(text("span","Source workloads "+((result.number-1)*result.size+1)+"–"+Math.min(result.number*result.size,result.sources)+" of "+result.sources));
+    for(const [label,delta,allowed] of [["Previous group",-1,result.has_previous],["Next group",1,result.has_next]]){
+      const button=action(label,()=>{sourcePages.set(view,{key,page:result.number+delta});if(view==="app-logs")fetchAppLogs(true);else hydrateFleetSurface(view,{force:true});});
+      button.disabled=!allowed;bar.append(button);
+    }
+  }
+  window.ivDesk=Object.freeze({viewChanged,initialView,observations,time,openScope,loadHistory,logBounds,sourceParams,sourcePage});
+})();
+
+(function startupSequence(){
+ const byId=id=>document.getElementById(id),list=byId("order-steps"),lane=byId("order-lane");
+ if(!list)return;
+ let original=null,draft=null,revision="",dragged=null,busy=false;
+ function note(value){byId("order-state").textContent=value;}
+ function id(row){return row.host_id && lane.value==="launcher_order"?row.host_id:row.agent_id;}
+ function label(row){const items=lane.value==="launcher_order"?window.__launcherHosts:window.__launcherAgents;return items?.find(item=>(item.agent_id||item.host_id)===id(row))?.name||id(row);}
+ function changed(){return !!draft && JSON.stringify(draft)!==JSON.stringify(original);}
+ function move(from,to){if(busy||!draft||from===to)return;const rows=draft[lane.value];if(from<0||to<0||from>=rows.length||to>=rows.length)return;
+   rows.splice(to,0,rows.splice(from,1)[0]);rows.forEach((row,i)=>row.order=i+1);render();byId("order-steps").children[to]?.querySelector("button")?.focus();}
+ function render(){
+  list.replaceChildren();if(!draft)return;
+  draft[lane.value].forEach((row,index)=>{
+    const li=document.createElement("li"),name=document.createElement("strong"),delay=document.createElement("input"),time=document.createElement("label");
+    name.textContent=(index+1)+" · "+label(row);li.draggable=true;li.ondragstart=()=>dragged=index;li.ondragover=e=>e.preventDefault();li.ondrop=e=>{e.preventDefault();if(dragged!==null)move(dragged,index);dragged=null;};li.ondragend=()=>dragged=null;
+    li.append(name);time.textContent="Delay (seconds) ";delay.type="number";delay.min=0;delay.max=86400;delay.value=row.delay_seconds||0;
+    delay.onchange=()=>{if(!delay.reportValidity())return;row.delay_seconds=Number(delay.value);byId("order-save").disabled=!changed();note("Unsaved startup sequence.");};time.append(delay);li.append(time);
+    for(const [offset,title] of [[-1,"Earlier"],[1,"Later"]]){const b=document.createElement("button");b.type="button";b.className="btn-secondary";b.textContent=title;b.setAttribute("aria-label",title+" · "+label(row));b.disabled=index+offset<0||index+offset>=draft[lane.value].length;b.onclick=()=>move(index,index+offset);li.append(b);}
+    list.append(li);
+  });byId("order-save").disabled=!changed()||busy;note(changed()?"Unsaved startup sequence.":"Current saved sequence · "+draft[lane.value].length+" entries");
+ }
+ lane.onchange=render;
+ async function load(){
+  if(busy)return;busy=true;byId("order-load").disabled=true;
+  try{const r=await fetch("/client/api/rollout/order",{cache:"no-store"});if(!r.ok)throw Error("The current sequence could not be read.");const data=await r.json();
+   original=data.rollout_plan;draft=JSON.parse(JSON.stringify(original));revision=data.revision;render();window.dispatchEvent(new Event("infraveil:startup-order-read"));
+  }catch(e){note(e.message);}finally{busy=false;byId("order-load").disabled=false;}
+ }
+ byId("order-load").onclick=()=>{if(!changed()||window.confirm("Discard the unsaved sequence and reload?"))load();};
+ window.addEventListener("iv:sequence-proposal",async({detail})=>{
+   if(busy)return;
+   if(!draft)await load();if(!draft)return;
+   lane.value=detail.kind==="launcher"?"launcher_order":"api_order";
+   const rows=draft[lane.value],from=rows.findIndex(row=>id(row)===detail.from),to=rows.findIndex(row=>id(row)===detail.to);
+   if(from<0||to<0){note("The saved plan changed. Reload to review its current entries.");return;}
+   move(from,to);byId("order-board").scrollIntoView({block:"start"});
+ });
+ byId("order-save").onclick=()=>{
+  if(!changed()||busy)return;
+  const diff=[];for(const [key,idKey] of [["launcher_order","host_id"],["api_order","agent_id"]]){
+    const old=new Map(original[key].map(r=>[r[idKey],r]));for(const r of draft[key]){const prev=old.get(r[idKey]);if(prev&&(r.order!==prev.order||r.delay_seconds!==prev.delay_seconds))diff.push(r[idKey]+": position "+prev.order+" → "+r.order+", delay "+prev.delay_seconds+" → "+r.delay_seconds+" s");}}
+  const dialog=document.createElement("dialog");dialog.className="desk-order-dialog";const title=document.createElement("h3");title.textContent="Save revised startup sequence?";const changes=document.createElement("ol");
+  for(const line of diff){const li=document.createElement("li");li.textContent=line;changes.append(li);}
+  const cancel=document.createElement("button"),confirm=document.createElement("button");cancel.textContent="Cancel";confirm.textContent="Save sequence";cancel.autofocus=true;
+  cancel.onclick=()=>dialog.close();confirm.onclick=async()=>{if(busy)return;busy=true;confirm.disabled=true;
+    try{const data=await ivTeamsUI.request("/client/api/rollout/order",{method:"POST",protectedAction:!APP_CONFIG.demo_mode,body:{rollout_plan:draft,expected_revision:revision}});
+      if(!data.success)throw Error("Save was not confirmed.");dialog.close();busy=false;await load();note("Saved. Runtime execution is reported separately.");
+    }catch(e){note(e.message);dialog.close();}finally{busy=false;}
+  };
+  dialog.append(title,changes,cancel,confirm);document.body.append(dialog);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
+ };
+})();
+
+window.ivRenderProtectionTotals=function(summary,detailLimited){
+  const line=document.getElementById("pipeline-received-summary"),counts=document.getElementById("pipeline-received-counts");
+  if(!line||!counts)return;
+  if(!summary?.available){line.textContent="Current evidence is unavailable.";counts.replaceChildren();return;}
+  line.textContent=summary.requests+" received requests · "+summary.affected_workloads+" workloads with security events · 15 minutes"+(detailLimited?" · Select one workload for retained stage executions.":"");
+  const pipeline=summary.pipeline;
+  const labels={allowed:"Allowed",limited:"Limited",blocked:"Blocked",decoy:"Decoy",unknown:"Unclassified"};
+  const detail=document.getElementById("pipeline-coverage-detail");if(detail){
+    detail.textContent=pipeline?.available?pipeline.requests.toLocaleString()+" received requests reported pipeline execution · "+Object.entries(pipeline.outcomes).map(([key,n])=>key+" "+n).join(" · "):"No pipeline execution totals were received for this window.";
+    if(pipeline?.stacks?.length){const ul=document.createElement("ul");ul.setAttribute("aria-label","Requests touching each policy stack");for(const row of pipeline.stacks){const li=document.createElement("li");li.textContent=row.id+" · "+row.requests+" requests";ul.append(li);}detail.append(ul);}
+  }
+  counts.replaceChildren(...Object.entries(labels).map(([key,label])=>{const el=document.createElement("span");el.textContent=label+" "+(summary.buckets||[]).reduce((sum,b)=>sum+(b[key]||0),0);return el;}));
+};
+
+(function protectionArchive(){
+ const button=document.getElementById("protection-archive"),rows=document.getElementById("protection-archive-rows"),label=document.getElementById("protection-scope-title");
+ if(!button)return;
+ let generation=0;
+ function scopeChanged(){generation++;const scope=window.getFleetScope?.()||{kind:"fleet",label:"Entire fleet"};button.hidden=scope.kind!=="agent";button.disabled=false;rows.replaceChildren();label.textContent=scope.label+" · received gateway activity";}
+ window.addEventListener("iv:fleet-scope-change",scopeChanged);scopeChanged();
+ button.onclick=async()=>{const s=window.getFleetScope?.(),current=generation;if(s?.kind!=="agent")return;button.disabled=true;
+   try{const res=await fetch("/client/api/security/events?"+new URLSearchParams({archive:"1",scope_kind:"agent",scope_id:s.id,limit:"30"}),{cache:"no-store"});
+     if(!res.ok)throw Error();const data=await res.json();if(current!==generation)return;
+     rows.replaceChildren(...data.events.map(row=>{const li=document.createElement("li");li.textContent=[row.time||row.timestamp,row.type||row.event_type,row.message].filter(Boolean).join(" · ");return li;}));
+     if(!data.events.length)rows.textContent="No retained workload events in this log window.";
+   }catch{if(current===generation)rows.textContent="Retained log unavailable.";}finally{if(current===generation)button.disabled=false;}
+ };
+})();
+
+(function minuteRecords(){
+  const panel=document.getElementById("gateway-minute-evidence");if(!panel)return;
+  const get=id=>document.getElementById("minute-records-"+id), list=get("list"), more=get("more");
+  let minute=null,cursor=null,active=null,request=0;
+  function reset(){request++;active?.abort();active=null;minute=null;cursor=null;panel.hidden=true;list.replaceChildren();more.hidden=true;}
+  async function load(append){
+    if(minute===null)return;
+    active?.abort();active=new AbortController();const version=++request;
+    const params=window.ivDesk.sourceParams("security");params.set("from_epoch",String(minute));params.set("until_epoch",String(minute+60));
+    params.set("records_only","1");params.set("limit","25");if(append&&cursor)params.set("before_id",String(cursor));
+    more.disabled=true;
+    try{
+      const reply=await fetch("/client/api/security/events?"+params,{cache:"no-store",signal:active.signal});
+      if(!reply.ok)throw Error();const payload=await reply.json();if(request!==version)return;
+      if(!append)list.replaceChildren();
+      for(const row of payload.events||[]){const item=document.createElement("li"), name=document.createElement("strong"), detail=document.createElement("span");
+        name.textContent=[row.type||row.event_type||"Event",row.method,row.path].filter(Boolean).join(" · ");
+        detail.textContent=[row.time,window.agentNames?.[row.agent_id]||row.agent_id,row.message].filter(Boolean).join(" · ");item.append(name,detail);list.append(item);}
+      cursor=payload.next_cursor;more.hidden=!cursor;
+      get("status").textContent=list.children.length?list.children.length+" retained security records shown.":"No security event was retained in this minute. Gateway outcome totals are shown above.";
+    }catch(error){if(version===request&&error.name!=="AbortError")get("status").textContent="Records unavailable. Select the minute to retry.";}
+    finally{if(version===request){more.disabled=false;active=null;}}
+  }
+  window.addEventListener("infraveil:gateway-minute",event=>{reset();minute=event.detail.start;panel.hidden=false;get("status").textContent="Reading recorded events…";load(false);});
+  window.addEventListener("iv:fleet-scope-change",()=>{reset();const chart=document.getElementById("sec-traffic-chart");if(chart)delete chart.dataset.selected;});
+  window.addEventListener("infraveil:access-paused",reset);
+  more.addEventListener("click",()=>load(true));get("close").addEventListener("click",()=>{const current=minute;reset();document.querySelector('.protection-minute[data-start="'+current+'"]')?.focus();});
+})();
+
+(function policyTargets(){
+  const menu=document.getElementById("policy-target-picker");if(!menu)return;
+  const select=document.getElementById("sec-scope-select"), field=document.getElementById("policy-target-search"),results=document.getElementById("policy-target-results"), status=document.getElementById("policy-target-status"), summary=menu.querySelector("summary");
+  let timer, request=0, controller, page=1, pages=1;
+  const previous=document.getElementById("policy-target-prev"),next=document.getElementById("policy-target-next");
+  function choose(id,name){
+    if(id!==select.value){
+      if(window.ivWafEditor && !window.ivWafEditor.leave())return;
+      select.replaceChildren(new Option("Entire workspace","global"));
+      if(id!=="global")select.add(new Option(name,id));
+      select.value=id;
+      select.dispatchEvent(new Event("change",{bubbles:true}));
+    }
+    summary.textContent="Edit policy for "+name;menu.open=false;summary.focus();
+  }
+  async function search(){
+    const version=++request;controller?.abort();controller=new AbortController();
+    const query=new URLSearchParams({kinds:"agents",scope_kind:"fleet",page:String(page),limit:"20",q:field.value.trim(),sort:"name"});
+    try{
+      const response=await fetch("/client/api/fleet/resources?"+query,{cache:"no-store",signal:controller.signal});
+      if(!response.ok)throw Error();const data=(await response.json()).resources?.agents;if(version!==request)return;
+      const rows=data?.items||[];results.replaceChildren(...rows.map(row=>{const b=document.createElement("button");b.type="button";b.className="iv-button";b.textContent=row.name||row.agent_id;b.onclick=()=>choose(row.agent_id,row.name||row.agent_id);return b;}));
+      const total=data?.page.total_items||0;pages=Math.max(1,Math.ceil(total/20));previous.disabled=page<=1;next.disabled=page>=pages;
+      status.textContent=rows.length?total+" matching workloads · page "+page+" of "+pages:"No matching workloads.";
+    }catch(error){if(version===request&&error.name!=="AbortError")status.textContent="Inventory unavailable. The edit target has been retained.";}
+  }
+  document.getElementById("policy-target-all").addEventListener("click",()=>choose("global","Entire workspace"));
+  previous.onclick=()=>{if(page>1){page--;search();}};next.onclick=()=>{if(page<pages){page++;search();}};
+  field.addEventListener("input",()=>{page=1;request++;controller?.abort();results.replaceChildren();clearTimeout(timer);timer=setTimeout(search,180);});
+  menu.addEventListener("toggle",()=>{if(menu.open)search();else{clearTimeout(timer);request++;controller?.abort();}});
 })();

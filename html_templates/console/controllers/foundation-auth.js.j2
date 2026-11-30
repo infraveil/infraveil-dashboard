@@ -14,6 +14,9 @@
           trackEvent: (...args) => trackDashboardEvent(...args),
           refreshAccount: () => fetchAccountInfo(),
         });
+        const {refresh: refreshSupportTickets, toggleTicket: toggleSupportTicket,
+          deleteTicket: deleteSupportTicket, submitTicket: submitSupportTicket,
+          submitReply: submitSupportReply, markRead: markSupportTicketRead} = supportController;
         function getConsoleScopedAgentId() {
           const scope = window.getFleetScope?.();
           return scope?.kind === "agent" ? scope.id : null;
@@ -110,177 +113,7 @@
           window.dispatchEvent(new CustomEvent("infraveil:session-expired"));
           window.location.replace("/login?logged_out=1#" + Date.now());
         }
-        function base64urlToBuffer(e) {
-          const t = e.replace(/-/g, "+").replace(/_/g, "/"),
-            n = t.padEnd(t.length + ((4 - (t.length % 4)) % 4), "="),
-            o = atob(n),
-            r = new ArrayBuffer(o.length),
-            s = new Uint8Array(r);
-          for (let e = 0; e < o.length; e++) s[e] = o.charCodeAt(e);
-          return r;
-        }
-        function bufferToBase64url(e) {
-          const t = new Uint8Array(e);
-          let n = "";
-          for (let e = 0; e < t.byteLength; e++) n += String.fromCharCode(t[e]);
-          return btoa(n)
-            .replace(/\+/g, "-")
-            .replace(/\//g, "_")
-            .replace(/=/g, "");
-        }
-        async function getBiometricTotpCode(authPurpose = "") {
-          const e = await fetch("/client/auth/webauthn/action-challenge", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ purpose: authPurpose }),
-          });
-          const t = await e.json().catch(() => ({}));
-          if (!e.ok) throw new Error(t.error || "A passkey is not available");
-          const n = {
-              ...t,
-              challenge: base64urlToBuffer(t.challenge),
-              allowCredentials: (t.allowCredentials || []).map((e) => ({
-                ...e,
-                id: base64urlToBuffer(e.id),
-              })),
-            },
-            o = await navigator.credentials.get({ publicKey: n }),
-            r = {
-              id: o.id,
-              rawId: bufferToBase64url(o.rawId),
-              type: o.type,
-              response: {
-                authenticatorData: bufferToBase64url(
-                  o.response.authenticatorData,
-                ),
-                clientDataJSON: bufferToBase64url(o.response.clientDataJSON),
-                signature: bufferToBase64url(o.response.signature),
-                userHandle: o.response.userHandle
-                  ? bufferToBase64url(o.response.userHandle)
-                  : null,
-              },
-            },
-            s = await fetch("/client/auth/webauthn/get-totp-token", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ credential: r, purpose: authPurpose }),
-            });
-          const a = await s.json().catch(() => ({}));
-          if (!s.ok) throw new Error(a.error || "Passkey verification failed");
-          if (!a.authorized && !a.auth_token) throw new Error("No authorization returned");
-          return a.auth_token || "__webauthn_elevated__";
-        }
-        function demoActionRequiresProtectedAuth(e = "") {
-          return false;
-        }
-        function showTotpPrompt(e, t, authPurpose = "") {
-          if (
-            (closeModal(),
-            APP_STATE.demo_mode && !demoActionRequiresProtectedAuth(e))
-          ) {
-            const e =
-              window.__demoTotpCode ||
-              APP_STATE.demo_totp ||
-              APP_STATE.demo_access_code ||
-              window.__demoAccessCode ||
-              "";
-            return void t(e);
-          }
-          const n = APP_STATE.action_auth_mode || "totp_only";
-          if (APP_STATE.demo_mode || "totp_or_pin" !== n) {
-            if (
-              !APP_STATE.demo_mode &&
-              "totp_or_webauthn" === n &&
-              _hasWebAuthn &&
-              window.PublicKeyCredential
-            ) {
-              const o = e;
-              createModal(
-                `\n                <div class="iv-auth-modal">\n                    <div class="iv-modal-header">\n                        <div class="iv-modal-icon"><i data-lucide="fingerprint"></i></div>\n                        <div><div class="iv-modal-eyebrow">Protected action</div><h3>Confirm with your passkey</h3><p>Approve <strong>${escapeHtml(e)}</strong> with this device, or use your authenticator code instead.</p></div>\n                    </div>\n                    <div id="biometric-status" class="iv-modal-callout">\n                        <i data-lucide="fingerprint"></i>\n                        <div><strong>Waiting for your device</strong><span id="biometric-status-text">Follow the passkey prompt from your device or security key.</span></div>\n                    </div>\n                    <div class="iv-modal-actions">\n                        <button class="btn-secondary" id="switch-to-totp-btn">Use TOTP instead</button>\n                        <button class="btn-secondary" onclick="closeModal()">Cancel</button>\n                    </div>\n                </div>\n                `,
-              );
-              return (
-                (async () => {
-                  try {
-                    const e = await getBiometricTotpCode(authPurpose);
-                    (await t(e), closeModal());
-                  } catch (e) {
-                    closeModal();
-                    showTotpFallback(o, t, authPurpose);
-                    showToast(
-                      e.message && e.message.toLowerCase().includes("cancel")
-                        ? "Passkey prompt cancelled. Use TOTP instead."
-                        : "Passkey unavailable. Use TOTP instead.",
-                      "error",
-                    );
-                  }
-                })(),
-                void setTimeout(() => {
-                  const n = document.getElementById("switch-to-totp-btn");
-                  n &&
-                    (n.onclick = () => {
-                      (closeModal(), showTotpFallback(e, t, authPurpose));
-                    });
-                }, 100)
-              );
-            }
-            showTotpFallback(e, t, authPurpose);
-          } else showTotpFallback(e, t, authPurpose);
-        }
-        function showTotpFallback(e, t, authPurpose = "") {
-          closeModal();
-          const n = APP_STATE.action_auth_mode || "totp_only",
-            a = APP_STATE.auth_prompt_behavior || "smart",
-            p = n === "totp_and_pin" && APP_STATE.pin_enabled,
-            o =
-              !APP_STATE.demo_mode &&
-              "totp_or_pin" === n &&
-              APP_STATE.pin_enabled,
-            r =
-              (createModal(
-                `\n            <div class="p-6">\n                <h3 class="text-blue-400 font-bold tracking-widest uppercase mb-2 flex items-center gap-2"><i data-lucide="shield" class="w-4 h-4"></i> Security Lock</h3>\n                <p class="text-xs text-gray-400 mb-6">Action: <span class="text-white">${escapeHtml(e)}</span><br/>${p ? "Use your Authenticator code and your account PIN." : o ? "Use either your Authenticator code or your account PIN." : "Please verify with your Authenticator app."}</p>\n                <input type="text" id="modal-totp-input" placeholder="000000" maxlength="6" class="ink-input w-full rounded-lg px-4 py-3 text-center text-xl tracking-[0.5em] font-mono-cli text-blue-400 mb-4">\n                ${(o || p) ? '<div class="text-center text-[10px] uppercase tracking-widest mb-3" style="color: var(--text-subtle)">' + (p ? "and" : "or") + '</div><input type="password" id="modal-pin-input" placeholder="Account PIN" maxlength="12" class="ink-input w-full rounded-lg px-4 py-3 text-center text-sm font-mono-cli text-white mb-4">' : ""}\n                <div class="flex justify-end gap-3">\n                    <button class="px-4 py-2 rounded-lg text-xs font-bold text-gray-400 hover:bg-white/5 transition-colors" onclick="closeModal()">CANCEL</button>\n                    <button class="px-4 py-2 rounded-lg text-xs font-bold bg-blue-500 text-white hover:brightness-110 transition-all" id="modal-submit-btn">AUTHORIZE</button>\n                </div>\n            </div>\n        `,
-              ),
-              document.getElementById("modal-totp-input"));
-          const s = document.getElementById("modal-pin-input");
-          ((o && "pin" === a ? s : r)?.focus(),
-            r.addEventListener("input", function (e) {
-              this.value = this.value.replace(/[^0-9]/g, "");
-            }));
-          (s &&
-            s.addEventListener("input", function () {
-              this.value = this.value.replace(/[^0-9]/g, "");
-            }),
-            s &&
-              s.addEventListener("keypress", function (e) {
-                "Enter" === e.key &&
-                  document.getElementById("modal-submit-btn").click();
-              }),
-            r.addEventListener("keypress", function (e) {
-              "Enter" === e.key &&
-                document.getElementById("modal-submit-btn").click();
-            }),
-            (document.getElementById("modal-submit-btn").onclick = () => {
-              const e = (r.value || "").trim(),
-                n = (s?.value || "").trim();
-              if (p) {
-                if (e.length < 6 || !/^\d{4,12}$/.test(n)) return showToast("Enter your Authenticator code and account PIN", "error");
-                _activeActionPin = n;
-                setTimeout(() => { _activeActionPin = ""; }, 15e3);
-                t(e);
-                closeModal();
-                return;
-              }
-              return o && /^\d{4,12}$/.test(n) && !e
-                ? ((_activeActionPin = n),
-                  setTimeout(() => {
-                    _activeActionPin = "";
-                  }, 15e3),
-                  t(""),
-                  void closeModal())
-                : e.length < 6
-                  ? showToast("Invalid TOTP length", "error")
-                  : ((_activeActionPin = ""), t(e), void closeModal());
-            }));
-        }
+{% include "identity/action-prompt.js.j2" %}
         function showEditNodePrompt(e, t, n, o) {
           (closeModal(),
             createModal(
@@ -292,7 +125,7 @@
                   .value.trim(),
                 t = document.getElementById("modal-type-input").value.trim();
               if (!e) return showToast("Name cannot be empty", "error");
-              showTotpPrompt("Update Node Details", (n) => {
+              showActionPrompt("Update Node Details", (n) => {
                 o(e, t, n);
               });
             }));

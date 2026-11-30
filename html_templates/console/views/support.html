@@ -13,13 +13,17 @@
                   Support Center
                 </div>
                 <h2 class="text-2xl text-white mt-2">
-                  Talk to an operator without leaving the dashboard
+                  Workspace support tickets
                 </h2>
                 <p class="text-sm mt-2" style="color: var(--text-muted)">
-                  Open a live support ticket with a quick summary, urgency, and
-                  the full context. When the admin replies, it shows up here and
-                  can also notify the workspace email.
+                  Describe the issue and its urgency. Replies appear in the ticket.
                 </p>
+                {% if app_config.support_conversations_available|default(false) and not app_config.demo_mode and app_config.workspace_context and 'support.manage' in app_config.workspace_context.capabilities %}
+                <p class="text-sm mt-3" style="color: var(--text-muted)">
+                  To share a file or continue a separate conversation with the support team,
+                  <a href="/support?workspace={{ app_config.workspace_context.workspace_id|urlencode }}" class="underline">open Support conversations</a>.
+                </p>
+                {% endif %}
               </div>
               <div class="grid grid-cols-2 gap-3 min-w-[260px]">
                 <div
@@ -40,7 +44,7 @@
                     class="text-3xl font-mono-cli mt-3"
                     style="color: var(--text-main)"
                   >
-                    0
+                    —
                   </div>
                 </div>
                 <div
@@ -60,7 +64,7 @@
                     id="support-unread-count"
                     class="text-3xl font-mono-cli mt-3 text-blue-300"
                   >
-                    0
+                    —
                   </div>
                 </div>
               </div>
@@ -75,14 +79,14 @@
                     Open A Ticket
                   </div>
                   <div class="text-sm mt-2" style="color: var(--text-muted)">
-                    Send a real support request instead of loose feedback.
-                    Critical tickets are prioritized automatically on the admin
-                    side, and replies use your workspace email automatically.
+                    Choose an urgency and describe what happened. You can request
+                    an email notification for the first reply at the verified workspace address.
                   </div>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label
+                      for="support-urgency"
                       class="block text-[10px] uppercase tracking-widest font-bold mb-2"
                       style="color: var(--text-subtle)"
                       >Urgency</label
@@ -99,24 +103,25 @@
                   </div>
                   <div>
                     <label
+                      for="support-contact-method"
                       class="block text-[10px] uppercase tracking-widest font-bold mb-2"
                       style="color: var(--text-subtle)"
-                      >Reply Via</label
+                      >Reply notifications</label
                     >
                     <select
                       id="support-contact-method"
                       class="ink-input w-full rounded-lg px-4 py-3 text-sm"
                     >
                       <option value="email_and_dashboard">
-                        Email + dashboard
+                        Dashboard and first-reply email
                       </option>
                       <option value="dashboard">Dashboard only</option>
-                      <option value="email">Email only</option>
                     </select>
                   </div>
                 </div>
                 <div>
                   <label
+                    for="support-category"
                     class="block text-[10px] uppercase tracking-widest font-bold mb-2"
                     style="color: var(--text-subtle)"
                     >Category</label
@@ -134,24 +139,28 @@
                 </div>
                 <div>
                   <label
+                    for="support-summary"
                     class="block text-[10px] uppercase tracking-widest font-bold mb-2"
                     style="color: var(--text-subtle)"
                     >Quick Description</label
                   >
                   <input
                     id="support-summary"
+                    maxlength="240"
                     class="ink-input w-full rounded-lg px-4 py-3 text-sm"
                     placeholder="Rate limit controls are resetting during edits"
                   />
                 </div>
                 <div>
                   <label
+                    for="support-description"
                     class="block text-[10px] uppercase tracking-widest font-bold mb-2"
                     style="color: var(--text-subtle)"
                     >Full Detail</label
                   >
                   <textarea
                     id="support-description"
+                    maxlength="4000"
                     rows="7"
                     class="ink-input w-full rounded-lg px-4 py-3 text-sm"
                     placeholder="What happened, what you expected, steps to reproduce, and anything urgent the operator should know."
@@ -161,7 +170,7 @@
                   onclick="submitSupportTicket()"
                   class="btn-primary w-full px-6 py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
                 >
-                  Start Live Ticket
+                  Open workspace ticket
                 </button>
               </div>
               <div class="acrylic-panel rounded-2xl p-6 space-y-4">
@@ -171,16 +180,13 @@
                       class="text-[10px] uppercase tracking-widest font-bold"
                       style="color: var(--text-subtle)"
                     >
-                      Live Ticket Feed
+                      Ticket history
                     </div>
                     <div class="text-sm mt-2" style="color: var(--text-muted)">
                       Replies from admin show here and unread updates are
                       highlighted.
                     </div>
                   </div>
-                  <span class="inline-flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-emerald-300">
-                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Auto Sync
-                  </span>
                 </div>
                 <div
                   id="support-ticket-list"

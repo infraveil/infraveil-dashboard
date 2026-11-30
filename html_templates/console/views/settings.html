@@ -26,11 +26,11 @@
                 </div>
                 <div class="acrylic-panel rounded-2xl px-4 py-3">
                   <div class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">Access</div>
-                  <div class="text-sm text-white mt-1">TOTP, PIN, passkeys</div>
+                  <div class="text-sm text-white mt-1">Passkeys only</div>
                 </div>
                 <div class="acrylic-panel rounded-2xl px-4 py-3">
                   <div class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">Recovery</div>
-                  <div class="text-sm text-white mt-1">Authenticator reset</div>
+                  <div class="text-sm text-white mt-1">Passkeys and saved recovery</div>
                 </div>
               </div>
             </div>
@@ -106,250 +106,7 @@
                 </div>
               </div>
             </div>
-            <div id="settings-auth-panel" class="p-8 space-y-8 border-t border-white/10">
-              <div>
-                <h3
-                  class="text-sm font-bold uppercase tracking-widest"
-                  style="color: var(--text-main)"
-                >
-                  Sign-in and action approvals
-                </h3>
-                <p class="text-xs mt-2" style="color: var(--text-muted)">
-                  Manage sign-in methods, recovery options, and verification
-                  for sensitive actions.
-                </p>
-              </div>
-              <div class="iv-access-methods grid md:grid-cols-3 gap-4">
-                <div
-                  class="rounded-xl border px-4 py-4"
-                  style="
-                    border-color: var(--table-border);
-                    background: rgba(255, 255, 255, 0.02);
-                  "
-                >
-                  <div
-                    class="text-[10px] uppercase tracking-widest font-bold"
-                    style="color: var(--text-subtle)"
-                  >
-                    Authenticator App
-                  </div>
-                  <div id="settings-totp-status" class="text-sm mt-2">
-                    Loading...
-                  </div>
-                  <div
-                    id="settings-totp-reset-at"
-                    class="text-[11px] mt-2"
-                    style="color: var(--text-muted)"
-                  >
-                    Last reset: -
-                  </div>
-                </div>
-                <div
-                  class="rounded-xl border px-4 py-4"
-                  style="
-                    border-color: var(--table-border);
-                    background: rgba(255, 255, 255, 0.02);
-                  "
-                >
-                  <div
-                    class="text-[10px] uppercase tracking-widest font-bold"
-                    style="color: var(--text-subtle)"
-                  >
-                    Account PIN
-                  </div>
-                  <div id="settings-pin-status" class="text-sm mt-2">
-                    Loading...
-                  </div>
-                  <div
-                    class="text-[11px] mt-2"
-                    style="color: var(--text-muted)"
-                  >
-                    An optional approval method for supported sensitive actions.
-                    A PIN does not replace your sign-in method.
-                  </div>
-                </div>
-                <div
-                  class="rounded-xl border px-4 py-4"
-                  style="
-                    border-color: var(--table-border);
-                    background: rgba(255, 255, 255, 0.02);
-                  "
-                >
-                  <div
-                    class="text-[10px] uppercase tracking-widest font-bold"
-                    style="color: var(--text-subtle)"
-                  >
-                    Passkeys
-                  </div>
-                  <div id="settings-webauthn-status" class="text-sm mt-2">
-                    Loading...
-                  </div>
-                  <div
-                    class="text-[11px] mt-2"
-                    style="color: var(--text-muted)"
-                  >
-                    Sign in and approve actions with a device passkey, Windows Hello,
-                    or a security key. Add a backup without replacing existing keys.
-                  </div>
-                  <button
-                    id="settings-passkey-setup"
-                    type="button"
-                    onclick="startPasskeySetup()"
-                    class="btn-secondary hidden w-full mt-4 px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
-                  >
-                    <span id="settings-passkey-label">Add passkey or security key</span>
-                  </button>
-                </div>
-              </div>
-              <div class="grid md:grid-cols-2 gap-6">
-                <div class="space-y-3">
-                  <label
-                    class="block text-[10px] uppercase font-bold tracking-widest"
-                    style="color: var(--text-subtle)"
-                    for="settings-pin-input">Set or change PIN</label
-                  >
-                  <input
-                    id="settings-pin-input"
-                    type="password"
-                    maxlength="12"
-                    inputmode="numeric"
-                    placeholder="8 to 12 digits"
-                    class="ink-input w-full rounded-lg px-4 py-3 text-sm font-mono-cli"
-                  />
-                  <div class="flex gap-3">
-                    <button
-                      onclick="saveAccountPin()"
-                      class="btn-primary flex-1 py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
-                    >
-                      Save PIN
-                    </button>
-                    <button
-                      onclick="removeAccountPin()"
-                      class="btn-secondary flex-1 py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
-                    >
-                      Remove PIN
-                    </button>
-                  </div>
-                </div>
-                <div class="space-y-3">
-                  <label
-                    class="block text-[10px] uppercase font-bold tracking-widest"
-                    style="color: var(--text-subtle)"
-                    >Reset authenticator</label
-                  >
-                  <p class="text-xs" style="color: var(--text-muted)">
-                    Reset requires your current authenticator code unless you
-                    use the recovery email path allowed by your policy.
-                  </p>
-                  <div class="flex gap-3">
-                    <button
-                      onclick="resetTotpFromSettings()"
-                      class="btn-secondary flex-1 py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
-                    >
-                      Use Current Authenticator
-                    </button>
-                    <button
-                      onclick="startTotpRecoveryEmailFlow()"
-                      class="btn-secondary flex-1 py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
-                    >
-                      Use Recovery Email
-                    </button>
-                  </div>
-                  <div
-                    class="rounded-xl border px-4 py-4 text-xs space-y-2"
-                    style="
-                      border-color: rgba(96, 165, 250, 0.18);
-                      background: rgba(30, 58, 138, 0.08);
-                    "
-                  >
-                    <div
-                      class="text-[10px] uppercase tracking-widest font-bold text-blue-300"
-                    >
-                      Setup secret
-                    </div>
-                    <div style="color: var(--text-muted)">
-                      The new secret is displayed during setup only.
-                      Save it in your authenticator before closing the setup dialog.
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div class="pt-6 border-t" style="border-color: var(--table-border)">
-                <div class="text-[11px] uppercase tracking-widest font-semibold" style="color: var(--text-subtle)">Approval Policy</div>
-              </div>
-              <div class="grid md:grid-cols-2 gap-6">
-                <div class="space-y-3">
-                  <label
-                    class="block text-[10px] uppercase font-bold tracking-widest"
-                    style="color: var(--text-subtle)"
-                    for="settings-action-auth-mode">Action verification</label
-                  >
-                  <select
-                    id="settings-action-auth-mode"
-                    class="ink-input w-full rounded-lg px-4 py-3 text-sm"
-                  >
-                    <option value="totp_only">TOTP only</option>
-                    <option value="totp_or_webauthn">
-                      TOTP or passkey
-                    </option>
-                    <option value="totp_or_pin">TOTP or PIN</option>
-                  </select>
-                  <div class="text-[11px]" style="color: var(--text-muted)">
-                    Select which configured methods can approve sensitive actions.
-                    This does not change the account's sign-in methods.
-                  </div>
-                </div>
-                <div class="space-y-3">
-                  <label
-                    class="block text-[10px] uppercase font-bold tracking-widest"
-                    style="color: var(--text-subtle)"
-                    for="settings-recovery-mode">Authenticator recovery</label
-                  >
-                  <select
-                    id="settings-recovery-mode"
-                    class="ink-input w-full rounded-lg px-4 py-3 text-sm"
-                  >
-                    <option value="totp_or_email">
-                      Current authenticator or recovery email
-                    </option>
-                    <option value="totp_only">
-                      Current authenticator only
-                    </option>
-                    <option value="email_only">Recovery email only</option>
-                  </select>
-                  <div class="text-[11px]" style="color: var(--text-muted)">
-                    Choose the permitted method for requesting an authenticator reset.
-                  </div>
-                </div>
-              </div>
-              <div class="space-y-3">
-                <label
-                  class="block text-[10px] uppercase font-bold tracking-widest"
-                  style="color: var(--text-subtle)"
-                  for="settings-auth-prompt-behavior">Preferred approval method</label
-                >
-                <select
-                  id="settings-auth-prompt-behavior"
-                  class="ink-input w-full rounded-lg px-4 py-3 text-sm"
-                >
-                  <option value="smart">Smart default</option>
-                  <option value="pin">Prefer PIN when available</option>
-                  <option value="webauthn">Prefer a passkey when available</option>
-                  <option value="totp">Prefer TOTP</option>
-                  <option value="manual">Manual choice</option>
-                </select>
-                <div class="text-[11px]" style="color: var(--text-muted)">
-                  Choose which available method is offered first.
-                  Other permitted methods remain available.
-                </div>
-              </div>
-              <button
-                onclick="saveSecurityModes()"
-                class="btn-primary w-full py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
-              >
-                Save approval settings
-              </button>
-            </div>
+{% include "identity/passkey-settings.html" %}
             <div id="settings-feedback-panel" class="acrylic-panel p-8 rounded-2xl space-y-6">
               <div>
                 <h3
@@ -550,6 +307,7 @@
             </div>
             <div
               id="delete-account-section"
+              data-capability="workspace.delete"
               class="hidden p-8 space-y-4 border-t border-red-500/20"
             >
               <div class="flex items-start gap-4">

@@ -4,16 +4,38 @@
               showToast("Runtime contract opened. Demo edits validate locally.", "info"),
               void openEditor(e, window.__demoAccessCode || "")
             );
-          showTotpPrompt("Inspect Runtime Contract", (t) => openEditor(e, t));
+          showActionPrompt("Inspect Runtime Contract", (t) => openEditor(e, t));
+        }
+        let contractLoadGeneration = 0;
+        let loadedWiring = null;
+        function reviewEditorWiring() {
+          syncCurrentEditorFile();
+          if (currentTab !== "infraveil.json") switchEditorTab("infraveil.json");
+          const content = editorFiles["infraveil.json"] || "";
+          const source = loadedWiring?.content === content ? loadedWiring.source : "Unsaved draft";
+          runtimeSetupController.renderWiring(content, source);
+          document.getElementById("view-editor").dataset.deskEditor = "summary";
+          document.getElementById("contract-wiring").focus();
         }
         async function openEditor(e, t) {
+          const generation = ++contractLoadGeneration;
+          const loadingMessage = "Loading runtime contract from server...";
+          const currentLoad = () => generation === contractLoadGeneration &&
+            String(currentAgentId) === String(e);
+          const wiring = document.getElementById("contract-wiring");
+          wiring.setAttribute("aria-busy", "true");
+          wiring.querySelectorAll("button").forEach(button => { button.disabled = true; });
+          loadedWiring = null;
+          document.getElementById("contract-wiring-path").replaceChildren();
+          document.getElementById("contract-wiring-health").textContent = "Loading application wiring…";
+          closeRuntimeWizard();
           const authHeaders = {};
-          !isDemoWorkspace() && t && (authHeaders["X-TOTP-Auth"] = t);
+          !isDemoWorkspace() && t && (authHeaders["X-Infraveil-Approval"] = t);
           ((currentAgentId = e),
             (document.getElementById("editor-target-node").innerText = e),
             switchView("editor"),
             initRuntimeContractEditor(),
-            setEditorValue("Loading runtime contract from server..."),
+            setEditorValue(loadingMessage),
             (editorFiles = {
               "infraveil.json": APP_STATE.demo_mode
                 ? String(DEFAULT_EDITOR_FILES["infraveil.json"] || "{}")
@@ -25,10 +47,18 @@
           editorFileFilter = "";
           try {
             const response = await fetch(
-              `/client/api/source?agent_id=${e}&path=infraveil.json`,
+              `/client/api/source?agent_id=${encodeURIComponent(e)}&path=infraveil.json`,
               { headers: authHeaders },
             );
             const body = await response.json().catch(() => ({}));
+            if (!currentLoad()) return;
+            if (getEditorValue() !== loadingMessage) {
+              wiring.removeAttribute("aria-busy");
+              wiring.querySelectorAll("button").forEach(button => { button.disabled = false; });
+              runtimeSetupController.renderWiring(getEditorValue(), "Unsaved draft");
+              showToast("Your draft changed while the saved contract was loading. Your edits were kept.", "info");
+              return;
+            }
             if (response.ok && typeof body.content === "string") {
               editorFiles = { "infraveil.json": body.content };
             } else if (!APP_STATE.demo_mode && response.status !== 404) {
@@ -41,9 +71,13 @@
             currentTab = "infraveil.json";
             switchEditorTab("infraveil.json");
             window.validateInfraveilContract?.();
-            showToast("Runtime contract loaded.", "info");
-            runtimeSetupController.resetDismissal();
-            maybeOfferRuntimeSetupGuide();
+            if (getCurrentViewId() === "editor") showToast("Runtime contract loaded.", "info");
+            const content = editorFiles["infraveil.json"];
+            const source = response.ok && typeof body.content === "string" ? "Saved contract" : APP_STATE.demo_mode ? "Starter configuration" : "No saved contract";
+            loadedWiring = {content, source};
+            runtimeSetupController.renderWiring(content, source);
+            wiring.removeAttribute("aria-busy");
+            wiring.querySelectorAll("button").forEach(button => { button.disabled = false; });
             const r = document.getElementById("editor-pkg-hash-display");
             if (r)
               try {
@@ -52,18 +86,32 @@
                   const n = ((await t.json()).agents || []).find(
                     (t) => t.agent_id === e,
                   );
+                  if (!currentLoad()) return;
                   if (n && n.payload_hash) {
-                    const e = n.payload_hash;
-                    r.innerHTML = `<span style="color:#fcd34d;font-weight:600">${e.substring(0, 8)}</span>${e.substring(8)}`;
+                    r.textContent = n.payload_hash;
                   } else
                     r.innerHTML =
                       '<span style="color: var(--text-subtle)">No hash on record yet</span>';
                 }
               } catch (e) {
+                if (!currentLoad()) return;
                 r.innerHTML =
                   '<span style="color: var(--text-subtle)">Deploy to register hash</span>';
               }
           } catch (e) {
+            if (!currentLoad()) return;
+            wiring.removeAttribute("aria-busy");
+            if (getEditorValue() !== loadingMessage) {
+              wiring.querySelectorAll("button").forEach(button => { button.disabled = false; });
+              runtimeSetupController.renderWiring(getEditorValue(), "Unsaved draft");
+              showToast("The saved contract could not be read. Your draft was kept.", "error");
+              return;
+            }
+            if (getCurrentViewId() !== "editor") {
+              setEditorValue("");
+              document.getElementById("contract-wiring-health").textContent = "The contract could not be loaded. Open it again from Workloads.";
+              return;
+            }
             const t = document.getElementById("nav-editor");
             (showToast(e.message, "error"),
               setEditorValue(""),
@@ -94,7 +142,7 @@
             );
           APP_STATE.demo_mode
             ? showToast("Demo validation passed. Saving requires your own workspace.", "info")
-            : showTotpPrompt(
+            : showActionPrompt(
                 "Saving runtime contract for " + targetAgentId.substring(0, 8),
                 async (e) => {
                   try {
@@ -105,7 +153,7 @@
                       method: "POST",
                       headers: {
                         "Content-Type": "application/json",
-                        "X-TOTP-Auth": e,
+                        "X-Infraveil-Approval": e,
                       },
                       body: JSON.stringify({
                         agent_id: targetAgentId,
@@ -119,13 +167,17 @@
                         e.error || "Failed to save runtime contract",
                       );
                     }
+                    if (String(currentAgentId) === targetAgentId) {
+                      loadedWiring = {content:contract, source:"Saved contract"};
+                      if (getEditorValue() === contract) runtimeSetupController.renderWiring(contract, loadedWiring.source);
+                    }
                     showToast("Compiling infrastructure package...", "info");
                     if (window.ivDashboardAccess?.paused || String(currentAgentId) !== targetAgentId) throw new Error("Contract saved, but applying stopped because access or the selected target changed. Review before applying.");
                     let r = await fetch("/client/api/deploy", {
                       method: "POST",
                       headers: {
                         "Content-Type": "application/json",
-                        "X-TOTP-Auth": e,
+                        "X-Infraveil-Approval": e,
                       },
                       body: JSON.stringify({ agent_id: targetAgentId }),
                     });
@@ -144,8 +196,7 @@
                             "editor-pkg-hash-display",
                           );
                           if (e) {
-                            const n = t.payload_hash;
-                            e.innerHTML = `<span style="color:#fcd34d;font-weight:600">${n.substring(0, 8)}</span>${n.substring(8)}`;
+                            e.textContent = t.payload_hash;
                           }
                         }
                         const n = t.services
@@ -173,7 +224,7 @@
               );
         }
         function promptBlockIpDirect(e, t) {
-          showTotpPrompt(`Block IP ${e}`, async (n) => {
+          showActionPrompt(`Block IP ${e}`, async (n) => {
             try {
               const o = document.getElementById("sec-scope-select").value;
               if (
@@ -182,7 +233,7 @@
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
-                      "X-TOTP-Auth": n,
+                      "X-Infraveil-Approval": n,
                     },
                     body: JSON.stringify({
                       ip: e,
@@ -201,7 +252,7 @@
           });
         }
         function promptWhitelistIpDirect(e) {
-          showTotpPrompt(`Whitelist IP ${e}`, async (t) => {
+          showActionPrompt(`Whitelist IP ${e}`, async (t) => {
             try {
               if (
                 !(
@@ -209,7 +260,7 @@
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
-                      "X-TOTP-Auth": t,
+                      "X-Infraveil-Approval": t,
                     },
                     body: JSON.stringify({ ip: e, action: "add" }),
                   })
@@ -367,35 +418,11 @@
           window.lucide && lucide.createIcons();
         }
         document.addEventListener("DOMContentLoaded", () => {
-          const e =
-              performance.getEntriesByType &&
-              performance.getEntriesByType("navigation")[0],
-            t = e && "reload" === e.type,
-            questionnaireConfigured = !!APP_STATE.questionnaire_defaults?.configured;
-          if (APP_STATE.demo_mode) {
-            const e =
-              APP_STATE.demo_session_key ||
-              `${APP_STATE.demo_tour_mode || "production"}:${APP_STATE.demo_username || ""}:${APP_STATE.demo_access_code || ""}`;
-            if (sessionStorage.getItem(DEMO_TOUR_SESSION_KEY) !== e)
-              (sessionStorage.setItem(DEMO_TOUR_SESSION_KEY, e),
-                sessionStorage.removeItem(DEMO_TOUR_CLOSED_KEY),
-                sessionStorage.removeItem(DEMO_TOUR_INDEX_KEY),
-                questionnaireConfigured
-                  ? sessionStorage.setItem("infraveil-demo-questionnaire-complete", "1")
-                  : sessionStorage.removeItem("infraveil-demo-questionnaire-complete"),
-                (demoTourIndex = 0));
+          if(APP_STATE.workspace_context?.synthetic){
+            buildAccountMenuPages();applyWorkspaceState();dismissDashboardLoader();
+            switchView(window.ivDesk.initialView(APP_STATE.workspace_context.experience==='teams'?'teams':window.ivWorkspace.defaultView()));
+            return;
           }
-          (isProductionDemo() &&
-            !t &&
-            (sessionStorage.removeItem(DEMO_TOUR_CLOSED_KEY),
-            sessionStorage.removeItem(DEMO_TOUR_INDEX_KEY),
-            questionnaireConfigured
-              ? sessionStorage.setItem("infraveil-demo-questionnaire-complete", "1")
-              : sessionStorage.removeItem("infraveil-demo-questionnaire-complete"),
-            (demoTourIndex = 0)),
-            window.addEventListener("pageshow", (e) => {
-              e.persisted && window.location.reload();
-            }));
           const n = document.getElementById("source-code-editor");
           n &&
             (APP_STATE.demo_mode &&
@@ -411,41 +438,11 @@
               (o.title =
                 "Validation is interactive in the demo; saving requires your own workspace.")),
             buildAccountMenuPages(),
-            switchView("overview"),
+            switchView(window.ivDesk.initialView(window.ivWorkspace.defaultView())),
             applyWorkspaceState(),
             setTimeout(maybeShowAccountOnboardingPrompt, 850),
-            dismissDashboardLoader(),
-            document
-              .getElementById("demo-tour-skip")
-              .addEventListener("click", closeDemoTour),
-            document
-              .getElementById("demo-tour-back")
-              .addEventListener("click", () => {
-                demoTourIndex <= 0 ||
-                  ((demoTourIndex -= 1), renderDemoTourStep());
-              }),
-            document
-              .getElementById("demo-tour-step-skip")
-              .addEventListener("click", () => {
-                advanceDemoTourStep({ skipped: !0 });
-              }),
-            document
-              .getElementById("demo-tour-next")
-              .addEventListener("click", () => {
-                advanceDemoTourStep();
-              }),
-            APP_STATE.demo_mode)
-          ) {
-            const e = parseInt(
-              sessionStorage.getItem(DEMO_TOUR_INDEX_KEY) || "0",
-              10,
-            );
-            (Number.isFinite(e) &&
-              e >= 0 &&
-              (demoTourIndex = Math.min(e, currentDemoSteps().length - 1)),
-              "1" !== sessionStorage.getItem(DEMO_TOUR_CLOSED_KEY) &&
-                setTimeout(startDemoTour, 600));
-          }
+            dismissDashboardLoader(), APP_STATE.demo_mode)
+          ) window.ivEvaluation?.render();
         });
         function updateUserRuntimeStatus(e = {}) {
           const t = e.inventory || {},

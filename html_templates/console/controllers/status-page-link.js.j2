@@ -1,5 +1,6 @@
 
       (function () {
+        var statusLinkGeneration = 0, statusLinkChangePending = false;
         function applyStatusLink(d) {
           var row = document.getElementById("status-link-row");
           var enable = document.getElementById("status-link-enable");
@@ -11,7 +12,7 @@
             row.style.display = "flex";
             if (input) input.value = d.url;
             if (open) open.href = d.url;
-            enable.textContent = "Live";
+            enable.textContent = "Enabled";
             enable.disabled = true;
             enable.style.opacity = "0.6";
             enable.style.cursor = "default";
@@ -25,34 +26,47 @@
           }
         }
         window.loadStatusLink = function () {
-          fetch("/client/api/status-page", { credentials: "same-origin", headers: { Accept: "application/json" } })
+          if (statusLinkChangePending) return Promise.resolve(null);
+          var generation = ++statusLinkGeneration;
+          return fetch("/client/api/status-page", { credentials: "same-origin", headers: { Accept: "application/json" } })
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (d) applyStatusLink(d); })
+            .then(function (d) { if (d && generation === statusLinkGeneration) applyStatusLink(d); })
             .catch(function () {});
         };
         function rotate(disable) {
+          if (statusLinkChangePending) {
+            if (window.showToast) showToast("A status-link change is still pending.", "info");
+            return Promise.resolve({ pending: true });
+          }
+          statusLinkChangePending = true;
+          statusLinkGeneration += 1;
           return fetch("/client/api/status-page/rotate", {
             method: "POST", credentials: "same-origin",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({ disable: !!disable }),
-          }).then(function (r) { return r.ok ? r.json() : null; });
+          }).then(function (r) { return r.ok ? r.json() : null; })
+            .catch(function () { return null; })
+            .finally(function () { statusLinkChangePending = false; });
         }
         window.generateStatusLink = function () {
-          rotate(false).then(function (d) {
+          return rotate(false).then(function (d) {
+            if (d && d.pending) return;
             if (d && d.success) { applyStatusLink(d); if (window.showToast) showToast("Public status link generated.", "success"); }
             else if (window.showToast) showToast("Couldn't generate link.", "error");
           });
         };
         window.rotateStatusLink = async function () {
           if (!(await ivConfirm("Revoke the current link and generate a new one? The old link will stop working immediately.", { confirmText: "Revoke & regenerate", danger: true }))) return;
-          rotate(false).then(function (d) {
+          return rotate(false).then(function (d) {
+            if (d && d.pending) return;
             if (d && d.success) { applyStatusLink(d); if (window.showToast) showToast("Old link revoked — new link is live.", "success"); }
             else if (window.showToast) showToast("Couldn't regenerate link.", "error");
           });
         };
         window.disableStatusLink = async function () {
           if (!(await ivConfirm("Disable the public status page? The link will stop working until you generate a new one.", { confirmText: "Disable", danger: true }))) return;
-          rotate(true).then(function (d) {
+          return rotate(true).then(function (d) {
+            if (d && d.pending) return;
             if (d && d.success) { applyStatusLink(d); if (window.showToast) showToast("Public status page disabled.", "success"); }
             else if (window.showToast) showToast("Couldn't disable link.", "error");
           });
@@ -61,8 +75,14 @@
           var input = document.getElementById("status-link-input");
           if (!input || !input.value) return;
           var done = function () { if (window.showToast) showToast("Link copied.", "success"); };
-          if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(input.value).then(done, function () { input.select(); document.execCommand("copy"); done(); });
-          else { input.select(); document.execCommand("copy"); done(); }
+          function selectAndCopy() {
+            input.focus();
+            input.select();
+            try { if (document.execCommand("copy")) { done(); return; } } catch (_) {}
+            if (window.showToast) showToast("The link is selected. Use your browser's Copy command.", "info");
+          }
+          if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(input.value).then(done, selectAndCopy);
+          selectAndCopy();
         };
       })();
     

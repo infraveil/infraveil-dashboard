@@ -549,6 +549,12 @@
         const runtimeSetupController = window.InfraveilUI.runtimeSetup.createController({
           document,
           readEditorFiles: () => editorFiles,
+          readEditorValue: getEditorValue,
+          closeMenus() {
+            window.ivCloseUserMenu?.();
+            window.ivCloseGuides?.();
+            window.ivCloseDashboardSearch?.();
+          },
           readCurrentTab: () => currentTab,
           isDemo: () => APP_STATE.demo_mode,
           syncCurrentEditorFile,
@@ -624,14 +630,16 @@
           updateEditorHash();
         }
         function showRawRuntimeJson() {
+          if (document.getElementById("contract-wiring").getAttribute("aria-busy") === "true") return;
+          closeRuntimeWizard();
+          document.getElementById("view-editor").dataset.deskEditor="advanced";
           const e = document.getElementById("runtime-config-panel");
           e && e.classList.remove("active");
           initRuntimeContractEditor();
         }
         function showRuntimeConfigPanel() {
-          // The field-based "Runtime Setup" form was removed in favor of the Guided wizard
-          // (default) + raw JSON (Manual). Any legacy caller just lands on the raw editor.
-          showRawRuntimeJson();
+          // Selecting the manifest updates its contents without switching presentation.
+          renderRuntimeConfigPanel();
         }
         function renderRuntimeConfigPanel() {
           // Form panel retired (Guided wizard is the default editing surface). Keep the overlay
@@ -640,9 +648,18 @@
           if (e) { e.classList.remove("active"); e.innerHTML = ""; }
         }
         function maybeOfferRuntimeSetupGuide() { return runtimeSetupController.maybeOfferRuntimeSetupGuide(); }
-        function openRuntimeSetupGuide() { return runtimeSetupController.openRuntimeSetupGuide(); }
+        function openRuntimeSetupGuide() {
+          const view=document.getElementById("view-editor"),wizard=document.getElementById("runtime-wizard");
+          if (document.getElementById("contract-wiring").getAttribute("aria-busy") === "true") return;
+          view.dataset.deskEditor="guided";document.getElementById("contract-wiring").append(wizard);
+          return runtimeSetupController.openRuntimeSetupGuide();
+        }
         function openRuntimeWizard() { return runtimeSetupController.openRuntimeWizard(); }
-        function closeRuntimeWizard() { return runtimeSetupController.closeRuntimeWizard(); }
+        function closeRuntimeWizard(options) {
+          const el = document.getElementById("runtime-wizard");
+          if (!el || el.classList.contains("hidden")) return;
+          return runtimeSetupController.closeRuntimeWizard(options);
+        }
         function pickRuntimeWizKind(id) { return runtimeSetupController.pickRuntimeWizKind(id); }
         function runtimeWizNext() { return runtimeSetupController.runtimeWizNext(); }
         function runtimeWizBack() { return runtimeSetupController.runtimeWizBack(); }

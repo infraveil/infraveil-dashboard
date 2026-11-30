@@ -1,0 +1,15 @@
+async function confirmDeleteAccount() {
+  if (!await ivConfirm('This permanently deletes this workspace, its agents, logs and configurations. Your personal passkeys and other workspace memberships remain.', {
+    title:'Delete workspace',confirmText:'Continue to passkey',danger:true
+  })) return;
+  return deleteAccount();
+}
+async function deleteAccount() {
+  try {
+    const response = await fetch('/client/api/delete-account', { method:'POST',
+      headers:{'Content-Type':'application/json','X-Infraveil-Approval':await getActionApproval('Delete account')},body:'{}' });
+    const result=await response.json();
+    if(!response.ok || !result.success) throw new Error(result.error || 'Account deletion failed.');
+    window.location.replace('/client/workspaces');
+  } catch(error) { showToast(error.message || 'Account deletion cancelled.', 'error'); }
+}

@@ -1,0 +1,11 @@
+{% extends 'teams/base.html' %}
+{% block title %}Choose an evaluation{% endblock %}
+{% block intro %}<h1>Explore Infraveil</h1><p class="teams-muted">Choose a server-connected evaluation or explore the interface with sample data.</p>{% endblock %}
+{% block content %}
+<div class="teams-grid">
+<section class="teams-card iv-pane"><div class="iv-pane-head"><h2>Connect a Linux server</h2></div><p>Enroll a server you control and bring the supplied starter API online. The dashboard follows its launcher report, app health and gateway traffic.</p><a href="/demo?tour=production" class="teams-button primary iv-button">Open connected evaluation</a></section>
+<section class="teams-card iv-pane"><div class="iv-pane-head"><h2>Explore the interface</h2></div><p>These four isolated workspaces use sample data. Choose a product and the features you want to inspect.</p>
+{% for id,label in [('standard','Normal'),('teams','Teams')] %}<div class="teams-row"><strong>{{ label }}</strong><span class="iv-actions"><button type="button" data-demo-experience="{{ id }}" class="teams-button iv-button">{{ label }} preview</button><button type="button" data-demo-experience="{{ id }}" data-demo-protected="true" class="teams-button iv-button">{{ label }} + Protected Workloads</button></span></div>{% endfor %}
+<p class="teams-muted">Protected previews include separate guest kernels, network contracts, quarantine, freeze and simulated host-owner review.</p></section></div>
+{% endblock %}
+{% block scripts %}<script src="/static/enterprise/optional-attribution.js" data-portal-entry{% if optional_measurement_signal is defined and optional_measurement_signal() %} data-privacy-signal{% endif %}></script><script src="/static/console/features/teams/demos.js"></script>{% endblock %}

@@ -37,7 +37,9 @@
         function canonicalLauncherHostId(e, t = window.__launcherHosts || []) {
           const n = launcherHostIdentity(e);
           if (!n) return "";
-          const o = (Array.isArray(t) ? t : []).find((t) => launcherHostMatches(t, e));
+          const hosts = Array.isArray(t) ? t : [];
+          if (hosts.some(host => launcherHostIdentity(host) === n)) return n;
+          const o = hosts.find((t) => launcherHostMatches(t, e));
           return o ? launcherHostIdentity(o) : n;
         }
         function agentIdentity(e) {
@@ -126,16 +128,16 @@
             );
           } catch (e) {}
         }
-        function reconcileDashboardSelections(e = [], t = []) {
+        function reconcileDashboardSelections(e = [], t = [], completeInventory = true) {
           const n = hostIdSet(e);
           loadStoredLauncherSelection().forEach((t) => {
-            const o = canonicalLauncherHostId(t, e);
+            const o = completeInventory ? canonicalLauncherHostId(t, e) : t;
             o && selectedLauncherHostIds.add(o);
           });
           selectedLauncherHostIds = new Set(
             [...selectedLauncherHostIds]
-              .map((t) => canonicalLauncherHostId(t, e))
-              .filter((e) => e && (!n.size || n.has(e))),
+              .map((t) => completeInventory ? canonicalLauncherHostId(t, e) : t)
+              .filter((e) => e && (!completeInventory || !n.size || n.has(e))),
           );
           currentLauncherHostId = resolveActiveLauncherHostId(e);
           const o = new Set(
@@ -144,7 +146,7 @@
           selectedWorkloadIds = new Set(
             [...selectedWorkloadIds]
               .map(agentIdentity)
-              .filter((e) => e && (!o.size || o.has(e))),
+              .filter((e) => e && (!completeInventory || !o.size || o.has(e))),
           );
           saveStoredLauncherSelection();
           updateLauncherBulkActions();

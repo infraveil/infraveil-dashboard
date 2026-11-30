@@ -10,94 +10,15 @@
           // retired provider chat has no DOM/composer or accessible Send action.
           if (e !== false) switchView("remediation");
         }
-        (startJohnnyRefresh(),
-          document
-            .getElementById("settings-action-auth-mode")
-            ?.addEventListener("change", async (ev) => {
-              // Lockout guard: every mode except "TOTP or PIN" REMOVES PIN as an approval factor.
-              // Since approvals then require TOTP/passkey only, an operator without that factor
-              // enrolled would be permanently locked out — with no PIN path to revert. (BUG-7)
-              const v = ev.target.value;
-              if (v && v !== "totp_or_pin") {
-                const need = v === "totp_only" ? "your Authenticator (TOTP)" : "your Authenticator (TOTP) or a passkey";
-                if (!(await ivConfirm("This makes " + need + " REQUIRED for every high-trust approval and removes PIN as a fallback.\n\nIf that factor is not fully set up, you will be LOCKED OUT of approving any action — with no PIN path to undo it.\n\nContinue?", { title: "Change approval security", confirmText: "Yes, continue", danger: true }))) {
-                  ev.target.value = "totp_or_pin";
-                  return;
-                }
-              }
-              _securitySettingsDirty = !0;
-            }),
-          document
-            .getElementById("settings-recovery-mode")
-            ?.addEventListener("change", () => {
-              _securitySettingsDirty = !0;
-            }),
-          document
-            .getElementById("settings-auth-prompt-behavior")
-            ?.addEventListener("change", () => {
-              _securitySettingsDirty = !0;
-            }),
-          [
-            "sec-rl-enabled",
-            "sec-rl-rpm",
-            "sec-rl-burst",
-            "sec-rl-enforcement",
-            "sec-rl-burst-multiplier",
-            "sec-rl-exempt-paths",
-            "sec-rl-whitelisted-paths",
-            "sec-rl-bypass-ips",
-            "sec-ab-enabled",
-            "sec-ab-threshold",
-            "sec-ab-window",
-            "sec-ab-duration",
-            "sec-max-body-bytes",
-            "sec-blocked-methods",
-            "sec-waf-enabled",
-            "sec-waf-mode",
-            "sec-waf-sensitivity",
-            "sec-waf-threshold",
-            "sec-waf-inspection-bytes",
-            "sec-waf-uninspected-action",
-            "sec-waf-decode-rounds",
-            "sec-waf-custom-rules",
-            "sec-waf-exclusions",
-            "sec-waf-control-paths",
-            "sec-geo-enabled",
-            "sec-geo-mode",
-            "sec-hp-enabled",
-            "sec-hp-tarpit-delay",
-            "sec-hp-act-block",
-            "sec-hp-act-tarpit",
-            "sec-hp-act-deceive",
-            "sec-scope-select",
-            "sec-inherit-toggle",
-          ].forEach((e) => {
-            const t = document.getElementById(e);
-            if (!t) return;
-            const n =
-              "SELECT" === t.tagName || "checkbox" === t.type
-                ? "change"
-                : "input";
-            t.addEventListener(n, () => {
-              _securityPolicyDirty = !0;
-            });
+        (
+          document.querySelectorAll("[data-policy-editor]").forEach((section) => {
+            const track = event => {
+              if (event.target.matches("input:not(#waf-rule-search):not(#sec-inherit-toggle), select, textarea"))
+                markSecurityPolicyDirty();
+            };
+            section.addEventListener("input", track);
+            section.addEventListener("change", track);
           }),
-          document
-            .getElementById("sec-geo-country-list")
-            ?.addEventListener("change", (e) => {
-              e.target?.classList?.contains("sec-geo-check") &&
-                (_securityPolicyDirty = !0);
-            }),
-          document
-            .getElementById("sec-hp-routes")
-            ?.addEventListener("input", () => {
-              _securityPolicyDirty = !0;
-            }),
-          document
-            .getElementById("sec-hp-routes")
-            ?.addEventListener("change", () => {
-              _securityPolicyDirty = !0;
-            }),
           (function () {
             const e = document.getElementById("assistant-resize-handle"),
               t = document.getElementById("global-assistant-panel");
@@ -693,7 +614,7 @@
             ),
             n = async (o = "") => {
               const r = { "Content-Type": "application/json" };
-              o && (r["X-TOTP-Auth"] = o);
+              o && (r["X-Infraveil-Approval"] = o);
               const s = await fetch(API.assistantChat, {
                   method: "POST",
                   headers: r,
@@ -709,7 +630,7 @@
                 return (
                   (pendingAssistantToolCalls = e),
                   renderAssistantTools(e),
-                  void showTotpPrompt("Authorize Assistant Tools", (e) => {
+                  void showActionPrompt("Authorize Assistant Tools", (e) => {
                     ((pendingAssistantToolCalls = []),
                       renderAssistantTools([]),
                       n(e));

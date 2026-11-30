@@ -1,10 +1,10 @@
 
       (function () {
         function el(id) { return document.getElementById(id); }
-        function j(method, url, body, totp) {
+        function j(method, url, body, approval) {
           var h = { Accept: "application/json" };
           if (body) h["Content-Type"] = "application/json";
-          if (totp) h["X-TOTP-Auth"] = totp;
+          if (approval) h["X-Infraveil-Approval"] = approval;
           return fetch(url, { method: method, headers: h, credentials: "same-origin", body: body ? JSON.stringify(body) : undefined })
             .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }).catch(function () { return { ok: r.ok, status: r.status, data: {} }; }); });
         }
@@ -77,6 +77,7 @@
         }
         var ra = {
           refresh: function () {
+            if (!window.ivWorkspace?.allowed('release.manage') || window.ivWorkspace.stale) return;
             j("GET", "/client/api/release-approval/pending").then(function (res) {
               var enf = el("ra-enforcement"), pend = el("ra-pending");
               if (!res.ok) { if (enf) enf.textContent = "Unavailable"; return; }
@@ -183,14 +184,13 @@
             });
           },
           register: function () {
-            var pk = (el("ra-pubkey").value || "").trim().toLowerCase(), sig = (el("ra-proof-signature").value || "").trim().toLowerCase(), totp = (el("ra-reg-totp").value || "").trim();
+            var pk = (el("ra-pubkey").value || "").trim().toLowerCase(), sig = (el("ra-proof-signature").value || "").trim().toLowerCase(), approval = (window.APP_STATE && APP_STATE.demo_mode ? APP_STATE.demo_access_code || '' : '__prepare_passkey__');
             if (!enrollmentChallenge) { ivAlert("Create a fresh proof challenge first."); return; }
             if (!/^[0-9a-f]{64}$/.test(pk)) { ivAlert("Public key must be exactly 64 hexadecimal characters."); return; }
             if (!/^[0-9a-f]{128}$/.test(sig)) { ivAlert("Challenge signature must be exactly 128 hexadecimal characters."); return; }
-            if (!(window.APP_STATE && APP_STATE.demo_mode) && !totp) { ivAlert("Enter your TOTP code to complete enrollment."); return; }
             var button = el("ra-register-button");
             if (button) { button.disabled = true; button.textContent = "Verifying Proof"; }
-            j("POST", "/client/api/release-approval/register", { pubkey: pk, challenge: enrollmentChallenge, signature: sig, totp: totp }, totp).then(function (res) {
+            j("POST", "/client/api/release-approval/register", { pubkey: pk, challenge: enrollmentChallenge, signature: sig, approval: approval }, approval).then(function (res) {
               if (!res.ok) { ivAlert("Failed: " + ((res.data || {}).error || res.status)); return; }
               enrollmentChallenge = "";
               el("ra-challenge-shell").classList.add("hidden");
@@ -205,8 +205,8 @@
               ivAlert("Verify your offline release key before generating an approval token.");
               return;
             }
-            var totp = (el("ra-tok-totp").value || "").trim();
-            j("POST", "/client/api/release-approval/token", { totp: totp }, totp).then(function (res) {
+            var approval = (window.APP_STATE && APP_STATE.demo_mode ? APP_STATE.demo_access_code || '' : '__prepare_passkey__');
+            j("POST", "/client/api/release-approval/token", { approval: approval }, approval).then(function (res) {
               var out = el("ra-token-out");
               if (out) out.textContent = res.ok ? "Token (copy now, shown once): " + (res.data || {}).token : "Failed: " + ((res.data || {}).error || res.status);
             });
@@ -217,11 +217,10 @@
             if (!approvalPending.length) { ivAlert("There are no pending releases to approve."); return; }
             var confirmation = el("ra-approve-all-confirm");
             if (!(confirmation && confirmation.checked)) { ivAlert("Confirm that you intend to sign every pending release."); return; }
-            var demo = !!(window.APP_STATE && APP_STATE.demo_mode), totp = (el("ra-bulk-totp").value || "").trim();
-            if (!demo && !totp) { ivAlert("Enter your TOTP code to prepare bulk approval."); return; }
+            var demo = !!(window.APP_STATE && APP_STATE.demo_mode), approval = (window.APP_STATE && APP_STATE.demo_mode ? APP_STATE.demo_access_code || '' : '__prepare_passkey__');
             var button = el("ra-approve-all-button");
             if (button) { button.disabled = true; button.textContent = "Preparing Local Approval"; }
-            j("POST", "/client/api/release-approval/token", { totp: totp, mode: "bulk" }, totp).then(function (res) {
+            j("POST", "/client/api/release-approval/token", { approval: approval, mode: "bulk" }, approval).then(function (res) {
               var token = String((res.data || {}).token || "");
               if (!res.ok || !token) { ivAlert("Failed: " + ((res.data || {}).error || res.status)); return; }
               prepareBulkTokenDownload(token);
@@ -290,7 +289,7 @@
           }
           return setupCommand;
         }
-        async function requestTrustConsole(totp) {
+        async function requestTrustConsole(approval) {
           var hostId = setupHostId(), workspaceId = setupWorkspaceId();
           if (!hostId || !workspaceId || !setupAccessAllowed()) throw new Error("Select your Linux server and resolve workspace access first.");
           clearSetupCommand();
@@ -300,7 +299,7 @@
           if (status) status.textContent = "Preparing the command for your selected server…";
           try {
             var started = performance.now();
-            var response = await j("POST", "/client/api/trust-console/command", { totp: totp || "", launcher_host_id: hostId }, totp || "");
+            var response = await j("POST", "/client/api/trust-console/command", { approval: approval || "", launcher_host_id: hostId, ...window.ivCommercial?.host("trust-host-country") }, approval || "");
             if (!response.ok) throw new Error((response.data || {}).error || "Could not prepare setup.");
             var data = response.data || {}, ttl = Number(data.expires_in), expires = Number(data.expires_at), serverNow = Number(data.server_now);
             var remaining = Math.min(ttl, expires - serverNow) * 1000 - (performance.now() - started);
@@ -328,16 +327,16 @@
             if (setupRequest) return setupRequest;
             if (!setupHostId() || !setupWorkspaceId() || !setupAccessAllowed()) { ivAlert("Select your Linux server and resolve workspace access first."); return Promise.resolve(); }
             if (currentSetupCommand()) return Promise.resolve();
-            function prepare(totp) {
+            function prepare(approval) {
               if (setupRequest) return setupRequest;
-              setupRequest = requestTrustConsole(totp).catch(function (error) { ivAlert(error.message || "Could not prepare setup."); })
+              setupRequest = requestTrustConsole(approval).catch(function (error) { ivAlert(error.message || "Could not prepare setup."); })
                 .finally(function () { setupRequest = null; });
               return setupRequest;
             }
             if (window.APP_STATE && APP_STATE.demo_mode) {
               return prepare(window.__demoAccessCode || "");
             }
-            showTotpPrompt("Connect your Linux server", prepare);
+            showActionPrompt("Connect your Linux server", prepare);
           },
           copy: async function () {
             var value = currentSetupCommand();
@@ -377,7 +376,7 @@
         window.ivApproval = ra;
         function boot() {
           if (window.APP_STATE && APP_STATE.demo_mode) {
-            ["ra-reg-totp", "ra-tok-totp", "ra-bulk-totp"].forEach(function (id) { var e = el(id); if (e) { e.style.display = "none"; e.value = ""; } });
+            ["ra-reg-approval", "ra-tok-approval", "ra-bulk-approval"].forEach(function (id) { var e = el(id); if (e) { e.style.display = "none"; e.value = ""; } });
           }
           setTimeout(function () { try { ra.refresh(); } catch (e) {} }, 1500);
         }

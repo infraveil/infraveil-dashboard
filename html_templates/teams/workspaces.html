@@ -1,0 +1,11 @@
+{% extends 'teams/base.html' %}{% block intro %}<p class="teams-eyebrow">One person. Your own passkeys.</p>
+<h1>Choose your workspace</h1><p class="teams-muted">Each workspace has its own members, permissions, resources and subscription. Opening one here does not change your other tabs.</p><p id="workspace-person" class="teams-person" aria-live="polite"></p>{% endblock %}
+{% block content %}<div class="teams-grid teams-workspaces-layout"><section aria-label="Your memberships"><h2>Your workspaces</h2><div id="workspace-list" class="teams-list" aria-busy="true"><p>Loading your memberships…</p></div></section>
+<section class="teams-card"><h2>Create a workspace</h2><p class="teams-muted">This creates an unpaid workspace. You review billing separately before any subscription or charge.</p>
+<form id="workspace-create" class="teams-form"><label>Workspace name<input name="name" maxlength="120" required autocomplete="organization"></label>
+<label>Experience<select name="experience"><option value="standard">Normal · $99/month</option><option value="teams">Teams · $249/month, 3 operators included</option></select></label>
+<p class="teams-muted">Teams: $25/month per additional operator. Viewer and billing-only roles are free. Resource allowances belong to the workspace.</p>
+{% if commercial_documents|default(none) %}{% from 'identity/commercial-fields.html' import declaration %}{{ declaration('workspace-admission',commercial_documents,commercial_countries) }}{% endif %}
+<button class="teams-button primary" type="submit">Create with a passkey</button></form></section></div>
+<button class="teams-button" id="workspace-signout">Sign out</button>{% endblock %}
+{% block scripts %}<script src="/static/console/features/teams/workspaces.js"></script>{% endblock %}

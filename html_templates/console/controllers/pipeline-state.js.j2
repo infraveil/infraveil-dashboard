@@ -389,78 +389,114 @@
             "events" === e && refreshSecurityEvents(),
             "overview" === e && refreshSecurityInsights());
         }
-        async function fetchSecuritySettings() {
-          try {
-            const fleetQuery = window.ivMacroAgentQuery?.("security") || "";
-            const [e, t, n] = await Promise.all([
-              freshFetch("/client/api/security"),
-              freshFetch(`/client/api/security/events${fleetQuery}`),
-              freshFetch("/client/api/security/insights"),
-            ]);
-            if (!e.ok) throw new Error();
-            const o = await e.json();
-            _securityPolicy = o.policy;
-            try {
-              const e = await t.json();
-              ((_securityEvents = e.events || []),
-                updateJohnnyConfidence(null, null, e));
-            } catch (e) {
-              _securityEvents = [];
-            }
-            try {
-              const e = await n.json();
-              _securityInsights = e;
-            } catch (e) {
-              _securityInsights = null;
-            }
-            (populateSecurityScope({ skipRender: _securityPolicyDirty }),
-              _securityPolicyDirty ||
-                (renderSecurityUI(),
-                renderTrafficChart(),
-                renderGeoCountryList(),
-                renderHoneypotUI()),
-              renderSecurityEvents());
-          } catch (e) {
-            showToast("Failed to load security settings", "error");
+        let pendingPolicyRead = null, policyEditor = null, policyDraftVersion = 0;
+        function setPolicyEditorAvailability(ready, message = "", retry = false) {
+          for (const section of document.querySelectorAll("[data-policy-editor]")) section.disabled = !ready;
+          document.getElementById("policy-editor-status").textContent = message;
+          document.getElementById("policy-editor-retry").hidden = !retry;
+        }
+        function reloadSecurityTarget() {
+          pendingPolicyRead?.controller.abort();
+          pendingPolicyRead = null;
+          policyEditor = null;
+          _securityPolicy = null;
+          _securityPolicyDirty = false;
+          window.ivWafEditor?.resetTarget();
+          return fetchSecuritySettings();
+        }
+        function fetchSecuritySettings() {
+          const picker = document.getElementById("sec-scope-select"), target = picker.value;
+          const fleetQuery = window.ivMacroAgentQuery?.("security") || "";
+          if (policyEditor && policyEditor.id !== target) return reloadSecurityTarget();
+          if (!policyEditor && pendingPolicyRead?.loading && pendingPolicyRead.target === target && pendingPolicyRead.fleetQuery === fleetQuery)
+            return pendingPolicyRead.promise;
+          pendingPolicyRead?.controller.abort();
+          const read = {target, fleetQuery, loading: true, controller: new AbortController()};
+          pendingPolicyRead = read;
+          const current = () => pendingPolicyRead === read && picker.value === target;
+          const timeout = setTimeout(() => read.controller.abort(), 12000);
+          async function json(url) {
+            const response = await freshFetch(url, {signal: read.controller.signal});
+            if (!response.ok) throw new Error("Security settings unavailable");
+            return response.json();
           }
+          if (!policyEditor) setPolicyEditorAvailability(false, "Loading the selected policy…");
+          const settings = json("/client/api/security?target=" + encodeURIComponent(target)).then(({policy}) => {
+            if (!current()) return;
+            const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+            if (policy?.edit_target !== target || typeof policy.edit_revision !== "string" || !policy.edit_revision.trim() ||
+                !object(policy.global) || !object(policy.agents) ||
+                (policy.inherited_settings !== undefined && !object(policy.inherited_settings)) ||
+                (Object.hasOwn(policy.agents, target) && !object(policy.agents[target])))
+              throw new Error("Incomplete policy response");
+            // A local draft keeps the exact saved policy and revision it was based on.
+            if (policyEditor && _securityPolicyDirty) return;
+            const previous = policyEditor, fieldsChanged = previous?.revision !== policy.edit_revision;
+            policyEditor = null;
+            _securityPolicy = policy;
+            _securityPolicyDirty = false;
+            document.getElementById("sec-inherit-toggle-wrap").classList.toggle("hidden", target === "global");
+            document.getElementById("sec-inherit-toggle").checked = policy.agents[target]?.inherit !== false;
+            renderSecurityUI(true);
+            renderGeoCountryList(!previous);
+            renderHoneypotUI(!previous);
+            renderTrafficChart();
+            policyEditor = fieldsChanged ? {id: target, revision: policy.edit_revision} : previous;
+            setPolicyEditorAvailability(true);
+          }).catch(() => {
+            if (!current()) return;
+            if (policyEditor) {
+              showToast("Failed to refresh security settings", "error");
+            } else {
+              _securityPolicy = null;
+              setPolicyEditorAvailability(false, "Could not load the selected policy.", true);
+            }
+          }).finally(() => { read.loading = false; });
+          const activity = Promise.all([
+            json("/client/api/security/events" + fleetQuery).catch(() => null),
+            json("/client/api/security/insights").catch(() => null),
+          ]).then(([events, insights]) => {
+            if (!current()) return;
+            const hasEvents = Array.isArray(events?.events);
+            const hasInsights = !!insights?.summary && typeof insights.summary === "object" && !Array.isArray(insights.summary);
+            if (hasEvents) {
+              _securityEvents = events.events;
+              window.__latestSecurityEvents = events.events;
+              renderSecurityEvents();
+            }
+            if (hasInsights) _securityInsights = insights;
+            window.setTelemetryReadState?.("security", !hasEvents, "events");
+            window.setTelemetryReadState?.("security", !hasInsights, "insights");
+          });
+          read.promise = Promise.all([settings, activity]).finally(() => {
+            clearTimeout(timeout);
+            if (pendingPolicyRead === read) pendingPolicyRead = null;
+          });
+          return read.promise;
         }
-        function populateSecurityScope(e = {}) {
-          const { skipRender: t = !1 } = e,
-            n = document.getElementById("sec-scope-select"),
-            o = n.value;
-          let r = '<option value="global">All apps — workspace policy</option>';
-          for (const [e, t] of Object.entries(agentNames))
-            e.length > 8 &&
-              (r += `<option value="${e}">${t} (${e.substring(0, 8)})</option>`);
-          ((n.innerHTML = r),
-            o && n.querySelector(`option[value="${o}"]`) && (n.value = o),
-            onSecurityScopeChange({ skipRender: t }));
-        }
-        function onSecurityScopeChange(e = {}) {
-          const { skipRender: t = !1 } = e,
-            n = document.getElementById("sec-scope-select").value,
-            o = document.getElementById("sec-inherit-toggle-wrap");
-          ("global" === n
-            ? o.classList.add("hidden")
-            : (o.classList.remove("hidden"),
-              (document.getElementById("sec-inherit-toggle").checked =
-                !1 !== _securityPolicy?.agents?.[n]?.inherit)),
-            t || renderSecurityUI());
+        function markSecurityPolicyDirty() {
+          if (!policyEditor || policyEditor.id !== document.getElementById("sec-scope-select").value) return;
+          _securityPolicyDirty = true;
+          policyDraftVersion++;
         }
         function onSecurityInheritChange() {
-          renderSecurityUI();
+          if (!policyEditor) return;
+          markSecurityPolicyDirty();
+          renderSecurityUI(true);
+          renderGeoCountryList(true);
+          renderHoneypotUI(true);
         }
         function _getEffectiveCfg() {
           if (!_securityPolicy) return {};
           const e = document.getElementById("sec-scope-select").value,
             t = _securityPolicy.global || {};
           if ("global" === e) return t;
-          return document.getElementById("sec-inherit-toggle").checked
-            ? { ...t }
-            : { ...t, ...(_securityPolicy.agents?.[e] || {}) };
+          const inherited={...t,...(_securityPolicy.inherited_settings || {})};
+          return document.getElementById("sec-inherit-toggle").checked ? inherited : { ...inherited, ...(_securityPolicy.agents?.[e] || {}) };
         }
         function ensurePipelineStateFromPolicy(e, force = false) {
           if (window.ivPipelineDraftDirty && !force) return;
+          window.ivPipelineEditRevision=_securityPolicy?.global_edit_revision||"";
           const t = normalizePipelineStack(e || {}),
             n =
               Array.isArray(e?.pipeline_stacks) && e.pipeline_stacks.length
@@ -650,24 +686,28 @@
             loadActivePipelineStackIntoEditor(),
             renderPipelineBuilder());
         }
-        function startPipelineRecipe(recipe) {
+        function startPipelineRecipe(recipe, options = {}) {
           const names = { observe: "Request tracking", score: "Suspicious-request signals", block: "Risk-threshold blocking" };
           if (!names[recipe]) return;
           persistActivePipelineStackFromEditor();
           const draft = JSON.parse(JSON.stringify(DEFAULT_PIPELINE_STACK));
           draft.id = `stack-${Math.random().toString(36).slice(2, 10)}`;
-          draft.name = names[recipe]; draft.enabled = false; draft.order = _pipelineStacks.length + 1;
+          draft.name = options.name || names[recipe]; draft.enabled = false; draft.order = _pipelineStacks.length + 1;
           const capture = ["observe_request", "tag_route", "capture_payload_shape"];
           if (recipe !== "observe") capture.push("detect_pattern");
           draft.telemetry_pipeline = capture.map(createPipelineStage);
           const actions = recipe === "observe" ? ["log_event", "emit_dashboard_signal"] : recipe === "score" ? ["risk_score", "log_event", "emit_dashboard_signal"] : ["risk_score", "block_request", "log_event"];
           draft.response_pipeline = actions.map(createPipelineStage);
           const block = draft.response_pipeline.find((stage) => stage.stage === "block_request");
-          if (block) block.config_json = JSON.stringify({ threshold: 60, status: 403, body: "Forbidden" });
+          if (block) block.config_json = JSON.stringify({ threshold: options.threshold || 60, status: 403, body: "Forbidden" });
           const scoring = draft.response_pipeline.find((stage) => stage.stage === "risk_score");
           if (scoring && block) scoring.config_json = JSON.stringify({ weights: { path: 35, payload: 35, "user-agent": 35, header: 35 } });
-          draft.custom_defense_modules = []; draft.target_mode = "all";
-          draft.target_agent_ids = []; draft.target_launcher_host_ids = [];
+          draft.custom_defense_modules = [];
+          const scope=options.scope;
+          const group=scope?.kind==="selection";
+          draft.target_mode=group?(scope.selectionType==="launcher"?"launcher_hosts":"agents"):scope?.kind==="agent"?"agents":scope?.kind==="launcher"?"launcher_hosts":"all";
+          draft.target_agent_ids=draft.target_mode==="agents"?(group?[...new Set(scope.ids||[])]:[scope.id]):[];
+          draft.target_launcher_host_ids=draft.target_mode==="launcher_hosts"?(group?[...new Set(scope.hostIds||[])]:[scope.id]):[];
           _pipelineStacks.push(draft); _activePipelineStackId = draft.id;
           window.ivPipelineDraftDirty = true;
           loadActivePipelineStackIntoEditor(); renderPipelineBuilder();
@@ -715,14 +755,23 @@
             (t.id = "pipeline-stack-manager"),
             (t.className = "space-y-5"),
             e.appendChild(t));
-          const n = Array.isArray(window.__launcherHosts)
-              ? window.__launcherHosts
-              : [],
-            o = Array.isArray(window.__launcherAgents)
-              ? window.__launcherAgents
-              : [],
-            r = getActivePipelineStack();
-          t.innerHTML = `\n                <div class="rounded-2xl border border-white/10 bg-transparent px-0 py-0">\n                    <div class="grid xl:grid-cols-[1.1fr_0.9fr] gap-6">\n                        <div class="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">\n                            <div class="flex items-center justify-between gap-4">\n                                <div>\n                                    <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Pipeline Stacks</div>\n                                    <div class="text-sm mt-1" style="color: var(--text-muted)">Name them, order them, and run more than one stack in parallel across the parts of the fleet you choose.</div>\n                                </div>\n                                <button type="button" onclick="addPipelineStack()" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Add Stack</button>\n                            </div>\n                            <div class="space-y-3">\n                                ${(_pipelineStacks || []).map((e, t) => `\n                                    <div class="rounded-xl border px-4 py-4 ${e.id === _activePipelineStackId ? "border-blue-400/40 bg-blue-500/[0.05]" : "border-white/10 bg-black/20"}">\n                                        <div class="grid md:grid-cols-[1fr_90px_auto_auto] gap-3 items-center">\n                                            <input class="ink-input rounded-lg px-3 py-2 text-sm font-semibold" value="${(e.name || "").replace(/"/g, "&quot;")}" onchange="updateActiveStackField.call(null, 'noop', null); const s = _pipelineStacks.find(x => x.id === '${e.id}'); if (s) { s.name = this.value || 'Unnamed Stack'; renderPipelineStackManager(); }">\n                                            <input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli" value="${e.order || t + 1}" onchange="const s = _pipelineStacks.find(x => x.id === '${e.id}'); if (s) { s.order = Number(this.value || ${t + 1}); _pipelineStacks.sort((a,b)=>(a.order||9999)-(b.order||9999)); renderPipelineStackManager(); }">\n                                            <button type="button" onclick="selectPipelineStack('${e.id}')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">${e.id === _activePipelineStackId ? "Editing" : "Edit"}</button>\n                                            <button type="button" onclick="removePipelineStack('${e.id}')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Remove</button>\n                                        </div>\n                                    </div>\n                                `).join("")}\n                            </div>\n                        </div>\n                        <div class="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Deployment Targeting</div>\n                                <div class="text-sm mt-1" style="color: var(--text-muted)">Choose where the active stack runs: everywhere, only certain APIs, or only certain launcher hosts.</div>\n                            </div>\n                            ${r ? `\n                                <div class="grid grid-cols-3 gap-2">\n                                    ${["all", "agents", "launcher_hosts"].map((e) => `<button type="button" onclick="updateActiveStackField('target_mode', '${e}')" class="rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-widest border ${r.target_mode === e ? "border-blue-400/40 text-blue-300 bg-blue-500/[0.08]" : "border-white/10 text-slate-400 bg-black/20"}">${"all" === e ? "All APIs" : "agents" === e ? "Certain APIs" : "Certain Launchers"}</button>`).join("")}\n                                </div>\n                                <div class="rounded-xl border border-white/10 bg-black/20 p-4 space-y-3">\n                                    ${"agents" === r.target_mode ? `\n                                        <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Selected APIs</div>\n                                        <div class="flex flex-wrap gap-2">${o.map((e) => `<button type="button" onclick="toggleStackTarget('agent', '${e.agent_id}')" class="px-3 py-2 rounded-lg text-[10px] font-bold border ${(r.target_agent_ids || []).includes(e.agent_id) ? "border-blue-400/40 text-blue-300 bg-blue-500/[0.08]" : "border-white/10 text-slate-400 bg-transparent"}">${e.name}</button>`).join("") || '<div class="text-xs" style="color: var(--text-muted)">No APIs available yet.</div>'}</div>\n                                    ` : "launcher_hosts" === r.target_mode ? `\n                                        <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Selected Launchers</div>\n                                        <div class="flex flex-wrap gap-2">${n.map((e) => `<button type="button" onclick="toggleStackTarget('launcher', '${e.host_id}')" class="px-3 py-2 rounded-lg text-[10px] font-bold border ${(r.target_launcher_host_ids || []).includes(e.host_id) ? "border-blue-400/40 text-blue-300 bg-blue-500/[0.08]" : "border-white/10 text-slate-400 bg-transparent"}">${e.name}</button>`).join("") || '<div class="text-xs" style="color: var(--text-muted)">No launchers available yet.</div>'}</div>\n                                    ` : '\n                                        <div class="text-sm" style="color: var(--text-muted)">This stack is active across every API in the workspace unless a more specific stack target is used alongside it.</div>\n                                    '}\n                                </div>\n                            ` : ""}\n                        </div>\n                    </div>\n                </div>`;
+          const previousPicker=t.querySelector("[data-pipeline-targets]");
+          const r=getActivePipelineStack();
+          t.innerHTML = `\n                <div class="rounded-2xl border border-white/10 bg-transparent px-0 py-0">\n                    <div class="grid xl:grid-cols-[1.1fr_0.9fr] gap-6">\n                        <div class="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">\n                            <div class="flex items-center justify-between gap-4">\n                                <div>\n                                    <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Pipeline Stacks</div>\n                                    <div class="text-sm mt-1" style="color: var(--text-muted)">Name them, order them, and run more than one stack in parallel across the parts of the fleet you choose.</div>\n                                </div>\n                                <button type="button" onclick="addPipelineStack()" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Add Stack</button>\n                            </div>\n                            <div class="space-y-3">\n                                ${(_pipelineStacks || []).map((e, t) => `\n                                    <div class="rounded-xl border px-4 py-4 ${e.id === _activePipelineStackId ? "border-blue-400/40 bg-blue-500/[0.05]" : "border-white/10 bg-black/20"}">\n                                        <div class="grid md:grid-cols-[1fr_90px_auto_auto] gap-3 items-center">\n                                            <input class="ink-input rounded-lg px-3 py-2 text-sm font-semibold" value="${(e.name || "").replace(/"/g, "&quot;")}" onchange="updateActiveStackField.call(null, 'noop', null); const s = _pipelineStacks.find(x => x.id === '${e.id}'); if (s) { s.name = this.value || 'Unnamed Stack'; renderPipelineStackManager(); }">\n                                            <input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli" value="${e.order || t + 1}" onchange="const s = _pipelineStacks.find(x => x.id === '${e.id}'); if (s) { s.order = Number(this.value || ${t + 1}); _pipelineStacks.sort((a,b)=>(a.order||9999)-(b.order||9999)); renderPipelineStackManager(); }">\n                                            <button type="button" onclick="selectPipelineStack('${e.id}')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">${e.id === _activePipelineStackId ? "Editing" : "Edit"}</button>\n                                            <button type="button" onclick="removePipelineStack('${e.id}')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Remove</button>\n                                        </div>\n                                    </div>\n                                `).join("")}\n                            </div>\n                        </div>\n                        <div class="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Deployment Targeting</div>\n                                <div class="text-sm mt-1" style="color: var(--text-muted)">Choose the entire workspace, a set of workloads, or launcher hosts.</div>\n                            </div>\n                            ${r ? `\n                                <div class="grid grid-cols-3 gap-2">\n                                    ${["all", "agents", "launcher_hosts"].map((e) => `<button type="button" onclick="updateActiveStackField('target_mode', '${e}')" class="rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-widest border ${r.target_mode === e ? "border-blue-400/40 text-blue-300 bg-blue-500/[0.08]" : "border-white/10 text-slate-400 bg-black/20"}">${"all" === e ? "Entire workspace" : "agents" === e ? "Workloads" : "Launcher hosts"}</button>`).join("")}\n                                </div>\n                                <div class="rounded-xl border border-white/10 bg-black/20 p-4 space-y-3">\n                                    ${r.target_mode === "all" ? '<p>All workloads inherit this stack.</p>' : '<section data-pipeline-targets></section>'}\n                                </div>\n                            ` : ""}\n                        </div>\n                    </div>\n                </div>`;
+          if (r && r.target_mode !== "all") {
+            const picker = previousPicker || document.createElement("section");
+            picker.className="pipeline-target-browser";
+            t.querySelector("[data-pipeline-targets]")?.replaceWith(picker);
+            picker.dataset.pipelineTargets="";
+            const field=r.target_mode==="agents"?"target_agent_ids":"target_launcher_host_ids";
+            const commit=ids=>{
+              if(ids.length>(field==="target_agent_ids"?10000:2000)){showToast("This selection exceeds the target limit. Choose the entire workspace or narrow the selection.","error");return;}
+              r[field]=ids;window.ivPipelineDraftDirty=true;
+            };
+            window.ivProtectionInventory?.mount(picker,{key:r.id+"."+field,kind:field==="target_agent_ids"?"agents":"hosts",
+              selected:()=>r[field]||[],pick:id=>{const chosen=new Set(r[field]||[]);if(chosen.has(id))chosen.delete(id);else chosen.add(id);commit([...chosen]);},
+              addMany:ids=>commit([...new Set([...(r[field]||[]),...ids])])});
+          }
         }
         function renderPipelineCatalog() {
           const e = document.getElementById("sec-pipeline-catalog");
@@ -738,3 +787,27 @@
             )
             .join("");
         }
+        (function setupProtectionComposer(){
+          const form=document.getElementById("protection-draft-form");
+          if(!form)return;
+          function validFocus(s){return s && ((["agent","launcher"].includes(s.kind) && !!s.id) || (s.kind==="selection" && (s.selectionType==="launcher"?s.hostIds:s.ids)?.length>0));}
+          function preview(){
+            const scope=window.getFleetScope?.()||{kind:"fleet"}, all=form.elements.target.value==="all";
+            const selected=all || validFocus(scope);
+            document.getElementById("policy-wire-target").textContent=all?"Entire workspace":selected?scope.label:"Choose a workload or server";
+            const recipe=form.elements.recipe.value;
+            document.getElementById("policy-threshold-field").hidden=recipe!=="block";
+            form.elements.threshold.disabled=recipe!=="block";
+            document.getElementById("policy-wire-action").textContent=recipe==="block"?"Block at "+form.elements.threshold.value+" points":recipe==="score"?"Record rule matches":"Observe requests";
+            document.getElementById("policy-preview-note").textContent=selected?"The draft starts disabled. Review its targets, stage order and effects before enabling and saving.":"Select a workload or server on the fleet map, or choose the entire workspace explicitly.";
+            form.querySelector("button[type=submit]").disabled=!selected;
+          }
+          form.addEventListener("input",preview);window.addEventListener("iv:fleet-scope-change",preview);
+          form.addEventListener("submit",event=>{event.preventDefault();const scope=window.getFleetScope?.(),limit=Number(form.elements.threshold.value);
+            if(form.elements.target.value!=="all" && !validFocus(scope))return;
+            if(!form.reportValidity()||!form.elements.name.value.trim())return;
+            startPipelineRecipe(form.elements.recipe.value,{name:form.elements.name.value.trim(),threshold:limit,scope:form.elements.target.value==="all"?null:scope});
+            form.elements.name.value="";preview();
+          });
+          preview();
+        })();

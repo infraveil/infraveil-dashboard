@@ -1,0 +1,21 @@
+let passkeyRequestQueue = Promise.resolve();
+window.fetch = function (input, init = {}) {
+  const headers = new Headers(init.headers || input?.headers || {});
+  if (headers.get('X-Infraveil-Approval') !== PASSKEY_PENDING) return dashboardFetch(input, init);
+  let request;
+  try {
+    request = new Request(typeof input === 'string' ? new URL(input, location.href) : input, { ...init, headers });
+  } catch (error) { return Promise.reject(error); }
+  const operation = async () => {
+    if (request.signal.aborted) throw new DOMException('Action cancelled', 'AbortError');
+    const approval = await actionPasskeys.approveRequest(request);
+    const authorizedHeaders = new Headers(request.headers);
+    authorizedHeaders.set('X-Infraveil-Approval', approval);
+    // Reuse the frozen body, including any multipart boundary. No retry can
+    // silently replay an action whose final result was lost.
+    return dashboardFetch(new Request(request, { headers: authorizedHeaders }));
+  };
+  const result = passkeyRequestQueue.then(operation);
+  passkeyRequestQueue = result.catch(() => undefined);
+  return result;
+};

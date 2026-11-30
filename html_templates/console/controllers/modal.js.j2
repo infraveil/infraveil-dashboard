@@ -1,5 +1,48 @@
 (function createController(ports) {
     let returnFocus = null;
+    function prepareBillingModal(modal) {
+      const document = ports.readDocument();
+      const heading = modal.querySelector("h1, h2, h3, h4, [data-modal-title]");
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-modal", "true");
+      modal.tabIndex = -1;
+      if (heading) {
+        if (!heading.id) heading.id = "activeModal-title";
+        modal.setAttribute("aria-labelledby", heading.id);
+      } else modal.setAttribute("aria-label", "Dashboard dialog");
+      const focusable = () => Array.from(modal.querySelectorAll(
+        'button, a[href], input, select, textarea, [tabindex], [contenteditable="true"]',
+      )).filter((node) => {
+        const style = window.getComputedStyle(node);
+        return node.tabIndex >= 0 && !node.matches(':disabled, [aria-disabled="true"]') &&
+          !node.closest('[hidden], [inert], [aria-hidden="true"]') && node.getClientRects().length > 0 &&
+          !["hidden", "collapse"].includes(style.visibility);
+      }).sort((a, b) => (a.tabIndex || Number.MAX_SAFE_INTEGER) - (b.tabIndex || Number.MAX_SAFE_INTEGER));
+      // Page menus listen during document bubbling. Own these keys before the
+      // modal's children; retain their existing Enter and factor-submit handlers.
+      modal.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeModal();
+          return;
+        }
+        if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
+        const nodes = focusable();
+        const first = nodes[0], last = nodes[nodes.length - 1];
+        if (!first || !nodes.includes(document.activeElement) ||
+            (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+          event.preventDefault();
+          event.stopPropagation();
+          (event.shiftKey ? last : first)?.focus({ preventScroll: true });
+          if (!first) modal.focus({ preventScroll: true });
+        }
+      }, true);
+      Promise.resolve().then(() => {
+        if (modal.isConnected && document.getElementById("activeModal") === modal && !modal.contains(document.activeElement))
+          (focusable()[0] || modal).focus({ preventScroll: true });
+      });
+    }
     function createModal(e, t = "w-full max-w-sm mx-4") {
       returnFocus = ports.readDocument().activeElement;
       const n = ports.readDocument().createElement("div");
@@ -8,8 +51,10 @@
           "fixed inset-0 z-[200] flex items-center justify-center modal-backdrop view-section px-4 py-6"),
         (n.id = "activeModal"),
         (n.innerHTML = `<div class="iv-modal-card ${t} max-h-[88vh] overflow-y-auto">${e}</div>`),
+        n.querySelector("[data-billing-consent]") && n.classList.remove("view-section"),
         ports.readDocument().getElementById("modal-container").appendChild(n),
         n.addEventListener("keydown", ports.readEnterHandler()),
+        n.querySelector("[data-billing-consent]") && prepareBillingModal(n),
         ports.refreshIcons(),
         n
       );

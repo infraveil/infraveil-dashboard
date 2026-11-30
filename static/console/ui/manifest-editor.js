@@ -106,6 +106,16 @@ function createController({ document, refreshIcons, publishValidation }) {
       }
     }
 
+    const preview = window.ivPreviewDashboard?.enabled === true;
+    const target = preview && typeof currentAgentId !== "undefined" ? String(currentAgentId || "") : "";
+    if (preview && !target) {
+      state = "unselected";
+      heading = "Select a workload";
+      message = "Open a workload from Workloads to inspect its runtime contract. Select a workload before saving a preview draft.";
+      location = null;
+    }
+    const targetLabel = document.getElementById("editor-target-node");
+    if (preview && targetLabel) targetLabel.textContent = target || "Select a workload";
     card.dataset.state = state;
     editor.dataset.validationState = state;
     editor.setAttribute("aria-invalid", state === "invalid" ? "true" : "false");
@@ -127,13 +137,15 @@ function createController({ document, refreshIcons, publishValidation }) {
       save.disabled = demo || state !== "valid";
       save.classList.toggle("opacity-50", save.disabled);
       save.classList.toggle("cursor-not-allowed", save.disabled);
-      save.title = demo
+      save.title = preview && !target
+        ? "Select a workload before saving a preview draft."
+        : demo
         ? "Validation is interactive in the demo; saving requires your own workspace."
         : state === "invalid"
           ? "Fix the JSON error before saving."
           : state === "empty"
             ? "Enter a runtime contract before saving."
-            : "Save the validated runtime contract.";
+            : preview ? "Save this draft in the preview workspace. No server is changed." : "Save the validated runtime contract.";
     }
     refreshIcons();
     return { valid: state === "valid", empty: state === "empty", parsed, message, location };
@@ -191,7 +203,7 @@ function createController({ document, refreshIcons, publishValidation }) {
         <p>1. Confirm the target workload. 2. Choose a managed foreground command or an existing systemd service. 3. Declare the local app port and separate gateway listener. Add health, environment and storage settings only when needed.</p>
         <button type="button" onclick="openRuntimeSetupGuide()" class="btn-secondary">Open guided setup</button>
         <button type="button" onclick="ivOpenFeatureGuide('editor')" class="btn-secondary">Explain services, routes and approvals</button>
-        <p>Apply draft only fills this editor. Save creates a new contract/package and may queue a restart. Approval and fresh runtime reports are separate checks. Validation cannot prove a command or port works on the server.</p>
+        <p>${window.ivPreviewDashboard?.enabled === true ? "Apply draft only fills this editor. Save preview draft persists the contract in this preview workspace. It does not deploy a package, connect a server or restart a service. Validation does not verify a running application." : "Apply draft only fills this editor. Save creates a new contract/package and may queue a restart. Approval and fresh runtime reports are separate checks. Validation cannot prove a command or port works on the server."}</p>
       </section>
       <div id="editor-pkg-hash-display" hidden></div>`;
 

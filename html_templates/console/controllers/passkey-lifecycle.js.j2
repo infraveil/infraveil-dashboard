@@ -19,7 +19,7 @@
             name: "Security key",
             title: "Add a physical security key",
             description:
-              "Connect your USB or NFC security key. First confirm with an existing account factor, then follow your browser's new-key prompt.",
+              "Connect your USB or NFC security key. First confirm with an existing passkey, then follow your browser's new-key prompt.",
             enableLabel: "Add security key",
             hints: ["security-key"],
           },
@@ -80,6 +80,7 @@
           (setHelloStatus(), setHelloButton());
         }
         function startPasskeySetup() {
+          if (APP_STATE.demo_mode) return showToast("Manage passkeys in your own account, not this demo.", "info");
           if (!window.PublicKeyCredential)
             return showToast("This browser doesn't support passkeys.", "error");
           if (dashboardPasskeyBusy) return;
@@ -115,115 +116,7 @@
             target?.focus();
           }
         }
-        async function enrollDashboardPasskey(registrationTotp = null) {
-          if (dashboardPasskeyBusy) return;
-          dashboardPasskeyBusy = true;
-          const generation = ++dashboardPasskeyGeneration;
-          const controller = new AbortController();
-          dashboardPasskeyController = controller;
-          (setHelloButton("Waiting for your device...", !0),
-            setHelloStatus("Waiting for your device...", "pending"));
-          try {
-            let t = dashboardPasskeyOptionsUntil > Date.now() ? dashboardPasskeyOptions : null;
-            if (!t) {
-              const e = await fetch("/client/auth/webauthn/register-options", {
-                method: "POST",
-                signal: controller.signal,
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-TOTP-Auth": registrationTotp || "",
-                  "X-Account-Pin": _activeActionPin || "",
-                },
-                body: JSON.stringify({ username: _wh_username }),
-              });
-              t = await e.json();
-              if (generation !== dashboardPasskeyGeneration) return;
-              if (!e.ok && t.reauth_required && registrationTotp === null) {
-                closeHelloModal(false);
-                return showTotpPrompt("Add a passkey or security key", (code) => {
-                  closeModal();
-                  document.getElementById("wh-modal").classList.remove("hidden");
-                  return enrollDashboardPasskey(code);
-                }, "webauthn_registration");
-              }
-              if (!e.ok) throw new Error(t.error || "Failed to get registration options");
-              dashboardPasskeyOptions = t;
-              dashboardPasskeyOptionsUntil = Date.now() + 45000;
-            }
-            const
-              o = {
-                ...t,
-                hints: dashboardPasskeyPlatformCopy[selectedDashboardPasskeyPlatform].hints,
-                authenticatorSelection: {
-                  ...t.authenticatorSelection,
-                  ...(selectedDashboardPasskeyPlatform === "security-key"
-                    ? { authenticatorAttachment: "cross-platform" } : {}),
-                },
-                challenge: base64urlToBuffer(t.challenge),
-                user: { ...t.user, id: base64urlToBuffer(t.user.id) },
-                excludeCredentials: (t.excludeCredentials || []).map((e) => ({
-                  ...e,
-                  id: base64urlToBuffer(e.id),
-                })),
-              },
-              r = await navigator.credentials.create({ publicKey: o, signal: controller.signal });
-            if (generation !== dashboardPasskeyGeneration) return;
-            if (!r) throw new Error("No credential returned");
-            dashboardPasskeyOptions = null;
-            dashboardPasskeyOptionsUntil = 0;
-            const
-              s = {
-                id: r.id,
-                rawId: bufferToBase64url(r.rawId),
-                type: r.type,
-                response: {
-                  attestationObject: bufferToBase64url(
-                    r.response.attestationObject,
-                  ),
-                  clientDataJSON: bufferToBase64url(r.response.clientDataJSON),
-                },
-              },
-              a = await fetch("/client/auth/webauthn/register-verify", {
-                method: "POST",
-                signal: controller.signal,
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  username: _wh_username,
-                  credential: s,
-                }),
-              });
-            const result = await a.json().catch(() => ({}));
-            if (generation !== dashboardPasskeyGeneration) return;
-            if (!a.ok || !result.success) throw new Error(result.error || "Registration failed");
-            (setHelloStatus(
-              `${dashboardPasskeyPlatformCopy[selectedDashboardPasskeyPlatform].name} added. Your existing keys are unchanged.`,
-              "success",
-            ),
-              syncPasskeyEnrollmentAvailability(!0),
-              showToast("Sign-in key added.", "success"));
-          } catch (e) {
-            if (generation !== dashboardPasskeyGeneration) return;
-            const cancelled = ["NotAllowedError", "AbortError"].includes(e.name)
-              || /cancel/i.test(String(e.message || ""));
-            if (!cancelled) {
-              dashboardPasskeyOptions = null;
-              dashboardPasskeyOptionsUntil = 0;
-            }
-            (setHelloStatus(
-              cancelled
-                ? "Setup was cancelled or timed out. Your existing keys are unchanged. You can try again."
-                : (e.message || "Registration failed. Try again."),
-              "error",
-            ));
-          } finally {
-            if (generation === dashboardPasskeyGeneration) {
-              dashboardPasskeyBusy = false;
-              dashboardPasskeyController = null;
-              setHelloButton();
-            }
-          }
-        }
-
+{% include "identity/enroll-passkey.js.j2" %}
         function handlePasskeyModalKeydown(event) {
           const modal = document.getElementById("wh-modal");
           if (!modal || modal.classList.contains("hidden")) return;
@@ -265,3 +158,4 @@
           updateDashboardData(),
           syncBillingStateFromUrlIfNeeded(),
           startDashboardPolling());
+        refreshPasskeyList();

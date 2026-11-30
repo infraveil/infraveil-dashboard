@@ -6,6 +6,7 @@
 
   function createController({
     document, readEditorFiles, readCurrentTab, isDemo,
+    readEditorValue = () => readEditorFiles()["infraveil.json"] || "", closeMenus = () => {},
     syncCurrentEditorFile, switchEditorTab, showRawRuntimeJson, ensureManifestFile,
     applyDraftText, showToast, escapeCodeHtml, refreshIcons, requestSave,
   }) {
@@ -230,10 +231,17 @@
           };
         }
         function maybeOfferRuntimeSetupGuide() {
-          // Guided wizard IS the default surface for the runtime manifest. It auto-opens when
-          // the IDE loads on infraveil.json; once dismissed (closed / Manual JSON), it stays
-          // out of the way until the user re-opens it from the "Guided Setup" button.
-          if (readCurrentTab() === "infraveil.json" && !isDemo() && !_runtimeWizardDismissed) openRuntimeWizard();
+          if (readCurrentTab() !== "infraveil.json" || isDemo() || _runtimeWizardDismissed) return;
+          const text = String(readEditorValue() || "").trim();
+          let empty = !text;
+          if (text) {
+            try {
+              const manifest = JSON.parse(text);
+              empty = !!manifest && !Array.isArray(manifest) && typeof manifest === "object" &&
+                !Object.keys(manifest).length;
+            } catch (_) { return; }
+          }
+          if (empty) openRuntimeWizard();
         }
         function openRuntimeSetupGuide() {
           ensureManifestFile();
@@ -260,8 +268,9 @@
           { key: "entrypoint", type: "text", skipIf: (a) => a.kind === "external", q: "Optional: what is the main file or binary?", help: "This is metadata for humans. It does not upload a repository. Confirm that your command can access this file in the declared runtime environment." },
           { key: "unit", type: "text", skipIf: (a) => a.kind !== "external", q: "Which existing systemd service?", help: "Use its full unit name, such as my-api.service. The agent observes this existing service; it does not take over the process or run start/install commands." },
           { key: "working_directory", type: "text", skipIf: (a) => a.kind !== "external", q: "Where is that service's app directory?", help: "Enter the absolute directory on your Linux server, such as /opt/my-api. This must match your real systemd service; the wizard does not create the directory." },
-          { key: "health", type: "text", skipIf: (a) => a.kind !== "external", q: "Which local health path should we check?", help: "Enter a path such as /health that returns a successful response on the service's local port. No external URL. The runtime checks this alongside systemd state." },
+          { key: "health", type: "text", q: "Which local health path should we check?", help: "Enter a path such as /health that returns a successful response on the service's local port. No external URL. The runtime checks this alongside systemd state." },
           { key: "port", type: "port", q: "What port does your app listen on?", help: "Point this at the local port your service already uses. The launcher supervises the process, captures stdout/stderr, and wires the gateway to it without taking custody of your code." },
+          { key: "route", type: "text", q: "Which incoming route belongs to this app?", help: "Use a path such as /api/* or /* for all routes. Additional existing routes remain in the contract." },
           { key: "gateway", type: "port", q: "Which free port should the gateway use?", help: "Choose a different port from the app's local port. Configure your existing reverse proxy or clients to send traffic through this gateway. Only requests routed through it are observed and protected; direct app traffic and unrelated host traffic are not intercepted." },
           { key: "install", type: "text", skipIf: (a) => a.kind === "external", q: "Optional: how do dependencies get prepared?", help: "Leave this blank when dependencies already exist. Use it only when you explicitly want an install/prep command run in the managed runtime environment." },
           { key: "start", type: "text", skipIf: (a) => a.kind === "external", q: "What long-running command should we supervise?", help: "Use the actual foreground command, such as npm start or python app.py. A one-shot systemctl start or detached docker compose up -d command is not the app process; use Existing systemd service for supported external observation instead." },
@@ -275,8 +284,64 @@
           if (!a.install) a.install = k.install;
           if (!a.start) a.start = k.start;
         }
+        let runtimeWizardReturnFocus = null, runtimeWizardBackground = [];
+        function runtimeWizardIsOpen() {
+          const el = document.getElementById("runtime-wizard");
+          return el && !el.classList.contains("hidden");
+        }
+        function runtimeWizardFocusables() {
+          return Array.from(document.getElementById("runtime-wizard")?.querySelectorAll('button, a[href], input, select, textarea, [tabindex]') || [])
+            .filter((node) => node.tabIndex >= 0 && !node.disabled && !node.matches('[aria-disabled="true"]') &&
+              !node.closest('[hidden], [inert], [aria-hidden="true"]') && node.getClientRects().length > 0);
+        }
+        function focusRuntimeWizard() {
+          const el = document.getElementById("runtime-wizard");
+          if (!el) return;
+          const nodes = runtimeWizardFocusables();
+          const preferred = document.getElementById("runtime-wiz-input") || el.querySelector(".runtime-wiz-kind.selected");
+          (nodes.includes(preferred) ? preferred : nodes[0] || el).focus({ preventScroll: true });
+        }
+        function runtimeWizardKeydown(event) {
+          if (!runtimeWizardIsOpen()) return;
+          if (event.key === "Escape") {
+            event.preventDefault(); event.stopPropagation(); closeRuntimeWizard(); return;
+          }
+          if (document.getElementById("runtime-wizard")?.closest("#contract-wiring")) return;
+          if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
+          const nodes = runtimeWizardFocusables(), first = nodes[0], last = nodes[nodes.length - 1];
+          if (!first || !nodes.includes(document.activeElement) || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+            event.preventDefault(); event.stopPropagation();
+            (event.shiftKey ? last : first)?.focus({ preventScroll: true });
+            if (!first) document.getElementById("runtime-wizard")?.focus({ preventScroll: true });
+          }
+        }
+        function runtimeWizardFocusin(event) {
+          const el = document.getElementById("runtime-wizard");
+          if (runtimeWizardIsOpen() && !el.contains(event.target)) focusRuntimeWizard();
+        }
+        function protectRuntimeWizardBackground(el) {
+          runtimeWizardBackground = [];
+          for (let branch = el; branch?.parentElement && branch !== document.body; branch = branch.parentElement) {
+            for (const node of branch.parentElement.children) {
+              if (node === branch) continue;
+              const changed = { node };
+              if (!node.inert) { changed.inert = true; node.inert = true; }
+              if (node.getAttribute("aria-hidden") !== "true") {
+                changed.ariaHidden = node.getAttribute("aria-hidden"); node.setAttribute("aria-hidden", "true");
+              }
+              if (changed.inert || Object.prototype.hasOwnProperty.call(changed, "ariaHidden")) runtimeWizardBackground.push(changed);
+            }
+          }
+        }
         function openRuntimeWizard() {
-          _runtimeWiz = { step: 0, shellBuilt: false, a: { kind: "python", entrypoint: "", port: 8080, gateway: 18443, install: "", start: "", unit: "my-api.service", working_directory: "/opt/my-api", health: "/health" } };
+          const el = document.getElementById("runtime-wizard");
+          if (!el || runtimeWizardIsOpen()) return;
+          const competing = Array.from(document.querySelectorAll('#activeModal, dialog[open], [role="dialog"][aria-modal="true"]'))
+            .some((node) => node !== el && !node.hidden && !node.classList.contains("hidden") && node.getClientRects().length > 0);
+          if (competing) return;
+          runtimeWizardReturnFocus = document.activeElement;
+          closeMenus();
+          _runtimeWiz = { step: 0, shellBuilt: false, a: { kind: "python", entrypoint: "", port: 8080, gateway: 18443, route: "/*", install: "", start: "", unit: "my-api.service", working_directory: "/opt/my-api", health: "/health" } };
           let existingService = false;
           try {
             const m = getRuntimeManifestDraft(), s = (m.services || [])[0];
@@ -285,6 +350,7 @@
               _runtimeWiz.a.kind = s.runtime || "python";
               _runtimeWiz.a.entrypoint = s.entrypoint || "";
               _runtimeWiz.a.port = s.port || 8080;
+              _runtimeWiz.a.route = (m.routes || []).find(route => route.service === s.name)?.path || "/*";
               _runtimeWiz.a.install = s.install || "";
               _runtimeWiz.a.start = s.start || "";
               _runtimeWiz.a.unit = s.unit || "my-api.service";
@@ -294,11 +360,49 @@
             if (m && m.gateway && m.gateway.listen) _runtimeWiz.a.gateway = m.gateway.listen;
           } catch (e) {}
           if (!existingService) _applyRuntimeWizDefaults();
-          const el = document.getElementById("runtime-wizard");
-          if (el) el.classList.remove("hidden");
+          const embedded = !!el.closest("#contract-wiring");
+          el.setAttribute("role", embedded ? "region" : "dialog");
+          if (embedded) el.removeAttribute("aria-modal");
+          else el.setAttribute("aria-modal", "true");
+          el.setAttribute("aria-label", "Runtime guided setup");
+          el.tabIndex = -1;
+          el.classList.remove("hidden");
           renderRuntimeWizard();
+          if (!embedded) {
+            protectRuntimeWizardBackground(el);
+            document.addEventListener("focusin", runtimeWizardFocusin, true);
+          }
+          el.addEventListener("keydown", runtimeWizardKeydown, true);
         }
-        function closeRuntimeWizard() { const el = document.getElementById("runtime-wizard"); if (el) el.classList.add("hidden"); if (_runtimeWiz) _runtimeWiz.shellBuilt = false; _runtimeWizardDismissed = true; }
+        function closeRuntimeWizard({ restoreFocus = true } = {}) {
+          const el = document.getElementById("runtime-wizard"), wasOpen = runtimeWizardIsOpen();
+          if (el) { el.classList.add("hidden"); el.removeEventListener("keydown", runtimeWizardKeydown, true); }
+          document.removeEventListener("focusin", runtimeWizardFocusin, true);
+          for (const changed of runtimeWizardBackground) {
+            if (changed.inert && changed.node.inert) changed.node.inert = false;
+            if (Object.prototype.hasOwnProperty.call(changed, "ariaHidden") && changed.node.getAttribute("aria-hidden") === "true") {
+              if (changed.ariaHidden === null) changed.node.removeAttribute("aria-hidden");
+              else changed.node.setAttribute("aria-hidden", changed.ariaHidden);
+            }
+          }
+          runtimeWizardBackground = [];
+          if (_runtimeWiz) _runtimeWiz.shellBuilt = false;
+          _runtimeWizardDismissed = true;
+          const target = runtimeWizardReturnFocus;
+          runtimeWizardReturnFocus = null;
+          if (el?.contains(document.activeElement)) document.activeElement?.blur?.();
+          if (!restoreFocus || (!wasOpen && !target)) return;
+          const fallback = document.getElementById("source-code-editor");
+          const eligible = (node) => node?.isConnected && typeof node.focus === "function" && !node.disabled &&
+            !node.matches(':disabled, [aria-disabled="true"]') &&
+            (node.tabIndex >= 0 || node.hasAttribute("tabindex") || node.isContentEditable) &&
+            !node.closest('[hidden], [inert], [aria-hidden="true"]') && node.getClientRects().length > 0;
+          for (const node of [target, fallback]) {
+            if (!eligible(node)) continue;
+            node.focus({ preventScroll: true });
+            if (document.activeElement === node) break;
+          }
+        }
         function pickRuntimeWizKind(id) {
           _runtimeWiz.a.kind = id;
           _runtimeWiz.a.entrypoint = ""; _runtimeWiz.a.install = ""; _runtimeWiz.a.start = "";
@@ -315,6 +419,7 @@
             v = Number(v);
             if (step.key === "gateway" && v === Number(_runtimeWiz.a.port)) { showToast("Gateway and app ports must be different.", "error"); return false; }
           }
+          if (step.key === "route" && (!v.startsWith("/") || v.startsWith("//") || v.length > 240 || /[?#\\\s]/.test(v) || v.slice(0,-1).includes("*"))) { showToast("Enter a local route such as /api/*.", "error"); return false; }
           if (step.key === "start" && !v) { showToast("Enter the long-running start command.", "error"); return false; }
           if (step.key === "unit" && !/^[A-Za-z0-9_.@-]{1,128}\.service$/.test(v)) { showToast("Enter a full systemd .service unit name.", "error"); return false; }
           if (step.key === "working_directory" && (!v.startsWith("/") || v.includes("\0"))) { showToast("Enter an absolute directory on the server.", "error"); return false; }
@@ -381,7 +486,7 @@
               ? `<div class="flex gap-2"><button type="button" class="btn-secondary px-5 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="finishRuntimeWizard(false)">Apply draft</button>${isDemo() ? "" : `<button type="button" class="btn-primary px-5 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="finishRuntimeWizard(true)">Review &amp; save</button>`}</div>`
               : `<button type="button" class="btn-primary px-6 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="runtimeWizNext()">Continue</button>`}`;
           refreshIcons();
-          const inp = document.getElementById("runtime-wiz-input"); if (inp) { try { inp.focus(); } catch (e) {} }
+          focusRuntimeWizard();
         }
         function finishRuntimeWizard(deploy) {
           if (_readRuntimeWizInput() === false) return;
@@ -391,37 +496,108 @@
           const previousService = (previous.services || [])[0] || {};
           const svc = a.kind === "external"
             ? { ...previousService, name: previousService.name || "app", runtime: "external", manager: "systemd", unit: a.unit, working_directory: a.working_directory, health: a.health, port }
-            : { ...previousService, name: previousService.name || "app", runtime: a.kind, entrypoint: a.entrypoint, install: a.install, build: previousService.build || "", start: a.start, port: port };
+            : { ...previousService, name: previousService.name || "app", runtime: a.kind, entrypoint: a.entrypoint, install: a.install, build: previousService.build || "", start: a.start, health:a.health, port: port };
           if (a.kind === "external") { delete svc.start; delete svc.install; delete svc.build; }
           else { delete svc.manager; delete svc.unit; delete svc.working_directory; }
           const extra = (previous.services || []).slice(1);
           if (extra.some((service) => (service.runtime === "external") !== (a.kind === "external")))
             return showToast("Managed and external systemd services need separate workload contracts. Review the existing additional services before changing mode.", "error");
           const services = [svc].concat(extra);
+          const routes = Array.isArray(previous.routes) ? previous.routes.map(row => ({...row})) : [];
+          const first = routes.find(row => row.service === svc.name);
+          if (first) first.path = a.route; else routes.push({path:a.route,service:svc.name});
           const manifest = {
             ...previous,
             version: previous.version || 1, mode: a.kind === "external" ? "external-process" : "process", services: services,
-            routes: Array.isArray(previous.routes) ? previous.routes : services.map((s, i) => ({ path: i === 0 ? "/*" : `/${s.name}/*`, service: s.name })),
+            routes,
             gateway: { ...(previous.gateway || {}), listen: gateway, engine: previous.gateway?.engine || "aiohttp", ...(a.kind === "external" ? { bind_host: "127.0.0.1" } : {}) },
             env: { ...(previous.env || {}), INFRAVEIL_GATEWAY_PORT: String(gateway) },
             persistent_paths: previous.persistent_paths || (a.kind === "external" ? [] : [{ path: "data", type: "dir" }]),
           };
           applyDraftText(JSON.stringify(manifest, null, 2));
           closeRuntimeWizard();
-          showRawRuntimeJson();
+          const review=document.getElementById("contract-wiring");
+          if (review) {
+            document.getElementById("view-editor").dataset.deskEditor = "summary";
+            review.hidden = false;
+            renderWiring(JSON.stringify(manifest), "Unsaved draft");
+            review.focus();
+          }
           showToast(services.length > 1 ? `Local draft configured for ${services.length} services.` : "Local runtime draft configured. Review before saving.", "success");
           if (deploy && !isDemo()) requestSave();
         }
 
     // END exact 9d719758 feature bodies.
 
+    function renderWiring(content, source) {
+      const map = document.getElementById("contract-wiring-path");
+      const caption = document.getElementById("contract-wiring-health");
+      map.replaceChildren();
+      const el = (tag, text, className) => {
+        const item = document.createElement(tag);
+        if (text) item.textContent = text;
+        if (className) item.className = className;
+        return item;
+      };
+      let config;
+      try {
+        config = JSON.parse(content || "{}");
+        if (!config || Array.isArray(config) || typeof config !== "object" ||
+            ["routes","services"].some(key => config[key] !== undefined && !Array.isArray(config[key]))) throw Error();
+      } catch {
+        caption.textContent = source + " · The configuration could not be read. Open the JSON editor to inspect it.";
+        return;
+      }
+      const services = config.services || [], routes = config.routes || [];
+      const byName = new Map(services.filter(s => typeof s?.name === "string").map(s => [s.name, s]));
+      const linked = new Set();
+      caption.textContent = source + (source === "Unsaved draft" ? " · Review before applying." : " · The host reports runtime state separately.");
+      if (!services.length && !routes.length) {
+        map.append(el("p","Choose your gateway port, incoming path and local app to see how requests are routed.","iv-caption"));
+        return;
+      }
+      const gateway = config.gateway || {}, port = gateway.listen || config.listen;
+      const automatic = config.port_allocation?.mode === "automatic";
+      const listener = el("div","","iv-wiring-listener"), disabled = gateway.enabled === false;
+      listener.dataset.disabled = String(disabled);
+      listener.append(el("small","Gateway listener"),el("strong",disabled ? "Disabled in contract" : port ? "Port " + port : "Port unspecified"));
+      if (!disabled && (gateway.bind_host || automatic)) listener.append(el("span",[gateway.bind_host,automatic ? "Automatic port allocation" : ""].filter(Boolean).join(" · ")));
+      map.append(listener);
+      const outputs = el("ul","","iv-wiring-branches");
+      outputs.setAttribute("aria-label","Routes and local services");
+      function application(service, name) {
+        const app = el("div","","iv-wiring-app");
+        app.append(el("small","Local application"),el("strong",service ? (name || "Unnamed service") + (service.port ? " · port " + service.port : "") : name ? name + " · service not defined" : "Destination unspecified"));
+        if (service) app.append(el("span",service.health ? "Health check " + service.health : "No health path declared"));
+        return app;
+      }
+      for (const route of routes) {
+        const service = byName.get(route?.service);
+        if (service) linked.add(service);
+        const row = el("li","","iv-wiring-branch"), path = el("div","","iv-wiring-route");
+        row.dataset.link = disabled || !service ? "unlinked" : "declared";
+        path.append(el("small","Incoming route"),el("strong",route?.path || "Path unspecified"));
+        row.append(path,application(service,route?.service));outputs.append(row);
+      }
+      if (outputs.children.length) map.append(outputs);
+      else map.append(el("p","No incoming routes are declared.","iv-caption"));
+      const unlinked = services.filter(service => !linked.has(service));
+      if (unlinked.length) {
+        const group = el("section","","iv-wiring-unrouted"), heading = el("h3","Services without a gateway route");
+        const list = el("ul");list.setAttribute("aria-label",heading.textContent);
+        for (const service of unlinked) {
+          const item = el("li");item.append(application(service || {},service?.name));list.append(item);
+        }
+        group.append(heading,list);map.append(group);
+      }
+    }
+
     function resetDismissal() {
       _runtimeWizardDismissed = false;
     }
 
     function destroy() {
-      // No listeners, timers or globals are registered by this controller.
-      // Release private wizard state without changing editor drafts or DOM.
+      closeRuntimeWizard();
       _runtimeWiz = null;
       _runtimeWizardDismissed = false;
     }
@@ -447,6 +623,7 @@
       runtimeWizBack,
       renderRuntimeWizard,
       finishRuntimeWizard,
+      renderWiring,
       resetDismissal,
       destroy,
     };

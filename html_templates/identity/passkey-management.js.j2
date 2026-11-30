@@ -1,0 +1,178 @@
+let passkeyListLoading = false;
+async function refreshPasskeyList() {
+  const list = document.getElementById('settings-passkey-list');
+  if (!list || passkeyListLoading) return;
+  passkeyListLoading = true;
+  try {
+    const response = await fetch('/client/api/settings/security');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Passkeys could not be loaded.');
+    list.replaceChildren();
+    if (data.demo) {
+      const setup=document.getElementById('settings-passkey-setup');if(setup)setup.disabled=true;
+      list.textContent = 'This demonstration has no customer credentials. Passkey management is available in your own account.';
+      document.getElementById('settings-recovery-status').textContent = 'Recovery setup is unavailable in a demo.';
+      document.querySelectorAll('#settings-auth-panel [id^="settings-recovery-"]').forEach(item => { if (item.tagName === 'BUTTON') item.disabled = true; });
+      return;
+    }
+    if(!Array.isArray(data.passkeys))throw new Error('The key inventory could not be verified.');
+    if(!data.passkeys.length)list.textContent='No registered passkeys were reported.';
+    for (const key of data.passkeys) {
+      const row = document.createElement('div');
+      row.className = 'rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4';
+      row.style.borderColor = 'var(--table-border)';
+      const details = document.createElement('div');
+      const label = document.createElement('strong'); label.textContent = key.name;
+      const used = document.createElement('p'); used.className = 'text-xs mt-1'; used.style.color = 'var(--text-muted)';
+      used.textContent = key.last_used_at ? 'Last used ' + new Date(key.last_used_at*1000).toLocaleString() : 'Registered — verify it before relying on it as a backup';
+      details.append(label, used); row.append(details);
+      const controls = document.createElement('div'); controls.className = 'flex flex-wrap gap-2';
+      for (const [title,action] of [['Verify','verify'],['Rename','rename'],['Remove','revoke']]) {
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'btn-secondary px-3 py-2 rounded-lg text-xs';
+        button.textContent = title; button.setAttribute('aria-label', title + ' passkey ' + key.name);
+        button.disabled = action === 'revoke' && (data.passkeys.length < 2 || !data.passkeys.some(other => other.credential_id !== key.credential_id && other.last_used_at));
+        button.addEventListener('click', async () => {
+          button.disabled = true;
+          try {
+            if (action === 'verify') {
+              await actionPasskeys.login(APP_STATE.username, key.credential_id);
+              showToast('This passkey was verified.', 'success');
+            } else {
+              const payload = { action, credential_id: key.credential_id };
+              if (action === 'rename') {
+                const name = await ivPrompt('Name this passkey (up to 80 characters)', { title:'Rename passkey', default:key.name });
+                if (name === null) return;
+                if (!name.trim() || name.length > 80) throw new Error('Enter a name from 1 to 80 characters.');
+                payload.name = name.trim();
+              } else if (!await ivConfirm('Remove this passkey and sign out all of your sessions? You must use a different, verified passkey to sign back in.', { title:'Remove passkey', danger:true, confirmText:'Remove and sign out' })) return;
+              const response = await fetch('/client/api/settings/security', { method:'POST',
+                headers:{'Content-Type':'application/json','X-Infraveil-Approval':PASSKEY_PENDING}, body:JSON.stringify(payload) });
+              const result = await response.json();
+              if (!response.ok) throw new Error(result.error || 'Passkey change failed.');
+              if (result.sign_in_required) { window.location.replace('/client/login'); return; }
+            }
+            await refreshPasskeyList();
+          } catch(error) { showToast(error.message || 'Passkey action cancelled.', 'error'); }
+          finally { if(button.isConnected) button.disabled = false; }
+        });
+        controls.append(button);
+      }
+      row.append(controls); list.append(row);
+    }
+    await refreshRecoverySettings();
+  } catch(error) { list.textContent = error.message; }
+  finally { passkeyListLoading = false; }
+}
+
+async function recoveryPost(path, payload, approval = false) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (approval) headers['X-Infraveil-Approval'] = PASSKEY_PENDING;
+  const response = await fetch(path, { method: 'POST', headers, body: JSON.stringify(payload) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Account recovery action failed.');
+  return data;
+}
+
+async function refreshRecoverySettings() {
+  const response = await fetch('/client/account/recovery', { cache: 'no-store' });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Recovery settings could not be loaded.');
+  const state = data.recovery_setup || {};
+  const labels = [state.verified_email ? 'Email verified' : 'Verify your account email',
+    state.recovery_code ? 'Recovery code saved' : 'No saved recovery code',
+    state.trusted_contact ? 'Trusted contact: ' + state.trusted_contact : 'No trusted contact'];
+  document.getElementById('settings-recovery-status').textContent = labels.join(' · ');
+  document.getElementById('settings-recovery-email').hidden = !!state.verified_email;
+  const contactInput = document.getElementById('settings-contact-username');
+  if (document.activeElement !== contactInput) contactInput.value = state.trusted_contact || '';
+  const inbox = document.getElementById('settings-contact-inbox');
+  inbox.replaceChildren();
+  const requests = Array.isArray(data.contact_requests) ? data.contact_requests : [];
+  if (!requests.length) { inbox.textContent = 'No requests awaiting your approval.'; return; }
+  for (const item of requests) {
+    const row = document.createElement('div');
+    row.className = 'flex flex-wrap items-center justify-between gap-3 py-3';
+    const label = document.createElement('span');
+    label.textContent = item.username + ' requested passkey recovery approval ' + item.request_id.slice(0, 8) + '.';
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'btn-secondary px-3 py-2 rounded-lg';
+    button.textContent = 'Approve with my passkey';
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const result = await recoveryPost('/client/account/recovery/contact-approve',
+          { request_id: item.request_id }, true);
+        if (!result.approved) throw new Error('Approval was not recorded.');
+        showToast('Request approved. No access to the other account was granted.', 'success');
+        await refreshRecoverySettings();
+      } catch (error) { showToast(error.message, 'error'); }
+      finally { button.disabled = false; }
+    });
+    row.append(label, button); inbox.append(row);
+  }
+}
+
+document.getElementById('settings-recovery-email')?.addEventListener('click', async event => {
+  const button = event.currentTarget; button.disabled = true;
+  try {
+    await recoveryPost('/client/account/recovery/email', { action: 'verify' }, true);
+    document.getElementById('settings-recovery-email-confirm').hidden = false;
+    document.getElementById('settings-recovery-email-code').focus();
+    showToast('Enter the code sent to your existing account email.', 'info');
+  } catch (error) { showToast(error.message, 'error'); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('settings-recovery-email-save')?.addEventListener('click', async event => {
+  const button = event.currentTarget; button.disabled = true;
+  const input = document.getElementById('settings-recovery-email-code');
+  try {
+    const result = await recoveryPost('/client/account/recovery/email-confirm', { code: input.value.trim() });
+    if (!result.verified) throw new Error('Email was not verified.');
+    input.value = ''; document.getElementById('settings-recovery-email-confirm').hidden = true;
+    await refreshRecoverySettings();
+    showToast('Account email verified for recovery.', 'success');
+  } catch (error) { showToast(error.message, 'error'); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('settings-recovery-code')?.addEventListener('click', async event => {
+  const button = event.currentTarget; button.disabled = true;
+  try {
+    const result = await recoveryPost('/client/account/recovery/code', { action: 'rotate' }, true);
+    if (!result.recovery_code) throw new Error('A new recovery code was not returned.');
+    document.getElementById('settings-new-recovery-code').textContent = result.recovery_code;
+    document.getElementById('settings-recovery-code-entry').value = '';
+    document.getElementById('settings-recovery-code-confirm').hidden = false;
+    document.getElementById('settings-recovery-code-entry').focus();
+  } catch (error) { showToast(error.message, 'error'); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('settings-recovery-code-save')?.addEventListener('click', async event => {
+  const button = event.currentTarget; button.disabled = true;
+  const input = document.getElementById('settings-recovery-code-entry');
+  try {
+    const result = await recoveryPost('/client/account/recovery/code-confirm', { code: input.value.trim() });
+    if (!result.saved) throw new Error('Recovery code was not confirmed.');
+    input.value = ''; document.getElementById('settings-new-recovery-code').textContent = '';
+    document.getElementById('settings-recovery-code-confirm').hidden = true;
+    await refreshRecoverySettings();
+    showToast('Recovery code saved. The previous code no longer works.', 'success');
+  } catch (error) { showToast(error.message, 'error'); }
+  finally { button.disabled = false; }
+});
+
+async function saveTrustedContact(username, button) {
+  button.disabled = true;
+  try {
+    await recoveryPost('/client/account/recovery/contact', { username }, true);
+    await refreshRecoverySettings();
+    showToast(username ? 'Trusted contact updated.' : 'Trusted contact removed.', 'success');
+  } catch (error) { showToast(error.message, 'error'); }
+  finally { button.disabled = false; }
+}
+document.getElementById('settings-contact-save')?.addEventListener('click', event =>
+  saveTrustedContact(document.getElementById('settings-contact-username').value.trim(), event.currentTarget));
+document.getElementById('settings-contact-clear')?.addEventListener('click', event =>
+  saveTrustedContact(null, event.currentTarget));

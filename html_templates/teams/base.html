@@ -1,0 +1,87 @@
+{% macro site_header() %}<header class="site-header" id="site-header">
+<div class="shell nav-shell">
+<a aria-label="Infraveil home" class="nav-logo-link" href="https://infraveil.com/#main"><img alt="" aria-hidden="true" class="brand-logo" height="316" src="/static/enterprise/brand/wordmark.svg" width="1593"/></a>
+<nav aria-label="Primary navigation" class="desktop-nav">
+<button aria-controls="mega-platform" aria-expanded="false" class="nav-trigger" data-menu="platform" type="button">Platform</button>
+<button aria-controls="mega-solutions" aria-expanded="false" class="nav-trigger" data-menu="solutions" type="button">Solutions</button>
+<button aria-controls="mega-resources" aria-expanded="false" class="nav-trigger" data-menu="resources" type="button">Resources</button>
+<button aria-controls="mega-company" aria-expanded="false" class="nav-trigger" data-menu="company" type="button">Company</button>
+<a class="nav-login" href="https://repo.infraveil.com/" style="display:inline-flex;align-items:center;padding:0 16px">Runtime source</a>
+</nav>
+<div class="nav-actions">
+<a class="nav-login" href="https://portal.infraveil.com/client/login">Log in</a>
+<a class="nav-demo" href="https://infraveil.com/contact">Talk to Infraveil</a>
+<button aria-controls="mobile-drawer" aria-expanded="false" aria-label="Open navigation" class="mobile-toggle" type="button"><span aria-hidden="true" class="menu-glyph"></span></button>
+</div>
+</div>
+
+<div class="mega-wrap" hidden="" id="mega-wrap">
+<div class="shell">
+<section aria-label="Platform menu" class="mega-panel grid-12" data-panel="platform" hidden="" id="mega-platform">
+<div class="mega-intro"><h2>Run your backend.</h2><p>Deploy apps, check health and logs, and manage traffic and recovery.</p></div>
+<div class="mega-groups">
+<div class="mega-group"><div class="mega-label">Product</div><a class="mega-link" href="https://infraveil.com/platform">Platform overview</a><a class="mega-link" href="https://infraveil.com/features">All features</a><a class="mega-link" href="https://infraveil.com/demo">Live demo</a><a class="mega-link" href="https://infraveil.com/pricing">Pricing</a><a class="mega-link" href="https://infraveil.com/battle-test">Battle test</a></div>
+<div class="mega-group"><div class="mega-label">How it works</div><a class="mega-link" href="https://infraveil.com/transparency">Architecture</a><a class="mega-link" href="https://infraveil.com/documentation">Documentation</a><a class="mega-link" href="https://infraveil.com/transparency">Transparency</a><a class="mega-link" href="https://whitepaper.infraveil.com/">Whitepaper</a></div>
+<div class="mega-group"><div class="mega-label">Compare</div><a class="mega-link" href="https://infraveil.com/infraveil-vs-vercel">Infraveil vs Vercel</a><a class="mega-link" href="https://infraveil.com/infraveil-vs-railway">Infraveil vs Railway</a><a class="mega-link" href="https://infraveil.com/infraveil-vs-coolify">Infraveil vs Coolify</a></div>
+</div>
+</section>
+<section aria-label="Solutions menu" class="mega-panel grid-12" data-panel="solutions" hidden="" id="mega-solutions">
+<div class="mega-intro"><h2>Control production changes.</h2><p>Plan releases, investigate app failures, and control production access.</p></div>
+<div class="mega-groups">
+<div class="mega-group"><div class="mega-label">Operations</div><a class="mega-link" href="https://infraveil.com/add-governance-to-your-deploy">Governed deploys<small>Approvals, rules, and change history</small></a><a class="mega-link" href="https://infraveil.com/application-failed-to-respond">Application not responding</a></div>
+<div class="mega-group"><div class="mega-label">AI agent access</div><a class="mega-link" href="https://infraveil.com/secure-ai-agent-deployments">Secure AI agent deployments</a><a class="mega-link" href="https://infraveil.com/let-ai-agent-access-production-safely">Scoped production access</a></div>
+<div class="mega-group"><div class="mega-label">Failure</div><a class="mega-link" href="https://infraveil.com/ai-agent-deleted-production-database">Production database incident</a><a class="mega-link" href="https://infraveil.com/guides/what-to-do-when-production-is-down">Production is down</a></div>
+</div>
+</section>
+<section aria-label="Resources menu" class="mega-panel grid-12" data-panel="resources" hidden="" id="mega-resources">
+<div class="mega-intro"><h2>Tools for application teams.</h2><p>Practical tools and guides for teams running applications.</p></div>
+<div class="mega-groups">
+<div class="mega-group"><div class="mega-label">Tools</div><a class="mega-link" href="https://infraveil.com/production-ready-checker">Production-ready checker</a><a class="mega-link" href="https://infraveil.com/deploy-error-decoder">Deploy error decoder</a><a class="mega-link" href="https://infraveil.com/secrets-scanner">Secrets scanner</a><a class="mega-link" href="https://infraveil.com/tools">All tools</a></div>
+<div class="mega-group"><div class="mega-label">Guides</div><a class="mega-link" href="https://infraveil.com/guides/deploy-backend-without-kubernetes">Deploy without Kubernetes</a><a class="mega-link" href="https://infraveil.com/guides/monitor-a-backend-you-run-yourself">Monitor your backend</a><a class="mega-link" href="https://infraveil.com/guides">All guides</a></div>
+<div class="mega-group"><div class="mega-label">GitHub</div><a class="mega-link" href="https://github.com/infraveilhq">GitHub</a></div>
+</div>
+</section>
+<section aria-label="Company menu" class="mega-panel grid-12" data-panel="company" hidden="" id="mega-company">
+<div class="mega-intro"><h2>About Infraveil.</h2><p>Learn how Infraveil works and how it handles security and data.</p></div>
+<div class="mega-groups">
+<div class="mega-group"><div class="mega-label">Company</div><a class="mega-link" href="https://infraveil.com/about">About Infraveil</a><a class="mega-link" href="https://infraveil.com/contact">Contact</a></div>
+<div class="mega-group"><div class="mega-label">Trust</div><a class="mega-link" href="https://infraveil.com/transparency">Transparency</a><a class="mega-link" href="https://whitepaper.infraveil.com/">Whitepaper</a><a class="mega-link" href="https://infraveil.com/terms">Terms</a></div>
+<div class="mega-group"><div class="mega-label">Access</div><a class="mega-link" href="https://portal.infraveil.com/client/signup">Sign up</a><a class="mega-link" href="https://infraveil.com/demo">Portal</a></div>
+</div>
+</section>
+</div>
+</div>
+<nav aria-label="Mobile navigation" class="mobile-drawer" hidden="" id="mobile-drawer">
+<details class="mobile-group"><summary>Platform</summary><div class="mobile-links"><a href="https://infraveil.com/platform">Platform overview</a><a href="https://infraveil.com/features">All features</a><a href="https://infraveil.com/demo">Live demo</a><a href="https://infraveil.com/pricing">Pricing</a><a href="https://infraveil.com/transparency">Architecture</a><a href="https://infraveil.com/documentation">Documentation</a><a href="https://infraveil.com/transparency">Transparency</a></div></details>
+<details class="mobile-group"><summary>Solutions</summary><div class="mobile-links"><a href="https://infraveil.com/add-governance-to-your-deploy">Governed deploys</a><a href="https://infraveil.com/application-failed-to-respond">Application not responding</a><a href="https://infraveil.com/secure-ai-agent-deployments">Secure agents</a><a href="https://infraveil.com/let-ai-agent-access-production-safely">Scoped production access</a></div></details>
+<details class="mobile-group"><summary>Resources</summary><div class="mobile-links"><a href="https://infraveil.com/production-ready-checker">Production-ready checker</a><a href="https://infraveil.com/secrets-scanner">Secrets scanner</a><a href="https://infraveil.com/guides">Guides</a><a href="https://infraveil.com/tools">Tools</a><a href="https://github.com/infraveilhq">GitHub</a></div></details>
+<details class="mobile-group"><summary>Company</summary><div class="mobile-links"><a href="https://infraveil.com/about">About</a><a href="https://infraveil.com/contact">Contact</a><a href="https://infraveil.com/transparency">Transparency</a><a href="https://whitepaper.infraveil.com/">Whitepaper</a><a href="https://infraveil.com/terms">Terms</a></div></details>
+<div class="mobile-actions"><a class="text-link" href="https://repo.infraveil.com/">Runtime source <span aria-hidden="true" class="arrow">↗</span></a><a class="text-link" href="https://portal.infraveil.com/client/login">Log in</a><a class="button" href="https://infraveil.com/demo">Open live demo</a></div>
+</nav>
+</header>
+<div aria-hidden="true" class="nav-backdrop"></div>
+{% endmacro %}
+{% macro site_footer() %}<footer class="site-footer">
+<div class="shell grid-12">
+<div class="footer-brand"><a aria-label="Infraveil home" class="footer-logo-link" href="https://infraveil.com/"><img alt="" aria-hidden="true" class="brand-logo" height="316" src="/static/enterprise/brand/wordmark.svg" width="1593"/></a><p>Run applications on your own servers. Manage releases, health, logs, traffic, and recovery.</p></div>
+<nav aria-label="Footer navigation" class="footer-groups">
+<div class="footer-group"><strong>Platform</strong><a href="https://infraveil.com/platform">Overview</a><a href="https://infraveil.com/pricing">Pricing</a><a href="https://infraveil.com/demo">Live demo</a><a href="https://infraveil.com/documentation">Documentation</a><a href="https://infraveil.com/transparency">Transparency</a></div>
+<div class="footer-group"><strong>Resources</strong><a href="https://repo.infraveil.com/">Runtime source</a><a href="https://infraveil.com/tools">Tools</a><a href="https://infraveil.com/guides">Guides</a><a href="https://github.com/infraveilhq">GitHub</a><a href="https://whitepaper.infraveil.com/">Whitepaper</a></div>
+<div class="footer-group"><strong>Company</strong><a href="https://infraveil.com/about">About</a><a href="https://infraveil.com/contact">Contact</a><a href="https://infraveil.com/demo">Portal</a><a href="{{ commercial_documents.terms_url if commercial_documents|default(none) and commercial_documents.available else 'https://infraveil.com/terms' }}">Terms</a><a href="{{ commercial_documents.privacy_url if commercial_documents|default(none) and commercial_documents.available else 'https://infraveil.com/privacy' }}">Privacy</a>{% if commercial_documents|default(none) %}<a href="/client/withdrawal">Withdraw from a contract</a>{% endif %}</div>
+</nav>
+<div class="footer-bottom"><span>© 2026 Infraveil Corporation</span><span><a href="https://infraveil.com/demo">Portal</a> · <a href="https://infraveil.com/transparency">Transparency</a> · <a href="https://infraveil.com/terms">Terms</a></span><a class="privacy-settings-link" href="https://infraveil.com/privacy">Privacy choices</a></div>
+</div>
+</footer>
+{% endmacro %}
+<!doctype html>
+<html lang="en" data-iv-material data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<meta name="csrf-token" content="{{ session.get('csrf_token','') }}">
+<title>{% block title %}Your workspaces{% endblock %} · Infraveil</title>
+<link rel="stylesheet" href="/static/enterprise/public-site.css"><link rel="stylesheet" href="/static/enterprise/pure-black.css"><link rel="stylesheet" href="/static/enterprise/navigation.css"><link rel="stylesheet" href="/static/console/features/teams/teams.css"><link rel="stylesheet" href="/static/enterprise/typography.css"><script src="/static/enterprise/boot.js"></script></head>
+<body class="teams-page iv-access portal-site-entry"><a class="skip-link" href="#main">Skip to main content</a>{{ site_header() }}<main id="main" class="teams-entry"><header>
+{% block intro %}{% endblock %}</header><p id="teams-message" role="status" aria-live="polite"></p>
+{% block content %}{% endblock %}</main>
+{% if commercial_documents|default(none) %}<script src="/static/console/core/commercial.js"></script>{% endif %}
+<script src="/static/console/core/passkeys.js"></script><script src="/static/console/features/teams/common.js"></script>
+{% block scripts %}{% endblock %}{{ site_footer() }}<script src="/static/enterprise/navigation.js"></script></body></html>

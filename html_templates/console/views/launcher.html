@@ -10,7 +10,7 @@
                 </h2>
                 <p class="text-sm mt-2 max-w-3xl" style="color: var(--text-muted)">
                   Install and manage the Infraveil launcher on each server.
-                  Use Placement for API routing, failover, and rollout order.
+                  Use Placement for workload assignment, backup candidates, and startup order.
                 </p>
               </div>
               <div class="operator-toolbar">
@@ -41,6 +41,7 @@
                 >
                   0 Hosts
                 </div>
+{% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('fleet-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
                 <button
                   onclick="createLauncherHost()"
                   class="btn-primary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
@@ -111,7 +112,7 @@
                         style="color: var(--text-subtle)"
                       >
                         Server actions affect the launcher on this machine.
-                        Workload placement and failover are managed from the
+                        Workload placement and backup candidates are managed from the
                         Placement page.
                       </div>
                     </div>

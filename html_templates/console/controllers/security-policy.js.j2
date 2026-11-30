@@ -1,5 +1,5 @@
-        function renderSecurityUI() {
-          if (!_securityPolicy) return;
+        function renderSecurityUI(force=false) {
+          if (!_securityPolicy || (_securityPolicyDirty && !force)) return;
           const e = _getEffectiveCfg(),
             t = _securityPolicy.global || {};
           (ensurePipelineStateFromPolicy(t),
@@ -49,7 +49,7 @@
           document.getElementById("sec-waf-threshold").value =
             waf.block_threshold || 60;
           document.getElementById("sec-waf-package").value =
-            (waf.managed_rule_packages || compiledWaf.managed_rule_packages || [])[0] || "";
+            (waf.managed_rule_packages || compiledWaf.managed_rule_packages || []).join(", ");
           document.getElementById("sec-waf-inspection-bytes").value =
             wafInspection.inspect_body_bytes ?? 262144;
           document.getElementById("sec-waf-uninspected-action").value =
@@ -66,6 +66,7 @@
             null,
             2,
           );
+          window.ivWafEditor?.refresh();window.ivWafEditor?.rateSummary();
           document.getElementById("sec-waf-control-paths").value = (
             waf.control_plane_exempt_paths || compiledWaf.control_plane_exempt_paths || []
           ).join("\n");
@@ -85,48 +86,15 @@
             (e.geo_block_enabled ? 1 : 0) +
             (e.honeypot_enabled ? 1 : 0);
           document.getElementById("sec-ov-rules").textContent = i;
-          const l = !!e.rate_limit_enabled,
-            c = !!e.auto_block_enabled,
-            d = !!e.geo_block_enabled,
-            u = !!e.honeypot_enabled,
-            p = document.getElementById("sec-ov-mode"),
-            m = [l, c, d, u].filter(Boolean).length;
-          m >= 3
-            ? ((p.textContent = "Enforcing"), (p.style.color = "#34d399"))
-            : m >= 1
-              ? ((p.textContent = "Partial"), (p.style.color = "#fbbf24"))
-              : ((p.textContent = "Permissive"), (p.style.color = "#f87171"));
+          const mode = document.getElementById("sec-ov-mode");
+          mode.textContent = (e.compiled_waf?.mode || e.waf?.mode || "off") + " · WAF policy";
           window.ivRenderSecurityOverview?.(window.__ivSecurityOverview);
-          const f = {
-            bruteforce: 0,
-            scanning: 0,
-            injection: 0,
-            ddos: 0,
-            enumeration: 0,
-          };
-          ((_securityEvents || []).forEach((e) => {
-            const t = e.pattern;
-            (t && void 0 !== f[t] && f[t]++,
-              "honeypot" === e.type && f.scanning++,
-              false /* A rate-limit event alone does not establish a DDoS attack. */);
-          }),
-            (_securityInsights?.summary?.pattern_detections || []).forEach(
-              (e) => {
-                const t = e.kind || "",
-                  n = e.count || 0;
-                "path" === t
-                  ? ((f.enumeration += n), (f.scanning += n))
-                  : "user-agent" === t
-                    ? (f.scanning += n)
-                    : "payload" === t
-                      ? (f.injection += n)
-                      : "header" === t && (f.enumeration += n);
-              },
-            ),
-            Object.entries(f).forEach(([e, t]) => {
-              const n = document.getElementById("sec-pat-" + e);
-              n && (n.textContent = t);
-            }),
+          const types = window.__ivSecurityOverview?.event_types;
+          document.querySelectorAll("[data-observed-type]").forEach(node=>{
+            const value=types ? node.dataset.observedType.split(",").reduce((sum,type)=>sum+Number(types[type]||0),0) : null;
+            node.textContent=value===null?"—":value.toLocaleString();
+          });
+          (
             renderIpTable(s, a),
             renderTopThreats(),
             (document.getElementById("sec-geo-enabled").checked =
@@ -147,12 +115,12 @@
           const T = document.getElementById("sec-hp-fake-enabled");
           T &&
             (T.checked =
-              !!e.honeypot_fake_response_enabled || v.includes("deceive"));
+              (typeof e.honeypot_fake_response_enabled === "boolean" ? e.honeypot_fake_response_enabled : v.includes("deceive")));
           const k = document.getElementById("sec-hp-fake-body");
           // Prefill an actual default body (matches the agent's fallback) so "Serve Fake Data"
           // serves what you SEE. Previously the value was empty and only a placeholder showed,
           // so a saved-empty body looked configured but served the agent default. (BUG-5)
-          k && (k.value = e.honeypot_fake_response_body || '{"status":"ok","version":"1.0.0","debug":false}');
+          k && (k.value = e.honeypot_fake_response_body || "");
           const E = e.honeypot_tarpit_delay || 15;
           ((document.getElementById("sec-hp-tarpit-delay").value = E),
             (document.getElementById("sec-hp-tarpit-val").textContent =
@@ -174,39 +142,50 @@
               : "observed";
         }
         function renderTrafficChart() {
-          const e = document.getElementById("sec-traffic-chart");
-          if (!e) return;
-          const overview = window.__ivSecurityOverview;
-          if (overview?.available && Array.isArray(overview.buckets)) {
-            const maximum = Math.max(1, ...overview.buckets.map((row) => Number(row.requests) || 0));
-            e.innerHTML = overview.buckets.map((row) => {
-              const count = Number(row.requests) || 0, denied = Number(row.denied) || 0;
-              const label = new Date(Number(row.start) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-              return `<div class="flex-1 flex flex-col justify-end" title="${escapeHtml(label)}: ${count} requests; ${denied} denied"><div style="height:${Math.max(0, count - denied) / maximum * 176}px;background:var(--chart-one)"></div><div style="height:${denied / maximum * 176}px;background:var(--signal-critical)"></div></div>`;
-            }).join("");
-            return;
+          const chart=document.getElementById("sec-traffic-chart"), summary=window.__ivSecurityOverview;
+          if(!chart)return;
+          if(!summary?.available){chart.textContent="Gateway totals are unavailable.";return;}
+          const rows=summary.buckets||[], maximum=Math.max(1,...rows.map(row=>row.requests));
+          const existing=new Map([...chart.querySelectorAll("button")].map(bar=>[bar.dataset.start,bar]));
+          if(!existing.size)chart.replaceChildren();
+          for(const [index,row] of rows.entries()){
+            const key=String(row.start);let bar=existing.get(key);existing.delete(key);
+            if(!bar){bar=document.createElement("button");bar.type="button";bar.className="protection-minute";bar.dataset.start=key;chart.append(bar);}
+            const at=new Date(row.start*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+            const counts=["allowed","limited","blocked","decoy","unknown"].map(kind=>[kind,Number(row[kind]||0)]);
+            const label=at+" · "+(row.reported?counts.map(([kind,n])=>n+" "+kind).join(", "):"No received sample");
+            bar.title=label;bar.setAttribute("aria-label",label);bar.classList.toggle("protection-gap",!row.reported);
+            const signature=JSON.stringify([counts,maximum]);
+            if(signature!==bar.dataset.distribution){
+              bar.dataset.distribution=signature;bar.replaceChildren();
+              for(const [kind,n] of counts){if(!n)continue;const segment=document.createElement("span");segment.className="outcome-"+kind;segment.style.height=(n/maximum*100)+"%";bar.append(segment);}
+            }
+            const selected=chart.dataset.selected===key;
+            bar.setAttribute("aria-pressed",String(selected));bar.tabIndex=(selected||(!rows.some(b=>String(b.start)===chart.dataset.selected)&&index===rows.length-1))?0:-1;
+            bar.onclick=()=>{
+              chart.dataset.selected=key;for(const node of chart.querySelectorAll("button")){node.setAttribute("aria-pressed",String(node===bar));node.tabIndex=node===bar?0:-1;}
+              document.getElementById("protection-bucket-detail").textContent=label;
+              window.dispatchEvent(new CustomEvent("infraveil:gateway-minute",{detail:{start:row.start,reported:row.reported}}));
+            };
+            bar.onkeydown=event=>{
+              if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
+              event.preventDefault();const bars=[...chart.querySelectorAll("button")],at=bars.indexOf(bar);
+              const next=event.key==="Home"?0:event.key==="End"?bars.length-1:Math.max(0,Math.min(bars.length-1,at+(event.key==="ArrowRight"?1:-1)));
+              bars[next].focus();bars[next].click();
+            };
           }
-          e.textContent = "Traffic totals are unavailable for this scope. Refresh to retry.";
-          return;
+          for(const node of existing.values())node.remove();
         }
         function renderTopThreats() {
-          const e = document.getElementById("sec-top-threats"),
-            t = {};
-          (_securityEvents || []).forEach((e) => {
-            e.ip && (t[e.ip] = (t[e.ip] || 0) + 1);
-          });
-          const n = Object.entries(t)
-            .sort((e, t) => t[1] - e[1])
-            .slice(0, 5);
-          0 !== n.length
-            ? (e.innerHTML = n
-                .map(([e, t], o) => {
-                  const r = n[0][1];
-                  return `<div class="flex items-center gap-3">\n                    <span class="font-mono-cli text-xs text-red-400 w-28 shrink-0">${e}</span>\n                    <div class="flex-1 h-2 rounded-full bg-gray-800"><div class="h-2 rounded-full bg-red-500/60" style="width:${Math.max(5, (t / r) * 100)}%"></div></div>\n                    <span class="font-mono-cli text-xs w-8 text-right" style="color:var(--text-muted)">${t}</span>\n                </div>`;
-                })
-                .join(""))
-            : (e.innerHTML =
-                '<div class="text-xs text-center py-6" style="color: var(--text-subtle)">No threats detected</div>');
+          const root=document.getElementById("sec-top-threats"),overview=window.__ivSecurityOverview;
+          const rows=overview?.busiest_workloads || [];root.replaceChildren();
+          if(!rows.length){root.textContent=overview?.available?"No workload events in this window.":"Awaiting observations.";return;}
+          for(const item of rows){
+            const button=document.createElement("button");button.type="button";button.className="protection-rank";
+            button.textContent=(agentNames[item.agent_id]||item.agent_id)+" · "+item.events+" events";
+            button.onclick=()=>{const a=(window.__latestStatusPayload?.agents||[]).find(row=>row.agent_id===item.agent_id);window.setGlobalFleetScope?.({kind:"agent",id:item.agent_id,hostId:a?.launcher_host_id||"",label:agentNames[item.agent_id]||item.agent_id});};
+            root.append(button);
+          }
         }
         function renderIpTable(e, t) {
           const tbody = document.getElementById("sec-ip-tbody");
@@ -251,13 +230,22 @@
           }
           lucide.createIcons();
         }
-        function renderGeoCountryList() {
+        let renderedGeoCountries = "", renderedHoneypotRoutes = "";
+        function renderGeoCountryList(restoreFields = false) {
           const e = document.getElementById("sec-geo-country-list"),
-            t = _securityPolicy?.global?.geo_block_countries || [];
-          e.innerHTML = SEC_COUNTRIES.map((e) => {
+            t = _getEffectiveCfg().geo_block_countries || [];
+          const signature = JSON.stringify(t);
+          if (restoreFields || signature !== renderedGeoCountries) {
+            renderedGeoCountries = signature;
+            const choices = [...SEC_COUNTRIES];
+            for (const code of t) {
+              if (/^[A-Z]{2}$/.test(code) && !choices.some(country => country.code === code)) choices.push({code, name: code});
+            }
+            e.innerHTML = choices.map((e) => {
             const n = t.includes(e.code) ? "checked" : "";
             return `<label class="flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-white/5 cursor-pointer group">\n                    <label class="custom-check"><input type="checkbox" class="sec-geo-check" value="${e.code}" ${n}><span class="check-box"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></span></label>\n                    <span class="text-xs" style="color:var(--text-muted)">${e.code}</span>\n                    <span class="text-xs flex-1 group-hover:text-white transition-colors" style="color:var(--text-main)">${e.name}</span>\n                </label>`;
-          }).join("");
+            }).join("");
+          }
           const n = document.getElementById("sec-geo-breakdown"),
             o = _securityPolicy?.global?.geo_traffic || {},
             r = Object.entries(o)
@@ -288,7 +276,7 @@
                 })
                 .join(""));
         }
-        function renderHoneypotUI() {
+        function renderHoneypotUI(restoreFields = false) {
           const configuredRoutes = _getEffectiveCfg().honeypot_routes || [
             { path: "/admin/phpmyadmin", method: "ANY" },
             { path: "/.env", method: "ANY" },
@@ -297,7 +285,10 @@
             { path: "/xmlrpc.php", method: "POST" },
           ];
           const routes = Array.isArray(configuredRoutes) ? configuredRoutes : [];
-          document.getElementById("sec-hp-routes").innerHTML = routes
+          const signature = JSON.stringify(routes);
+          if (restoreFields || signature !== renderedHoneypotRoutes) {
+            renderedHoneypotRoutes = signature;
+            document.getElementById("sec-hp-routes").innerHTML = routes
             .map((route) => {
               const entry = "string" === typeof route ? { path: route, method: "ANY" } : (route || {});
               const method = ["ANY", "GET", "POST"].includes(String(entry.method || "").toUpperCase())
@@ -310,19 +301,21 @@
                         <option value="POST" ${"POST" === method ? "selected" : ""}>POST</option>
                     </select>
                     <input type="text" class="sec-hp-route ink-input flex-1 rounded px-3 py-1.5 text-xs font-mono-cli" value="${escapeHtml(entry.path || "")}">
-                    <button onclick="this.parentElement.remove()" class="text-gray-600 hover:text-red-400 transition-colors"><i data-lucide="x" class="w-3 h-3"></i></button>
+                    <button type="button" aria-label="Remove trap endpoint" onclick="removeHoneypotRoute(this)" class="text-gray-600 hover:text-red-400 transition-colors"><i data-lucide="x" class="w-3 h-3"></i></button>
                 </div>`;
             })
-            .join("");
+              .join("");
+          }
           lucide.createIcons();
 
           const captureFeed = document.getElementById("sec-hp-captures");
-          const captures = Array.isArray(_securityPolicy?.global?.honeypot_captures)
-            ? _securityPolicy.global.honeypot_captures
-            : [];
+          const scope=window.getFleetScope?.() || {kind:"fleet"};
+          const ids=new Set(window.getFleetAgentScope?.()||[]);
+          const captures=(_securityPolicy?.global?.honeypot_captures||[]).filter(row=>
+            scope.kind==="fleet" || (scope.kind==="launcher" ? row.launcher_host_id===scope.id : ids.has(row.agent_id))).slice().reverse();
           if (captures.length === 0) {
             captureFeed.innerHTML =
-              '<div class="text-xs text-center py-6" style="color:var(--text-subtle)">No captures yet. Enable honeypot to start profiling threats.</div>';
+              '<div class="text-xs text-center py-6" style="color:var(--text-subtle)">No recent decoy-route match was received in this scope.</div>';
           } else {
             const repeatCounts = {};
             captures.forEach((capture) => {
@@ -332,7 +325,7 @@
             captureFeed.innerHTML = captures
               .slice(0, 30)
               .map((t) => {
-                const score = Number(t.threat_score) || 0;
+                const score = Number.isFinite(t.threat_score) ? t.threat_score : null;
                 const scoreTone =
                   score >= 60 ? "text-red-400" : score >= 30 ? "text-amber-400" : "text-gray-400";
                 const repeatCount = repeatCounts[String(t.ip || "")] || 1;
@@ -358,7 +351,7 @@
                             <div class="flex items-center gap-2">
                                 <span class="font-mono-cli text-xs text-red-400">${escapeHtml(ip)}</span>
                                 ${repeatBadge}
-                                <span class="text-[9px] font-bold ${scoreTone}">Score: ${score}/100</span>
+                                <span class="text-[9px] font-bold ${scoreTone}">${score === null ? "Rule points unavailable" : score+" rule points"}</span>
                             </div>
                             <div class="flex items-center gap-2">
                                 <span class="text-[9px] font-mono-cli" style="color:var(--text-subtle)">${t.time ? escapeHtml(new Date(t.time).toLocaleString()) : "-"}</span>
@@ -412,13 +405,19 @@
               .join("");
           }
         }
+        function removeHoneypotRoute(button) {
+          if (!policyEditor) return;
+          markSecurityPolicyDirty();
+          button.closest(".sec-hp-row").remove();
+        }
         function addHoneypotRoute() {
-          _securityPolicyDirty = !0;
+          if (!policyEditor) return;
+          markSecurityPolicyDirty();
           const e = document.getElementById("sec-hp-routes"),
             t = document.createElement("div");
           ((t.className = "flex items-center gap-2 sec-hp-row"),
             (t.innerHTML =
-              '<select class="sec-hp-method ink-input rounded px-1.5 py-1.5 text-[10px] font-mono-cli font-bold w-16">\n                    <option value="ANY">ANY</option><option value="GET">GET</option><option value="POST">POST</option>\n                </select>\n                <input type="text" class="sec-hp-route ink-input flex-1 rounded px-3 py-1.5 text-xs font-mono-cli" value="" placeholder="/path/to/trap">\n                <button onclick="this.parentElement.remove()" class="text-gray-600 hover:text-red-400 transition-colors"><i data-lucide="x" class="w-3 h-3"></i></button>'),
+              '<select class="sec-hp-method ink-input rounded px-1.5 py-1.5 text-[10px] font-mono-cli font-bold w-16">\n                    <option value="ANY">ANY</option><option value="GET">GET</option><option value="POST">POST</option>\n                </select>\n                <input type="text" class="sec-hp-route ink-input flex-1 rounded px-3 py-1.5 text-xs font-mono-cli" value="" placeholder="/path/to/trap">\n                <button type="button" aria-label="Remove trap endpoint" onclick="removeHoneypotRoute(this)" class="text-gray-600 hover:text-red-400 transition-colors"><i data-lucide="x" class="w-3 h-3"></i></button>'),
             e.appendChild(t),
             lucide.createIcons());
         }
@@ -466,32 +465,41 @@
           lucide.createIcons();
         }
         async function refreshSecurityEvents() {
-          try {
-            const e = await fetch(`/client/api/security/events${window.ivMacroAgentQuery?.("security") || ""}`);
-            if (e.ok) {
-              const t = await e.json();
-              ((_securityEvents = t.events || []),
-                updateJohnnyConfidence(null, null, t),
-                renderSecurityEvents(),
-                renderSecurityUI(),
-                renderTrafficChart());
-            }
-          } catch (e) {}
+          const generation = window.__ivFleetScopeGeneration || 0,
+            view = getCurrentViewId(),
+            payload = await fetchAPI(`/client/api/security/events${window.ivMacroAgentQuery?.("security") || ""}`, true);
+          if (generation !== (window.__ivFleetScopeGeneration || 0) || view !== getCurrentViewId()) return false;
+          if (!Array.isArray(payload?.events)) {
+            setTelemetryReadState("security", true, "events");
+            return false;
+          }
+          _securityEvents = payload.events;
+          window.__latestSecurityEvents = _securityEvents;
+          renderSecurityEvents();
+          if (!_securityPolicyDirty && !activeElementIsEditable()) renderSecurityUI();
+          renderTrafficChart();
+          setTelemetryReadState("security", false, "events");
+          return true;
         }
         async function refreshSecurityInsights() {
-          try {
-            const e = await fetch("/client/api/security/insights");
-            e.ok && ((_securityInsights = await e.json()), renderSecurityUI());
-          } catch (e) {}
+          const generation = window.__ivFleetScopeGeneration || 0,
+            view = getCurrentViewId(),
+            payload = await fetchAPI("/client/api/security/insights", true);
+          if (generation !== (window.__ivFleetScopeGeneration || 0) || view !== getCurrentViewId()) return false;
+          if (!payload?.summary || typeof payload.summary !== "object" || Array.isArray(payload.summary)) {
+            setTelemetryReadState("security", true, "insights");
+            return false;
+          }
+          _securityInsights = payload;
+          if (!_securityPolicyDirty && !activeElementIsEditable()) renderSecurityUI();
+          setTelemetryReadState("security", false, "insights");
+          return true;
         }
         function saveSecuritySettings() {
-          const e = document.getElementById("sec-scope-select").value,
-            t = "global" === e;
-          showTotpPrompt(
-            t
-              ? "Update Global Security Policy"
-              : `Update Security for Agent ${e.substring(0, 8)}`,
-            async (n) => {
+          const target = protectionTarget(true);
+          if (!target) return;
+          const t = target.snapshot.id === "global";
+          const inherited=!t && document.getElementById("sec-inherit-toggle").checked;
               let wafCustomRules, wafExclusions;
               try {
                 wafCustomRules = JSON.parse(
@@ -559,9 +567,7 @@
                   block_threshold: parseInt(
                     document.getElementById("sec-waf-threshold").value,
                   ),
-                  managed_rule_packages: [
-                    document.getElementById("sec-waf-package").value,
-                  ].filter(Boolean),
+                  managed_rule_packages: listField("sec-waf-package"),
                   custom_rules: wafCustomRules,
                   exclusions: wafExclusions,
                   inspection: {
@@ -579,48 +585,52 @@
                   control_plane_exempt_paths: listField("sec-waf-control-paths"),
                 },
               };
+          showActionPrompt(t?"Save workspace gateway policy":"Save gateway policy for "+target.label,async (n)=>{
               try {
-                let r;
-                if (t)
-                  r = await fetch("/client/api/security/global", {
-                    method: "POST",
-                    headers: {
-                      "Content-Type": "application/json",
-                      "X-TOTP-Auth": n,
-                    },
-                    body: JSON.stringify(o),
-                  });
-                else {
-                  const t =
-                    document.getElementById("sec-inherit-toggle").checked;
-                  r = await fetch("/client/api/security/agent", {
-                    method: "POST",
-                    headers: {
-                      "Content-Type": "application/json",
-                      "X-TOTP-Auth": n,
-                    },
-                    body: JSON.stringify({
-                      agent_id: e,
-                      settings: { inherit: t, ...o },
-                    }),
-                  });
-                }
+                const r=await writeProtectionSection(target,inherited?{}:o,n,inherited);
                 if (!r.ok) {
                   const e = await r.json().catch(() => ({}));
                   throw new Error(e.error || "Failed");
                 }
-                ((_securityPolicyDirty = !1),
-                  showToast("Security policy saved!", "info"),
-                  (demoTourMilestones.securitySavedAt = Date.now()),
-                  await fetchSecuritySettings());
+                showToast("Saved the gateway policy for " + target.label + ".", "info");
+                demoTourMilestones.securitySavedAt = Date.now();
+                await refreshSavedProtection(target);
               } catch (e) {
-                showToast(e.message || "Failed to save", "error");
+                showToast("Could not save the gateway policy for " + target.label + ". " + (e.message || "Please try again."), "error");
               }
             },
           );
         }
+        function protectionTarget(allowInheritance = false) {
+          const picker = document.getElementById("sec-scope-select"), id = picker.value;
+          if (!policyEditor || policyEditor.id !== id) {
+            showToast("Wait for the selected policy to load.", "info");
+            return null;
+          }
+          if (!allowInheritance && id !== "global" && document.getElementById("sec-inherit-toggle").checked) {
+            showToast("This workload inherits workspace policy. Choose a local override before changing it.","error");
+            return null;
+          }
+          return {snapshot: policyEditor, draftVersion: policyDraftVersion,
+            label: id === "global" ? "this workspace" : picker.selectedOptions[0].textContent};
+        }
+        function writeProtectionSection(target, settings, approval, inherit = false) {
+          const {id, revision} = target.snapshot, local = id !== "global";
+          if (policyEditor !== target.snapshot || target.draftVersion !== policyDraftVersion ||
+              document.getElementById("sec-scope-select").value !== id ||
+              (local && document.getElementById("sec-inherit-toggle").checked !== inherit))
+            throw new Error("The policy or draft changed. Review your settings again.");
+          return fetch(local ? "/client/api/security/agent" : "/client/api/security/global", {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "X-Infraveil-Approval": approval, "If-Match": revision},
+            body: JSON.stringify(local ? {agent_id: id, settings: {...settings, inherit}} : settings)
+          });
+        }
+        function refreshSavedProtection(target) {
+          if (policyEditor === target.snapshot && policyDraftVersion === target.draftVersion) return reloadSecurityTarget();
+        }
         function saveGeoSettings() {
-          showTotpPrompt("Update Geo-Blocking Policy", async (e) => {
+          const target=protectionTarget(); if(!target)return;
             const t = [
                 ...document.querySelectorAll(".sec-geo-check:checked"),
               ].map((e) => e.value),
@@ -630,29 +640,22 @@
                 geo_block_mode: document.getElementById("sec-geo-mode").value,
                 geo_block_countries: t,
               };
+          showActionPrompt("Update geography rules for "+target.label, async (e) => {
             try {
-              const t = await fetch("/client/api/security/global", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-TOTP-Auth": e,
-                },
-                body: JSON.stringify(n),
-              });
+              const t = await writeProtectionSection(target,n,e);
               if (!t.ok) {
                 const e = await t.json().catch(() => ({}));
                 throw new Error(e.error || "Failed to save geo settings");
               }
-              ((_securityPolicyDirty = !1),
-                showToast("Geo-blocking policy saved!", "info"),
-                await fetchSecuritySettings());
+              showToast("Saved the geography rules for " + target.label + ".", "info");
+              await refreshSavedProtection(target);
             } catch (e) {
-              showToast(e.message || "Failed to save geo settings", "error");
+              showToast("Could not save the geography rules for " + target.label + ". " + (e.message || "Please try again."), "error");
             }
           });
         }
         function saveHoneypotSettings() {
-          showTotpPrompt("Update Honeypot Configuration", async (e) => {
+          const target=protectionTarget(); if(!target)return;
             const t = document.querySelectorAll(".sec-hp-row"),
               n = [];
             t.forEach((e) => {
@@ -669,7 +672,7 @@
                 o.push("deceive"));
             const a = !!document.getElementById("sec-hp-fake-enabled")?.checked,
               i = document.getElementById("sec-hp-fake-body")?.value || "",
-              s = a || !!i.trim();
+              s = a || o.includes('deceive');
             s && !o.includes("deceive") && o.push("deceive");
             const r = {
               honeypot_enabled:
@@ -679,27 +682,20 @@
                 document.getElementById("sec-hp-tarpit-delay").value,
               ),
               honeypot_fake_response_enabled: s,
-              honeypot_fake_response_body: i,
+              honeypot_fake_response_body: s ? i : '',
               honeypot_routes: n,
             };
+          showActionPrompt("Update decoy routes and responses for "+target.label, async (e) => {
             try {
-              const t = await fetch("/client/api/security/global", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-TOTP-Auth": e,
-                },
-                body: JSON.stringify(r),
-              });
+              const t = await writeProtectionSection(target,r,e);
               if (!t.ok) {
                 const e = await t.json().catch(() => ({}));
                 throw new Error(e.error || "Failed to save honeypot config");
               }
-              ((_securityPolicyDirty = !1),
-                showToast("Honeypot configuration saved!", "info"),
-                await fetchSecuritySettings());
+              showToast("Saved the decoy settings for " + target.label + ".", "info");
+              await refreshSavedProtection(target);
             } catch (e) {
-              showToast(e.message || "Failed to save honeypot config", "error");
+              showToast("Could not save the decoy settings for " + target.label + ". " + (e.message || "Please try again."), "error");
             }
           });
         }
@@ -717,7 +713,7 @@
               "Manual block",
             n = document.getElementById("sec-scope-select").value;
           (closeModal(),
-            showTotpPrompt(`Block IP ${e}`, async (o) => {
+            showActionPrompt(`Block IP ${e}`, async (o) => {
               try {
                 if (
                   !(
@@ -725,7 +721,7 @@
                       method: "POST",
                       headers: {
                         "Content-Type": "application/json",
-                        "X-TOTP-Auth": o,
+                        "X-Infraveil-Approval": o,
                       },
                       body: JSON.stringify({
                         ip: e,
@@ -744,7 +740,7 @@
             }));
         }
         function promptUnblockIp(e, t) {
-          showTotpPrompt(`Unblock IP ${e}`, async (n) => {
+          showActionPrompt(`Unblock IP ${e}`, async (n) => {
             try {
               if (
                 !(
@@ -752,7 +748,7 @@
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
-                      "X-TOTP-Auth": n,
+                      "X-Infraveil-Approval": n,
                     },
                     body: JSON.stringify({ ip: e, agent_id: t }),
                   })
@@ -775,7 +771,7 @@
           const e = document.getElementById("ip-wl-input").value.trim();
           if (!e) return showToast("IP required", "error");
           (closeModal(),
-            showTotpPrompt(`Whitelist IP ${e}`, async (t) => {
+            showActionPrompt(`Whitelist IP ${e}`, async (t) => {
               try {
                 if (
                   !(
@@ -783,7 +779,7 @@
                       method: "POST",
                       headers: {
                         "Content-Type": "application/json",
-                        "X-TOTP-Auth": t,
+                        "X-Infraveil-Approval": t,
                       },
                       body: JSON.stringify({ ip: e, action: "add" }),
                     })
@@ -798,7 +794,7 @@
             }));
         }
         function promptRemoveWhitelistIp(e) {
-          showTotpPrompt(`Remove ${e} from whitelist`, async (t) => {
+          showActionPrompt(`Remove ${e} from whitelist`, async (t) => {
             try {
               if (
                 !(
@@ -806,7 +802,7 @@
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
-                      "X-TOTP-Auth": t,
+                      "X-Infraveil-Approval": t,
                     },
                     body: JSON.stringify({ ip: e, action: "remove" }),
                   })
@@ -820,3 +816,128 @@
             }
           });
         }
+
+(function wafEditor(){
+  const get=id=>document.getElementById(id);
+  const raw=get("sec-waf-custom-rules"), exceptions=get("sec-waf-exclusions"), add=get("waf-add-path");
+  if(!add)return;
+  const val=id=>get(id).value, put=(id,value)=>{get(id).value=value??"";}, words=text=>text.split(/[\s,]+/).filter(Boolean);
+  const say=text=>{get("waf-path-feedback").textContent=text;};
+  const button=(name,fn)=>{const b=document.createElement("button");b.type="button";b.className="iv-button";b.textContent=name;b.onclick=fn;return b;};
+  const options=(id,entries)=>get(id).replaceChildren(...Object.entries(entries).map(([value,label])=>new Option(label,value)));
+  options("waf-rule-target",{path:"Path",method:"HTTP method",query:"Query",path_query:"Path and query",headers:"Headers",body:"Request body",content_type:"Content type",user_agent:"User agent",country:"Country",ip:"Client address"});
+  options("waf-rule-operator",{prefix:"Starts with",equals:"Equals",contains:"Contains",suffix:"Ends with",glob:"Wildcard pattern",regex:"Regular expression",exists:"Exists",cidr:"Address network (CIDR)"});
+  options("waf-transform",{lowercase:"Lowercase",url_decode:"Decode URL",html_entity_decode:"Decode HTML entities",remove_nulls:"Remove nulls",compress_whitespace:"Compress whitespace",normalize_unicode:"Normalize Unicode",remove_invisible:"Remove invisible characters",json_escape_decode:"Decode JSON escapes",sql_comment_to_space:"Normalize SQL comments"});
+  let editing=null, editingExclusion=null, transforms=[], shown=15, previousTarget="",listSignature="";
+  function read(field){
+    const rows=JSON.parse(field.value||"[]");
+    if(!Array.isArray(rows))throw Error("The existing JSON must contain an array before editing.");
+    return rows;
+  }
+  function write(field,rows){
+    field.value=JSON.stringify(rows,null,2);field.dispatchEvent(new Event("input",{bubbles:true}));
+  }
+  function safe(fn){return ()=>{try{fn();}catch(error){say(error.message||"Check the highlighted fields.");}};}
+  function integer(id,min,max){
+    const n=Number(val(id));
+    if(!val(id).trim() || !Number.isInteger(n) || n<min || n>max){get(id).focus();throw Error("Enter a whole number from "+min+" to "+max+".");}
+    return n;
+  }
+  function display(){
+    const action=val("waf-path-action"),smooth=val("waf-rate-algorithm")==="token_bucket";
+    get("waf-value-field").hidden=val("waf-rule-operator")==="exists";get("waf-path-score-field").hidden=!["score","block"].includes(action);
+    get("waf-rate-fields").hidden=action!=="rate_limit";get("waf-burst-field").hidden=!smooth;
+    const n=Number(val("waf-rate-requests")),seconds=Number(val("waf-rate-seconds"));
+    get("waf-rate-preview").textContent=n>0&&seconds>0?(smooth?"Refills "+Number((n/seconds).toFixed(2))+" requests per second, up to "+val("waf-rate-burst")+" ready at once.":"Resets after each "+seconds+"-second window."):"";
+    get("waf-transforms").replaceChildren(...transforms.map((step,index)=>{const li=document.createElement("li");li.append(step+" ",button("Remove",()=>{transforms.splice(index,1);markSecurityPolicyDirty();display();}));return li;}));
+    get("waf-rule-title").textContent=editing?"Edit "+editing:"Add a rule";add.textContent=editing?"Update policy draft":"Add to policy draft";get("waf-cancel-rule").hidden=!editing;
+  }
+  function fill(rule={}){
+    editing=rule.id||null;put("waf-path-name",rule.name||rule.id);put("waf-rule-target",rule.target||"path");put("waf-rule-operator",rule.operator||"prefix");
+    put("waf-path-prefix",rule.value);put("waf-path-action",rule.action||"log");put("waf-path-score",rule.score??20);
+    put("waf-rule-methods",(rule.methods||[]).join(", "));put("waf-rule-priority",rule.priority);put("waf-rule-category",rule.category||"custom");
+    put("waf-rule-severity",rule.severity||"medium");put("waf-rule-note",rule.note);get("waf-rule-enabled").checked=rule.enabled!==false;
+    const rate=rule.rate_limit||{};put("waf-rate-algorithm",rule.action==="rate_limit"?rate.algorithm||"fixed_window":"token_bucket");put("waf-rate-requests",rate.requests??60);
+    put("waf-rate-seconds",rate.window_seconds??60);put("waf-rate-burst",rate.burst??10);put("waf-rate-scope",rate.scope||"ip_path");
+    transforms=[...(rule.transformations||[])];display();
+  }
+  function editExclusion(row=null){
+    editingExclusion=row?JSON.stringify(row):null;
+    put("waf-ex-rule-ids",(row?.rule_ids||[]).join(", "));put("waf-ex-path",row?.path_prefix);
+    put("waf-ex-methods",(row?.methods||[]).join(", "));put("waf-ex-owner",row?.owner);put("waf-ex-note",row?.note);
+    const date=row?.expires_at?new Date(row.expires_at):null;
+    put("waf-ex-until",date && Number.isFinite(date.getTime())?new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16):"");
+    get("waf-cancel-exclusion").hidden=!row;get("waf-add-exclusion").textContent=row?"Update exclusion draft":"Add exclusion to draft";
+  }
+  function refresh(){
+    const target=val("sec-scope-select"),term=val("waf-rule-search").toLowerCase();
+    if(target!==previousTarget){previousTarget=target;fill();editExclusion();say("");shown=15;}
+    const signature=[target,raw.value,exceptions.value,term,shown].join("\n");
+    if(signature===listSignature)return;
+    listSignature=signature;
+    let rules,ex;try{rules=read(raw);ex=read(exceptions);}catch{get("waf-rule-list").replaceChildren();get("waf-exclusions-list").replaceChildren();say("Review the advanced JSON to finish the current draft.");return;}
+    const list=get("waf-rule-list"),filtered=rules.filter(r=>r&&[r.id,r.name,r.value].some(v=>String(v||"").toLowerCase().includes(term)));
+    list.replaceChildren(...filtered.slice(0,shown).map(r=>{
+      const li=document.createElement("li"),name=document.createElement("span");name.textContent=(r.name||r.id)+" · "+r.target+" "+r.operator+" · "+r.action+(r.enabled===false?" · disabled":"");
+      li.append(name,button("Edit",()=>{fill(r);get("waf-path-name").focus();}),button("Remove",safe(()=>{write(raw,read(raw).filter(x=>x.id!==r.id));if(editing===r.id)fill();say("Rule removed from the draft.");})));return li;
+    }));
+    get("waf-more-rules").hidden=shown>=filtered.length;
+    const known=new Set([...rules,...(_getEffectiveCfg().compiled_waf?.rules||[])].map(r=>r?.id).filter(Boolean));
+    get("waf-known-ids").replaceChildren(...[...known].map(id=>new Option(id,id)));
+    get("waf-exclusions-list").replaceChildren(...ex.map((r,i)=>{const li=document.createElement("li");li.append((r.rule_ids||[]).join(", ")+" · "+(r.path_prefix||"All paths")+" ",button("Edit",()=>editExclusion(r)),button("Remove",safe(()=>{const next=read(exceptions);next.splice(i,1);write(exceptions,next);editExclusion();})));return li;}));
+  }
+  for(const id of ["waf-path-action","waf-rule-operator","waf-rate-algorithm","waf-rate-requests","waf-rate-seconds","waf-rate-burst"])get(id).addEventListener("input",display);
+  get("waf-add-transform").onclick=()=>{const t=val("waf-transform");if(!transforms.includes(t)){transforms.push(t);markSecurityPolicyDirty();}display();};
+  get("waf-cancel-rule").onclick=()=>fill();
+  add.onclick=safe(()=>{
+    const name=val("waf-path-name").trim(),id=editing||name.toLowerCase().replace(/[^a-z0-9_-]+/g,"-").replace(/^-+|-+$/g,"");
+    if(!id || !name){get("waf-path-name").focus();throw Error("Give this rule a name.");}
+    const rows=read(raw),idx=rows.findIndex(r=>r.id===id);
+    if(!editing && idx!==-1)throw Error("A rule already uses this name.");
+    if(editing && idx<0)throw Error("This rule changed. Reopen it from the current draft.");
+    if(idx<0 && rows.length>=250)throw Error("This policy already contains 250 custom rules.");
+    const target=val("waf-rule-target"),operator=val("waf-rule-operator"),action=val("waf-path-action"),value=val("waf-path-prefix");
+    if(operator!=="exists" && !value)throw Error("Enter the value to match.");
+    if(operator==="cidr" && target!=="ip")throw Error("Select Client address to match a network.");
+    const rule={...(rows[idx]||{}),id,name,target,operator,action,value,enabled:get("waf-rule-enabled").checked,
+      methods:words(val("waf-rule-methods").toUpperCase()),transformations:[...transforms],category:val("waf-rule-category")||"custom",severity:val("waf-rule-severity"),note:val("waf-rule-note")};
+    if(rule.methods.length>16 || rule.methods.some(m=>!/^[A-Z]{1,20}$/.test(m)))throw Error("Enter up to 16 HTTP method names.");
+    if(val("waf-rule-priority"))rule.priority=integer("waf-rule-priority",1,100000);else delete rule.priority;
+    if(["score","block"].includes(action))rule.score=integer("waf-path-score",0,100);
+    if(action==="rate_limit"){
+      const requests=integer("waf-rate-requests",1,100000);
+      rule.rate_limit={requests,window_seconds:integer("waf-rate-seconds",1,3600),scope:val("waf-rate-scope"),algorithm:val("waf-rate-algorithm")};
+      if(rule.rate_limit.algorithm==="token_bucket")rule.rate_limit.burst=integer("waf-rate-burst",1,requests);
+    }else delete rule.rate_limit;
+    if(idx<0)rows.push(rule);else rows[idx]=rule;
+    write(raw,rows);fill();say(name+" is in the draft. Save the WAF policy to apply it.");get("waf-path-name").focus();
+  });
+  get("waf-add-exclusion").onclick=safe(()=>{
+    const ids=words(val("waf-ex-rule-ids")),prefix=val("waf-ex-path").trim(),methods=words(val("waf-ex-methods").toUpperCase()),expiry=val("waf-ex-until");
+    if(!ids.length||ids.length>100)throw Error("Choose between one and 100 rule identifiers.");
+    if(prefix && !prefix.startsWith("/"))throw Error("Enter a path beginning with /.");
+    if(methods.some(m=>!/^[A-Z]{1,20}$/.test(m)))throw Error("Enter valid HTTP methods.");
+    const exclusions=read(exceptions),idx=editingExclusion===null?-1:exclusions.findIndex(r=>JSON.stringify(r)===editingExclusion);
+    if(editingExclusion!==null && idx<0)throw Error("The exclusion changed. Reopen it from the current draft.");
+    if(idx<0 && exclusions.length>=250)throw Error("This policy already contains 250 exclusions.");
+    const updated={...(exclusions[idx]||{}),rule_ids:[...new Set(ids)],path_prefix:prefix,methods,expires_at:expiry?new Date(expiry).toISOString():"",owner:val("waf-ex-owner"),note:val("waf-ex-note")};
+    if(idx<0)exclusions.push(updated);else exclusions[idx]=updated;
+    write(exceptions,exclusions);editExclusion();say("Exclusion updated in the policy draft.");
+  });
+  get("waf-cancel-exclusion").onclick=()=>editExclusion();
+  get("waf-more-rules").onclick=()=>{shown+=15;refresh();};get("waf-rule-search").oninput=()=>{shown=15;refresh();};
+  raw.addEventListener("input",refresh);exceptions.addEventListener("input",refresh);
+  function leave(){
+    if(_securityPolicyDirty && !window.confirm("Discard unsaved gateway policy changes?"))return false;
+    return true;
+  }
+  get("waf-reload-policy").onclick=()=>{if(leave())reloadSecurityTarget();};
+  function rateSummary(){
+    const enabled=get("sec-rl-enabled").checked,mode=val("sec-rl-enforcement");
+    const rpm=Number(val("sec-rl-rpm")),burst=Math.max(1,Math.floor(Number(val("sec-rl-burst"))*Number(val("sec-rl-burst-multiplier"))));
+    get("sec-rate-summary").textContent=!enabled||mode==="disabled"?"The base rate budget is disabled.":
+      (mode==="observe"?"Observe only. ":"Enforced. ")+Math.round(rpm)+" requests per minute per client on each gateway, with a burst of "+burst+". An empty budget takes "+Number((60*burst/Math.max(1,rpm)).toFixed(1))+" seconds to refill.";
+  }
+  for(const id of ["sec-rl-enabled","sec-rl-enforcement","sec-rl-rpm","sec-rl-burst","sec-rl-burst-multiplier"])get(id).addEventListener("input",rateSummary);
+  window.ivWafEditor={refresh,leave,rateSummary,resetTarget(){previousTarget="";listSignature="";}};display();
+})();

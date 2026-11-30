@@ -1,0 +1,25 @@
+<section id="settings-auth-panel" aria-labelledby="access-keys-heading" class="iv-credential-center">
+<style>
+.iv-credential-center{padding:clamp(16px,3vw,32px);color:var(--text-main)}
+.iv-credential-head,.iv-key-list>div{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.iv-credential-center h3{font-size:24px;letter-spacing:-.025em}.iv-credential-center h4{font-size:16px}
+.iv-credential-center p,.iv-key-list small{color:var(--text-muted);font-size:14px;line-height:1.5}.iv-key-list>div{border-bottom:1px solid var(--table-border);padding:16px 0}
+.iv-credential-center .iv-backup{border-left:3px solid var(--accent);padding:8px 14px;margin:22px 0}.iv-key-list{margin:18px 0}.iv-credential-center button{min-height:44px;padding:8px 12px}.iv-credential-center input{min-width:0;min-height:44px}
+</style>
+<header class="iv-credential-head"><div><h3 id="access-keys-heading">Your passkeys</h3><p id="settings-webauthn-status">Checking sign-in methods…</p></div>
+<button id="settings-passkey-setup" type="button" onclick="startPasskeySetup()" class="btn-primary"><span id="settings-passkey-label">Add a passkey</span></button></header>
+<div id="settings-passkey-list" class="iv-key-list" aria-live="polite">Loading registered keys…</div>
+<div class="iv-backup"><h4>Backup access</h4><p>Register and verify another passkey if you can. You can also save a recovery code or designate a trusted contact. Recovery still requires your verified email and a newly proved passkey.</p></div>
+<section aria-labelledby="recovery-settings-heading" class="iv-key-list">
+<h4 id="recovery-settings-heading">Account recovery</h4>
+<p id="settings-recovery-status" role="status">Checking recovery setup…</p>
+<div><span>Verified account email</span><button id="settings-recovery-email" class="btn-secondary" type="button">Verify my email</button></div>
+<div id="settings-recovery-email-confirm" hidden><label for="settings-recovery-email-code">Code sent to your account email</label><input id="settings-recovery-email-code" class="ink-input" autocomplete="one-time-code" maxlength="32"><button id="settings-recovery-email-save" class="btn-secondary" type="button">Confirm email</button></div>
+<div><span>Saved recovery code</span><button id="settings-recovery-code" class="btn-secondary" type="button">Set up or replace code</button></div>
+<div id="settings-recovery-code-confirm" hidden><p>Save this code offline. We cannot show it again after you confirm it.</p><output id="settings-new-recovery-code" class="block ink-input" style="overflow-wrap:anywhere;user-select:all" aria-live="polite"></output><label for="settings-recovery-code-entry">Enter the code you saved</label><input id="settings-recovery-code-entry" class="ink-input" autocomplete="off" spellcheck="false" maxlength="128"><button id="settings-recovery-code-save" class="btn-secondary" type="button">I saved this code</button></div>
+<div><label for="settings-contact-username">Trusted contact username (optional)</label><input id="settings-contact-username" class="ink-input" autocomplete="username" maxlength="128"><button id="settings-contact-save" class="btn-secondary" type="button">Save trusted contact</button><button id="settings-contact-clear" class="btn-secondary" type="button">Remove contact</button></div>
+<div><h4>Requests asking for your approval</h4><p>Approve only someone you recognize. Your own passkey signs this request; you receive no access to their account.</p><div id="settings-contact-inbox" role="status">Checking requests…</div></div>
+</section>
+<details><summary>How sign-in and approvals work</summary><p>Your phone, Windows Hello, or a security key verifies you. An approval binds your passkey to the requested operation. Your device keeps its PIN and biometrics.</p></details>
+<button class="btn-secondary" type="button" onclick="refreshPasskeyList()">Refresh key list</button>
+</section>

@@ -5,7 +5,7 @@
             <div class="flex items-end justify-between gap-6">
               <div>
                 <h2 class="text-xl font-light" style="color: var(--text-main)">
-                  Monitoring Pipelines
+                  Gateway policies
                 </h2>
                 <p
                   class="text-sm mt-2 max-w-3xl"
@@ -46,6 +46,16 @@
                 </button>
               </div>
             </div>
+<section class="protection-composer" data-gateway-assessment-link hidden><h3>Gateway threat assessment</h3><p></p><button type="button" class="iv-button">Inspect protection</button></section>
+<section id="policy-composer" class="protection-composer" aria-labelledby="composer-title">
+<h3 id="composer-title">Design a protection policy</h3><form id="protection-draft-form">
+<label>Policy name<input name="name" required maxlength="80" placeholder="Checkout observation"></label>
+<label>Apply to<select name="target"><option value="scope">Current fleet selection</option><option value="all">Entire workspace</option></select></label>
+<label>Behavior<select name="recipe"><option value="observe">Record gateway activity</option><option value="score">Score matched detection signals</option><option value="block">Block above a rule score</option></select></label>
+<label id="policy-threshold-field" hidden>Minimum rule score<input name="threshold" type="number" min="1" max="1000" value="60"></label>
+<div class="policy-flow" aria-label="Policy wiring"><span id="policy-wire-target"></span><b aria-hidden="true">→</b><span>Managed gateway</span><b aria-hidden="true">→</b><span id="policy-wire-action"></span></div>
+<p id="policy-preview-note" aria-live="polite"></p><button class="btn-primary" type="submit">Create disabled draft</button>
+</form></section>
             <div class="acrylic-panel rounded-2xl overflow-hidden">
               <div
                 class="flex items-center border-b"

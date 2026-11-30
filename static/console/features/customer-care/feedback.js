@@ -15,11 +15,12 @@
             }));
         }
         async function submitDashboardFeedback() {
-          const e = (
-              document.getElementById("feedback-message")?.value || ""
-            ).trim(),
+          const messageInput = document.getElementById("feedback-message"),
+            submittedValue = messageInput?.value || "",
+            e = submittedValue.trim(),
             t = readCurrentView(),
-            n = document.getElementById("feedback-category")?.value || "ux";
+            n = document.getElementById("feedback-category")?.value || "ux",
+            sentiment = _selectedFeedbackSentiment;
           if (e)
             try {
               const o = await request(readFeedbackEndpoint(), {
@@ -28,17 +29,17 @@
                   body: JSON.stringify({
                     view: t,
                     category: n,
-                    sentiment: _selectedFeedbackSentiment,
+                    sentiment,
                     message: e,
                   }),
                 }),
                 r = await o.json().catch(() => ({}));
               if (!o.ok || !r.success)
                 throw new Error(r.error || "Could not submit feedback.");
-              ((document.getElementById("feedback-message").value = ""),
-                trackEvent("action", t, "submit_feedback", {
+              if (messageInput && messageInput.value === submittedValue) messageInput.value = "";
+              (trackEvent("action", t, "submit_feedback", {
                   category: n,
-                  sentiment: _selectedFeedbackSentiment,
+                  sentiment,
                 }),
                 await refreshAccount(),
                 showToast(

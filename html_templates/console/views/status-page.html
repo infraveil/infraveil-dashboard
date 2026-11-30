@@ -14,13 +14,9 @@
                   Customer-facing service status
                 </h2>
                 <p class="text-sm mt-2 max-w-3xl" style="color: var(--text-muted)">
-                  Share component health and incident updates without exposing
-                  internal logs. Status is derived from received runtime reports.
+                  Share component names and health derived from received runtime reports.
                 </p>
               </div>
-              <span class="inline-flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-emerald-300">
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Auto Sync
-              </span>
             </div>
             <div class="acrylic-panel rounded-2xl p-6" id="status-link-card">
               <div class="flex items-start justify-between gap-4 flex-wrap">
@@ -62,9 +58,9 @@
               <div class="p-8 border-b" style="border-color: var(--table-border)">
                 <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                   <div>
-                    <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Public Status Preview</div>
+                    <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Workspace health summary</div>
                     <h3 class="text-3xl text-white mt-2">No status to show yet</h3>
-                    <p class="text-sm mt-2" style="color: var(--text-muted)">Once your workloads are connected, this shows the simple up/down status your customers would see — built automatically from live health, with no internal details exposed.</p>
+                    <p class="text-sm mt-2" style="color: var(--text-muted)">Workloads with recent health observations can report operational or down. Workloads without enough evidence show unknown.</p>
                   </div>
                   
                 </div>
@@ -72,12 +68,12 @@
               <div class="p-6 space-y-4">
                 <div class="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.03] px-5 py-4">
                   <div class="text-sm text-white">Workspace runtime</div>
-                  <div class="text-xs text-slate-300">Not connected yet</div>
+                  <div class="text-xs text-slate-300">Awaiting observations</div>
                 </div>
                 <div class="rounded-xl border border-white/10 bg-black/20 p-5">
-                  <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Latest Update</div>
-                  <div class="text-sm text-white mt-2">Nothing to report right now.</div>
-                  <div class="text-xs mt-2" style="color: var(--text-muted)">When something changes, the customer-facing status update appears here.</div>
+                  <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Workspace incident context</div>
+                  <div class="text-sm text-white mt-2">Waiting for workspace observations.</div>
+                  <div class="text-xs mt-2" style="color: var(--text-muted)">Incident details appear here when the workspace receives an update.</div>
                 </div>
               </div>
             </div>

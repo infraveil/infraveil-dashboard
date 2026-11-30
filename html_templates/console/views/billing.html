@@ -2,7 +2,20 @@
             id="view-billing"
             class="view-section hidden max-w-5xl mx-auto space-y-6"
           >
+            {% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}
+            {% from 'identity/commercial-fields.html' import declaration %}
+            <p><a class="text-link" href="/client/withdrawal">Withdraw from a contract</a>. This is separate from stopping renewal or requesting the first-payment refund.</p>
+            <details class="acrylic-panel rounded-2xl p-6" id="commercial-eligibility">
+              <summary>Service eligibility and agreements</summary>
+              <p id="billing-review-state" role="status" aria-live="polite">Open to check your review.</p>
+              {{ declaration('billing-admission',commercial_documents,commercial_countries) }}
+              {% if commercial_documents.available %}<label><input type="checkbox" id="billing-review-again"> Ownership or intended use changed. Request a new review.</label>
+              <button type="button" class="teams-button" id="billing-review-submit">Submit declaration for review</button>{% endif %}
+            </details>
+            {% endif %}
+{% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('billing-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
             <div
+              id="billing-legacy-hero"
               class="acrylic-panel rounded-2xl p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6"
             >
               <div>
@@ -91,7 +104,7 @@
                     class="text-xs mt-1"
                     style="color: var(--text-muted)"
                   >
-                    Service Tier • 2 launcher hosts included
+                    Service Tier â€¢ 2 launcher hosts included
                   </div>
                 </div>
               </div>
@@ -128,7 +141,7 @@
                       class="text-xs"
                       style="color: var(--text-muted)"
                     >
-                      TOTP Active
+                      Passkey protected
                     </div>
                   </div>
                 </div>
@@ -168,6 +181,7 @@
               </div>
             </div>
             <div
+              id="billing-legacy-plan-pitch"
               class="acrylic-panel rounded-2xl p-6 border border-blue-500/20"
             >
               <div
@@ -272,7 +286,7 @@
                   >
                     <div class="text-sm font-semibold text-white">Card</div>
                     <div class="text-xs mt-1" style="color: var(--text-muted)">
-                      Fast activation for Professional.
+                      Review the workspace subscription quote below before card Checkout.
                     </div>
                   </div>
                   <div
@@ -420,7 +434,7 @@
                       id="billing-diag-professional-state"
                       class="text-lg font-mono-cli text-white mt-1"
                     >
-                      Checking…
+                      Checkingâ€¦
                     </div>
                     <div
                       id="billing-diag-professional-meta"
@@ -440,7 +454,7 @@
                       id="billing-diag-launcher-state"
                       class="text-lg font-mono-cli text-white mt-1"
                     >
-                      Checking…
+                      Checkingâ€¦
                     </div>
                     <div
                       id="billing-diag-launcher-meta"
@@ -460,7 +474,7 @@
                       id="billing-diag-api-state"
                       class="text-lg font-mono-cli text-white mt-1"
                     >
-                      Checking…
+                      Checkingâ€¦
                     </div>
                     <div
                       id="billing-diag-api-meta"
@@ -480,7 +494,7 @@
                       id="billing-diag-portal-state"
                       class="text-lg font-mono-cli text-white mt-1"
                     >
-                      Checking…
+                      Checkingâ€¦
                     </div>
                     <div
                       id="billing-diag-portal-meta"
@@ -493,4 +507,23 @@
                 </div>
               </div>
             </div>
+  <section id="teams-billing" class="teams-card" data-capability="billing.read"><div class="teams-row"><div><h3>Workspace subscription</h3><p id="teams-billing-summary" class="teams-muted">Normal stays $99. Teams is $249 with 3 operators, then $25 per additional operator monthly.</p></div><button id="teams-billing-portal" class="teams-button">Manage invoices and payment</button></div><p id="teams-billing-message" role="status" aria-live="polite"></p>
+    <section id="billing-offer-panel" class="teams-notice" hidden aria-labelledby="billing-offer-title">
+      <h4 id="billing-offer-title">Normal trial and first-payment refund</h4>
+      <p id="billing-offer-copy" class="teams-muted"></p>
+      <p id="billing-offer-status" role="status" aria-live="polite"></p>
+      <div class="teams-actions"><button id="billing-trial-action" type="button" onclick="startBillingTrial()" class="teams-button primary" hidden>Start 30-day trial</button>
+        <button id="billing-refund-action" type="button" onclick="requestFirstPaymentRefund()" class="teams-button" hidden>Request first-payment refund</button></div>
+    </section>
+    <div id="teams-pending-billing" class="teams-notice" hidden><p id="teams-pending-billing-copy"></p><div class="teams-actions" data-capability="billing.purchase" data-live-only="true"><button id="teams-billing-resume" class="teams-button">Resume this change</button><button id="teams-billing-cancel-checkout" class="teams-button">Cancel unfinished Checkout</button></div></div>
+    <form id="teams-capacity-form" class="teams-form" data-capability="billing.purchase" data-live-only="true"><div class="teams-grid">
+      <label>Workspace experience<select name="experience"><option value="standard">Normal Â· $99/month</option><option value="teams">Teams Â· $249/month</option></select></label>
+      <label>Total operator capacity<input type="number" name="operators" min="1" max="1000" step="1" value="3" required></label>
+      <label>Additional servers Â· $19/month each<input type="number" name="extra_servers" min="0" max="1000" step="1" value="0" required></label>
+      <label>Additional workloads Â· $9/month each<input type="number" name="extra_workloads" min="0" max="1000" step="1" value="0" required></label>
+      <label>Protected Workloads Â· $39/month<select name="protected_workloads"><option value="false">Not included</option><option value="true">Four protected workloads Â· own hosting required</option></select></label>
+      <p id="teams-protected-billing-note" class="teams-muted">Checking add-on availabilityâ€¦</p>
+      </div><p class="teams-muted">Both plans include two servers and five workloads. A quote is not a purchase. Invitations never increase your bill. Downgrading to Normal requires resolving all other memberships and invitations first.</p><button type="submit" class="teams-button">Review price and timing</button></form>
+    <div id="teams-quote" class="teams-notice" hidden><p id="teams-quote-copy"></p><div id="teams-quote-consent" class="teams-list" hidden></div><div class="teams-actions"><button id="teams-quote-confirm" class="teams-button primary">Approve this change with a passkey</button><button id="teams-quote-cancel" class="teams-button">Cancel quote</button></div></div>
+  </section>
           </div>

@@ -1,20 +1,31 @@
 
       (function () {
+        var activeDialog = null, dialogSequence = 0;
         function dialog(opts) {
           return new Promise(function (resolve) {
-            var settled = false;
+            var previous = activeDialog;
+            var returnFocus = previous ? previous.returnFocus : document.activeElement;
+            if (previous) previous.close(previous.cancelValue(), false);
+            var settled = false, background = [];
             var overlay = document.createElement("div");
             overlay.className = "iv-modal-overlay";
+            overlay.setAttribute("role", "dialog");
+            overlay.setAttribute("aria-modal", "true");
+            overlay.tabIndex = -1;
+            var titleId = "iv-modal-title-" + (++dialogSequence);
+            var messageId = "iv-modal-message-" + dialogSequence;
+            overlay.setAttribute("aria-labelledby", titleId);
+            overlay.setAttribute("aria-describedby", messageId);
             var card = document.createElement("div");
             card.className = "iv-modal-card";
             var isPrompt = opts.type === "prompt";
             var isAlert = opts.type === "alert";
             var inputId = "iv-modal-input";
             card.innerHTML =
-              '<div style="font-size:15px;font-weight:600;color:var(--text-main);margin-bottom:8px">' + escText(opts.title) + "</div>" +
-              '<div style="font-size:13.5px;line-height:1.5;color:var(--text-muted);white-space:pre-line">' + escText(opts.message) + "</div>" +
+              '<div id="' + titleId + '" style="font-size:15px;font-weight:600;color:var(--text-main);margin-bottom:8px">' + escText(opts.title) + "</div>" +
+              '<div id="' + messageId + '" style="font-size:13.5px;line-height:1.5;color:var(--text-muted);white-space:pre-line">' + escText(opts.message) + "</div>" +
               (isPrompt
-                ? '<input id="' + inputId + '" class="ink-input" style="margin-top:14px;width:100%;border-radius:10px;padding:10px 12px;font-size:14px;background:rgba(0,0,0,0.35);border:1px solid var(--panel-border);color:var(--text-main)" />'
+                ? '<input id="' + inputId + '" aria-labelledby="' + titleId + '" aria-describedby="' + messageId + '" class="ink-input" style="margin-top:14px;width:100%;border-radius:10px;padding:10px 12px;font-size:14px;background:rgba(0,0,0,0.35);border:1px solid var(--panel-border);color:var(--text-main)" />'
                 : "") +
               '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px">' +
               (isAlert ? "" : '<button data-iv="cancel" class="btn-secondary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">' + escText(opts.cancelText || "Cancel") + "</button>") +
@@ -22,31 +33,104 @@
               "</div>";
             overlay.appendChild(card);
             document.body.appendChild(overlay);
-            requestAnimationFrame(function () { overlay.classList.add("iv-show"); });
             var input = isPrompt ? card.querySelector("#" + inputId) : null;
-            if (input) { input.value = opts.defaultValue || ""; setTimeout(function () { input.focus(); input.select(); }, 30); }
-            function close(result) {
+            var okBtn = card.querySelector('[data-iv="ok"]');
+            var cancelBtn = card.querySelector('[data-iv="cancel"]');
+            var owner = { returnFocus: returnFocus, close: close, cancelValue: cancelVal };
+            activeDialog = owner;
+            function ownsDialog() { return !settled && activeDialog === owner && overlay.isConnected; }
+            function eligible(node) {
+              if (!node || !node.isConnected || typeof node.focus !== "function" || node.disabled ||
+                  node.matches(':disabled, [aria-disabled="true"]') ||
+                  node.closest('[hidden], [inert], [aria-hidden="true"]') || !node.getClientRects().length) return false;
+              var style = window.getComputedStyle(node);
+              return style.display !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse";
+            }
+            function focusables() {
+              return Array.from(card.querySelectorAll('button, a[href], input, select, textarea, [tabindex], [contenteditable="true"]'))
+                .filter(function (node) { return node.tabIndex >= 0 && eligible(node); })
+                .sort(function (a, b) { return (a.tabIndex || Number.MAX_SAFE_INTEGER) - (b.tabIndex || Number.MAX_SAFE_INTEGER); });
+            }
+            function focusDialog() {
+              if (!ownsDialog()) return;
+              var preferred = input || okBtn;
+              (eligible(preferred) ? preferred : focusables()[0] || overlay).focus({ preventScroll: true });
+            }
+            function protectBackground() {
+              Array.from(document.body.children).forEach(function (node) {
+                if (node === overlay) return;
+                var changed = { node: node };
+                if (!node.inert) { changed.inert = true; node.inert = true; }
+                if (node.getAttribute("aria-hidden") !== "true") {
+                  changed.ariaHidden = node.getAttribute("aria-hidden");
+                  node.setAttribute("aria-hidden", "true");
+                }
+                if (changed.inert || Object.prototype.hasOwnProperty.call(changed, "ariaHidden")) background.push(changed);
+              });
+            }
+            function close(result, restoreFocus) {
               if (settled) return;
               settled = true;
+              var wasOwner = activeDialog === owner;
+              if (wasOwner) activeDialog = null;
               overlay.classList.remove("iv-show");
-              document.removeEventListener("keydown", onKey);
-              setTimeout(function () { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }, 160);
+              overlay.removeEventListener("keydown", onKey, true);
+              document.removeEventListener("focusin", onFocusIn, true);
+              overlay.removeEventListener("mousedown", onMouseDown);
+              okBtn.removeEventListener("click", onOk);
+              if (cancelBtn) cancelBtn.removeEventListener("click", onCancel);
+              if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+              background.forEach(function (changed) {
+                if (changed.inert && changed.node.inert) changed.node.inert = false;
+                if (Object.prototype.hasOwnProperty.call(changed, "ariaHidden") && changed.node.getAttribute("aria-hidden") === "true") {
+                  if (changed.ariaHidden === null) changed.node.removeAttribute("aria-hidden");
+                  else changed.node.setAttribute("aria-hidden", changed.ariaHidden);
+                }
+              });
+              background = [];
+              if (wasOwner && restoreFocus !== false && eligible(returnFocus) &&
+                  (returnFocus.tabIndex >= 0 || returnFocus.hasAttribute("tabindex") || returnFocus.isContentEditable))
+                returnFocus.focus({ preventScroll: true });
+              // Release the old owner before a caller opens its protected-action modal.
               resolve(result);
             }
             function cancelVal() { return isPrompt ? null : isAlert ? true : false; }
             function okVal() { return isPrompt ? (input ? input.value : "") : true; }
             function onKey(e) {
-              if (e.key === "Escape") { e.preventDefault(); close(cancelVal()); }
-              else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); close(okVal()); }
+              if (!ownsDialog() || e.isComposing) return;
+              if (e.key === "Escape") {
+                e.preventDefault(); e.stopPropagation(); close(cancelVal()); return;
+              }
+              if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                var nodes = focusables(), first = nodes[0], last = nodes[nodes.length - 1];
+                if (!first || nodes.indexOf(document.activeElement) < 0 || (e.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+                  e.preventDefault(); e.stopPropagation();
+                  ((e.shiftKey ? last : first) || overlay).focus({ preventScroll: true });
+                }
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault(); e.stopPropagation();
+                close(cancelBtn && cancelBtn.contains(e.target) ? cancelVal() : okVal());
+              }
             }
-            document.addEventListener("keydown", onKey);
-            overlay.addEventListener("mousedown", function (e) { if (e.target === overlay) close(cancelVal()); });
-            card.querySelector('[data-iv="ok"]').addEventListener("click", function () { close(okVal()); });
-            var cancelBtn = card.querySelector('[data-iv="cancel"]');
-            if (cancelBtn) cancelBtn.addEventListener("click", function () { close(cancelVal()); });
-            if (!isPrompt) card.querySelector('[data-iv="ok"]').focus();
+            function onFocusIn(e) { if (ownsDialog() && !overlay.contains(e.target)) focusDialog(); }
+            function onMouseDown(e) { if (e.target === overlay) close(cancelVal()); }
+            function onOk() { close(okVal()); }
+            function onCancel() { close(cancelVal()); }
+            overlay.addEventListener("keydown", onKey, true);
+            document.addEventListener("focusin", onFocusIn, true);
+            overlay.addEventListener("mousedown", onMouseDown);
+            okBtn.addEventListener("click", onOk);
+            if (cancelBtn) cancelBtn.addEventListener("click", onCancel);
+            if (input) input.value = opts.defaultValue || "";
+            focusDialog();
+            if (input) input.select();
+            protectBackground();
+            requestAnimationFrame(function () { if (ownsDialog()) overlay.classList.add("iv-show"); });
           });
         }
+
         function escText(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
         window.ivConfirm = function (message, o) { o = o || {}; return dialog({ type: "confirm", message: message, title: o.title || "Please confirm", confirmText: o.confirmText || "Confirm", cancelText: o.cancelText || "Cancel", danger: !!o.danger }); };
         window.ivAlert = function (message, o) { o = o || {}; return dialog({ type: "alert", message: message, title: o.title || "Heads up", confirmText: o.okText || "OK" }); };

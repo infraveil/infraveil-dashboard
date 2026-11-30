@@ -39,6 +39,7 @@
                 <div class="iv-evidence-step space-y-3">
                   <div class="iv-eyebrow">Your server's setup command</div>
                   <p class="text-[11px]" style="color: var(--text-muted)">Run this in the Linux server's terminal, not on your PC. Setup installs on the machine where this command runs.</p>
+{% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('trust-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
                   <button id="trust-console-download" type="button" onclick="ivTrustConsole.command()" class="btn-primary w-full px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Get setup command</button>
                   <button id="trust-console-copy" type="button" onclick="ivTrustConsole.copy()" disabled class="btn-secondary w-full px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy command</button>
                   <details id="trust-console-command-details"><summary class="text-xs cursor-pointer" style="color: var(--text-muted)">View command</summary><pre class="iv-trust-command mt-2" style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow: auto"><code id="trust-console-command" tabindex="0"></code></pre></details>

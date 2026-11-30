@@ -102,10 +102,10 @@
           var rolloutDetails = document.getElementById("upd-rollout-details");
           var eligible = Number(rollout.eligible || s.A.known || 0), current = Number(rollout.current || (s.A.known - s.A.behind) || 0);
           var blocked = Number(rollout.blocked || 0), pending = Number(rollout.pending || Math.max(0, eligible - current));
-          if (rolloutTitle) rolloutTitle.textContent = phase === "halted" ? "Rollout stopped safely" : phase === "complete" ? "Release is healthy across the fleet" : phase === "canary" ? "Validating the first agent" : "Expanding to the next group";
-          if (rolloutCopy) rolloutCopy.textContent = phase === "halted" ? (rollout.halted_reason || "A candidate rolled back. No additional agents will update until the release changes.") : phase === "complete" ? "Every eligible agent has confirmed the published runtime." : "Candidates must stay healthy before the next group receives the release.";
-          if (rolloutPill) { rolloutPill.textContent = phaseLabel; rolloutPill.dataset.state = phase === "halted" ? "danger" : phase === "complete" ? "success" : "active"; }
-          if (rolloutProgress) rolloutProgress.style.width = (eligible ? Math.round(current / eligible * 100) : 100) + "%";
+          if (rolloutTitle) rolloutTitle.textContent = !eligible ? "No eligible agents reporting" : phase === "halted" ? "Rollout stopped safely" : phase === "complete" ? "Release is healthy across the fleet" : phase === "canary" ? "Validating the first agent" : "Expanding to the next group";
+          if (rolloutCopy) rolloutCopy.textContent = !eligible ? "Rollout health is available when an eligible agent reports its runtime." : phase === "halted" ? (rollout.halted_reason || "A candidate rolled back. No additional agents will update until the release changes.") : phase === "complete" ? "Every eligible agent has confirmed the published runtime." : "Candidates must stay healthy before the next group receives the release.";
+          if (rolloutPill) { rolloutPill.textContent = eligible ? phaseLabel : "Awaiting reports"; rolloutPill.dataset.state = !eligible ? "unknown" : phase === "halted" ? "danger" : phase === "complete" ? "success" : "active"; }
+          if (rolloutProgress) rolloutProgress.style.width = (eligible ? Math.round(current / eligible * 100) : 0) + "%";
           if (rolloutMetrics) rolloutMetrics.innerHTML = [["Current", current], ["Waiting", pending], ["Rolled back", blocked], ["Eligible", eligible]].map(function (m) { return '<div><strong>' + m[1] + '</strong><span>' + m[0] + '</span></div>'; }).join("");
           if (rolloutDetails) rolloutDetails.innerHTML = [
             ["Release", "v" + s.pub], ["Phase", phaseLabel], ["Health window", String(rollout.healthy_seconds || 60) + " seconds"], ["Batch size", String(rollout.batch_percent || 25) + "%"], ["Targets", (rollout.targets || []).join(", ") || "None"], ["Started", rollout.started_at ? new Date(Number(rollout.started_at) * 1000).toLocaleString() : "Not reported"]
@@ -168,7 +168,7 @@
             }).catch(function () { if (window.showToast) showToast("Couldn't change auto-updates.", "error"); });
         };
         function refresh(thenRender) {
-          if (window.ivDashboardAccess?.paused) return;
+          if (window.ivDashboardAccess?.paused || !window.ivWorkspace?.allowed('audit.read') || window.ivWorkspace.stale) return;
           fetch("/client/api/audit/evidence", { credentials: "same-origin", headers: { Accept: "application/json" } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {

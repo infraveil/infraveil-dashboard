@@ -1,0 +1,300 @@
+const passkeys = InfraveilPasskeys.create(apiCall);
+let pendingVerificationCredential = "";
+const requestedApproval = {{ approval_id|default('')|tojson }};
+const signinDestination = /^[0-9a-f]{32}$/.test(requestedApproval)
+  ? '/client/approve/' + requestedApproval : '/dashboard?logged_in=1';
+
+function showInitialRecoveryCode(code) {
+  if (typeof code !== 'string' || code.length < 40) throw new Error('A recovery code was not provided. Restart contact verification.');
+  const output = document.getElementById('new-recovery-code');
+  output.textContent = code;
+  document.getElementById('confirm-recovery-code').value = '';
+  switchStep('step-recovery-code', 65);
+  document.getElementById('recovery-code-heading').focus();
+}
+
+document.getElementById('btn-confirm-recovery-code').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const code = document.getElementById('confirm-recovery-code').value.trim();
+  if (!code) return showError('Enter the recovery code you saved.');
+  button.disabled = true;
+  try {
+    const result = await apiCall('/client/auth/recovery-code/confirm', { code });
+    if (!result?.saved) throw new Error(result?.error || 'Recovery code confirmation failed.');
+    document.getElementById('new-recovery-code').textContent = '';
+    document.getElementById('confirm-recovery-code').value = '';
+    selectEnrollmentMethod('passkey');
+    switchStep('step-windows-hello', 75);
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('btn-reissue-recovery-code').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await apiCall('/client/auth/recovery-code/reissue', {});
+    if (result?.saved) {
+      document.getElementById('new-recovery-code').textContent = '';
+      switchStep('step-windows-hello', 75);
+    } else showInitialRecoveryCode(result?.recovery_code);
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('btn-finish-setup').addEventListener('click',async event=>{
+  const username=document.getElementById('input-username').value.trim();
+  if(!username) { const field=document.getElementById('input-username'); field.setAttribute('aria-invalid','true'); field.focus(); return showError('Enter the username for your unfinished account.'); }
+  const button=event.currentTarget;button.disabled=true;
+  try{
+    const result=await apiCall('/client/auth/init',{username});
+    if(result?.status!=='check_email') throw new Error(result?.error || 'Use an enrolled passkey. This cannot reset an existing account.');
+    savePendingSignup(result.username,result.signup_token);switchStep('step-email',45);
+  }catch(error){showError(error.message);}finally{button.disabled=false;}
+});
+
+document.getElementById('btn-init').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (button.disabled) return;
+  if (isDemoMode) {
+    currentUsername = document.getElementById('input-username').value.trim() || demoUsername;
+    switchStep('step-demo-code', 66);
+    return;
+  }
+  button.disabled = true;
+  button.textContent = 'Waiting for your passkey…';
+  try {
+    const username = document.getElementById('input-username').value.trim();
+    const result = await passkeys.login(username, pendingVerificationCredential);
+    const destination = new URL(result.redirect || '/client/workspaces', location.origin);
+    if (destination.origin !== location.origin) throw new Error('Unexpected sign-in destination.');
+    if (pendingVerificationCredential && destination.pathname === '/dashboard' && destination.searchParams.has('workspace')) {
+      destination.pathname = '/client/setup';
+    }
+    window.location.replace(requestedApproval ? signinDestination : destination.href);
+  } catch (error) {
+    showError(['NotAllowedError', 'AbortError'].includes(error.name)
+      ? 'Passkey sign-in was cancelled or timed out. You can try again.' : error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Sign in with a passkey';
+  }
+});
+
+document.getElementById('btn-demo-login').addEventListener('click', async event => {
+  if (!isDemoMode) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await apiCall('/client/demo-login', { username: currentUsername,
+      code: document.getElementById('input-demo-code').value.trim(), tour_mode: demoTourMode });
+    if (!result?.success) throw new Error(result?.error || 'Demo access could not be opened.');
+    window.location.replace('/dashboard?logged_in=1');
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('btn-verify-email').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const code = document.getElementById('input-email-code').value.trim();
+  if (!code) return showError('Enter the contact verification code from your signup email.');
+  button.disabled = true;
+  try {
+    const result = await apiCall('/client/auth/verify-email', { username: currentUsername, code, signup_token: currentSignupToken });
+    if (result?.status !== 'setup_passkey') throw new Error(result?.error || 'Contact verification could not be completed.');
+    currentUsername = result.username;
+    currentSignupToken = '';
+    sessionStorage.removeItem(pendingSignupStorageKey);
+    if (result.recovery_saved) {
+      selectEnrollmentMethod('passkey');
+      switchStep('step-windows-hello', 75);
+    } else showInitialRecoveryCode(result.recovery_code);
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('btn-enable-hello').addEventListener('click', async () => {
+  const copy = enrollmentMethodCopy[selectedEnrollmentMethod];
+  if (!copy) return;
+  renderBiometricEnrollmentButton('loading');
+  try {
+    const result = await passkeys.register({ name: copy.name, hints: copy.hints,
+      attachment: selectedEnrollmentMethod === 'security-key' ? 'cross-platform' : undefined });
+    pendingVerificationCredential = result.credential_id;
+    currentUsername = result.username;
+    isSignupMode = false;
+    switchStep('step-1', 90);
+    document.getElementById('input-username').value = currentUsername;
+    document.getElementById('btn-init').textContent = 'Verify your new passkey and sign in';
+    showSuccess('Passkey created. Use it once to verify that it works and open your workspace.');
+  } catch (error) {
+    showError(['NotAllowedError', 'AbortError'].includes(error.name)
+      ? 'Setup was cancelled or timed out. No alternate sign-in method was enabled; try again.' : error.message);
+  } finally { renderBiometricEnrollmentButton(); }
+});
+
+{% if pending_passkey|default(false) %}
+currentUsername = {{ pending_passkey_username|default('')|tojson }};
+apiCall('/client/auth/recovery-code/reissue', {}).then(result => {
+  if (result?.saved) {
+    selectEnrollmentMethod('passkey');
+    switchStep('step-windows-hello', 75);
+  } else showInitialRecoveryCode(result?.recovery_code);
+}).catch(error => showError(error.message));
+{% endif %}
+
+let activeRecoveryId = '';
+document.getElementById('btn-recovery-start').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const username = document.getElementById('recovery-username').value.trim();
+  if (!username) return showError('Enter the account username.');
+  button.disabled = true;
+  try {
+    const result = await apiCall('/client/auth/recovery/start', { username });
+    if (result?.status !== 'check_email' || !/^[0-9a-f]{32}$/.test(result.recovery_id || ''))
+      throw new Error(result?.error || 'Try again later.');
+    activeRecoveryId = result.recovery_id;
+    document.getElementById('recovery-reference').textContent = activeRecoveryId.slice(0, 8);
+    switchStep('step-recovery-email', 38);
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('btn-recovery-verify-email').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const code = document.getElementById('recovery-email-code').value.trim();
+  if (!activeRecoveryId || !code) return showError('Enter the email verification code.');
+  button.disabled = true;
+  try {
+    const result = await apiCall('/client/auth/recovery/verify-email', { recovery_id: activeRecoveryId, code });
+    if (result?.status !== 'need_second_proof') throw new Error(result?.error || 'The email check could not be completed.');
+    document.getElementById('recovery-email-code').value = '';
+    document.getElementById('recovery-saved-code').closest('div').hidden = !result.code_available;
+    document.getElementById('btn-recovery-use-code').hidden = !result.code_available;
+    document.getElementById('btn-recovery-ask-contact').hidden = !result.contact_available;
+    document.getElementById('btn-recovery-back-code').hidden = !result.code_available;
+    switchStep('step-recovery-factor', 55);
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('btn-recovery-use-code').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const code = document.getElementById('recovery-saved-code').value.trim();
+  if (!activeRecoveryId || !code) return showError('Enter your saved recovery code.');
+  button.disabled = true;
+  try {
+    const result = await apiCall('/client/auth/recovery/verify-code', { recovery_id: activeRecoveryId, code });
+    if (result?.status !== 'ready') throw new Error(result?.error || 'Recovery proof could not be verified.');
+    document.getElementById('recovery-saved-code').value = '';
+    switchStep('step-recovery-passkey', 72);
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('btn-recovery-ask-contact').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (!activeRecoveryId) return showError('Start the recovery request again.');
+  button.disabled = true;
+  try {
+    const result = await apiCall('/client/auth/recovery/request-contact', { recovery_id: activeRecoveryId });
+    if (result?.status !== 'awaiting_contact') throw new Error(result?.error || 'Contact request unavailable.');
+    switchStep('step-recovery-wait', 62);
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('btn-recovery-check-contact').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await apiCall('/client/auth/recovery/status', { recovery_id: activeRecoveryId });
+    if (result?.status === 'ready') switchStep('step-recovery-passkey', 72);
+    else if (result?.status === 'check_email') showError('This request is no longer available. Start again.');
+    else document.getElementById('recovery-wait-status').textContent = 'Approval is still pending. Ask your designated contact to open this portal’s “Lost every passkey?” page, select “I am a trusted contact,” and sign in with their own passkey.';
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+document.getElementById('btn-recovery-back-code').addEventListener('click', () => switchStep('step-recovery-factor', 55));
+
+document.getElementById('btn-recovery-register').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await passkeys.recoverRegister(activeRecoveryId);
+    if (result?.status !== 'verify_passkey') throw new Error(result?.error || 'Replacement passkey registration failed.');
+    document.getElementById('btn-recovery-prove').hidden = false;
+    button.hidden = true;
+    showSuccess('New passkey created. Verify it now to finish recovery.');
+  } catch (error) { showError(error.message || 'Passkey setup was cancelled.'); }
+  finally { button.disabled = false; }
+});
+
+document.getElementById('btn-recovery-prove').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await passkeys.recoverPossess(activeRecoveryId);
+    if (!result?.success) throw new Error(result?.error || 'New passkey could not be verified.');
+    activeRecoveryId = '';
+    const link = document.getElementById('recovery-continue');
+    link.href = result.sign_in_required ? '/client/login' : result.redirect || '/client/workspaces';
+    link.textContent = result.sign_in_required ? 'Sign in with the new key' : 'Continue to your account';
+    switchStep('step-recovery-done', 100);
+  } catch (error) { showError(error.message || 'Passkey verification was cancelled.'); }
+  finally { button.disabled = false; }
+});
+
+async function loadTrustedContactRequests() {
+  const container = document.getElementById('contact-recovery-requests');
+  const response = await fetch('/client/account/recovery', { cache: 'no-store' });
+  if (!response.ok) {
+    container.textContent = 'Sign in with your own passkey to review requests.';
+    return;
+  }
+  const data = await response.json();
+  container.replaceChildren();
+  const requests = Array.isArray(data.contact_requests) ? data.contact_requests : [];
+  if (!requests.length) { container.textContent = 'No current requests from people who designated you.'; return; }
+  for (const item of requests) {
+    const row = document.createElement('div');
+    row.className = 'rounded-lg border p-4 space-y-2';
+    row.style.borderColor = 'var(--table-border)';
+    const name = document.createElement('p');
+    name.textContent = item.username + ' asked you to approve passkey recovery request ' + item.request_id.slice(0, 8) + '.';
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'btn-secondary px-4 py-3 rounded-lg';
+    button.textContent = 'Review and approve with my passkey';
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const headers = new Headers({ 'Content-Type': 'application/json', 'X-Infraveil-CSRF': initialEnrollmentCsrf });
+        const request = new Request('/client/account/recovery/contact-approve', {
+          method: 'POST', headers, body: JSON.stringify({ request_id: item.request_id }) });
+        const approval = await passkeys.approveRequest(request);
+        headers.set('X-Infraveil-Approval', approval);
+        const response = await fetch(new Request(request, { headers }));
+        const result = await response.json();
+        if (!response.ok || !result.approved) throw new Error(result.error || 'Contact approval could not be completed.');
+        showSuccess('You approved this request. You did not receive access to the other account.');
+        await loadTrustedContactRequests();
+      } catch (error) { showError(error.message); }
+      finally { button.disabled = false; }
+    });
+    row.append(name, button); container.append(row);
+  }
+}
+
+document.getElementById('btn-contact-signin').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const username = document.getElementById('contact-signin-username').value.trim();
+  if (!username) return showError('Enter your own username.');
+  button.disabled = true;
+  try {
+    const result = await passkeys.login(username);
+    if (!result?.success) throw new Error(result?.error || 'Sign-in failed.');
+    await loadTrustedContactRequests();
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+if (isRecoveryMode && isRecoveryContactMode) loadTrustedContactRequests().catch(() => undefined);

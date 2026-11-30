@@ -50,6 +50,8 @@
                 id="pipeline-analytics-summary"
                 class="grid grid-cols-2 lg:grid-cols-4 gap-3"
               ></div>
+              <section class="protection-composer" data-gateway-assessment-link hidden><h3>Gateway threat assessment</h3><p></p><button type="button" class="iv-button">Inspect protection</button></section>
+              <section class="protection-composer"><h3>Gateway outcomes in this scope</h3><p id="pipeline-received-summary" aria-live="polite">Waiting for the gateway report.</p><div class="policy-flow" id="pipeline-received-counts"></div><div id="pipeline-coverage-detail" aria-live="polite"></div><p>Stage executions below use retained request detail. Policy points reflect matched rules.</p></section>
               <div id="pipeline-visualization-workbench" class="iv-analytics-workbench iv-pipeline-analytics" aria-label="Pipeline analytical visualizations">
                 <section class="iv-analysis-panel iv-analysis-panel-wide">
                   <div class="iv-analysis-heading"><div><span>Traffic and risk</span><small>Requests, interventions, and average risk over time</small></div><i data-lucide="chart-spline"></i></div>

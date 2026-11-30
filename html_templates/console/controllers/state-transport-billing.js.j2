@@ -1,3 +1,128 @@
+        // BEGIN BILLING OFFER CONTROLS
+        let billingOfferState = null, billingOfferLoading = null, billingOfferFetchedAt = 0;
+        function renderBillingOffer(data) {
+          const panel = document.getElementById("billing-offer-panel");
+          if (!panel) return;
+          panel.hidden = !data?.enabled;
+          if (!data?.enabled) return;
+          document.getElementById("billing-offer-copy").textContent =
+            (data.test_mode ? "Test billing: no real payments. " : "") + data.message;
+          const details = [data.trial?.message, data.refund?.message].filter(Boolean);
+          document.getElementById("billing-offer-status").textContent = details.join(" ");
+          const refund = document.getElementById("billing-refund-action"),
+            closed = ["complete", "review", "ineligible"].includes(data.refund?.state);
+          refund.hidden = !data.refund_available || closed;
+          refund.textContent = data.refund ? "Retry existing refund request" : "Request first-payment refund";
+          const trial = document.getElementById("billing-trial-action");
+          trial.hidden = !data.trial_available;
+          trial.textContent = data.trial ? "Continue trial setup" : "Start 30-day trial";
+        }
+        async function refreshBillingOffer(force = false) {
+          if (window.ivWorkspace && (!ivWorkspace.allowed("billing.read") || ivWorkspace.context.demo || ivWorkspace.stale)) return null;
+          const panel = document.getElementById("billing-offer-panel");
+          if (!panel) return null;
+          if (billingOfferLoading) return billingOfferLoading;
+          if (!force && Date.now() - billingOfferFetchedAt < 10000) {
+            renderBillingOffer(billingOfferState);
+            return billingOfferState;
+          }
+          billingOfferLoading = (async () => {
+            try {
+              const response = await fetch("/client/api/billing/offer", {cache:"no-store"});
+              if (!response.ok) throw new Error("Billing details are temporarily unavailable.");
+              billingOfferState = await response.json();
+              billingOfferFetchedAt = Date.now();
+              renderBillingOffer(billingOfferState);
+              return billingOfferState;
+            } catch (error) {
+              if (force) throw error;
+              return null;
+            } finally { billingOfferLoading = null; }
+          })();
+          return billingOfferLoading;
+        }
+        function showBillingOfferConsent(offer) {
+          const price = new Intl.NumberFormat("en-US", {style:"currency",currency:"USD"}).format(Number(offer.amount) / 100),
+            termsRoot = offer.commercial_offer?.available ? '/client/legal/' + encodeURIComponent(offer.commercial_offer.version) : 'https://infraveil.com',
+            title = "Start your 30-day trial",
+            explanation = `A card is required. Your first ${price} monthly payment is due after 30 days unless you cancel first. We send a reminder before the first charge.`,
+            action = "Continue to free trial";
+          closeModal();
+          createModal(`<div class="iv-auth-modal" data-billing-consent>
+            <div class="iv-modal-header"><span class="iv-modal-icon" aria-hidden="true"><i data-lucide="credit-card"></i></span><div><h3>${escapeHtml(title)}</h3>
+            <p>${escapeHtml(explanation)} Applicable tax is shown at checkout.</p></div></div>
+            <p class="text-sm mt-4 mb-4">Includes two connected servers and five workloads. One trial per customer or organization. Request a full refund of the first subscription payment within 14 days; the refunded service ends.</p>
+            <div class="space-y-4">
+              <label class="flex items-start gap-3 text-sm"><input id="billing-terms-consent" type="checkbox" class="mt-1 shrink-0"><span>I accept the <a href="${escapeHtml(termsRoot)}/terms" target="_blank" rel="noopener noreferrer">Terms of Service</a> and have read the <a href="${escapeHtml(termsRoot)}/privacy" target="_blank" rel="noopener noreferrer">Privacy Notice</a>.</span></label>
+              <label class="flex items-start gap-3 text-sm"><input id="billing-renewal-consent" type="checkbox" class="mt-1 shrink-0"><span>I authorize ${escapeHtml(price)} monthly subscription charges after the free trial, plus applicable tax, until I cancel.</span></label>
+            </div>
+            <p id="billing-consent-error" class="text-sm mt-4" role="alert"></p>
+            <div class="iv-modal-actions"><button class="btn-secondary" type="button" onclick="closeModal()">Cancel</button><button id="billing-offer-submit" class="btn-primary px-4 py-2 rounded-lg text-sm font-semibold" type="button" disabled>${escapeHtml(action)}</button></div>
+          </div>`, "w-full max-w-xl mx-4");
+          const terms = document.getElementById("billing-terms-consent"), renewal = document.getElementById("billing-renewal-consent"), submit = document.getElementById("billing-offer-submit");
+          const update = () => { submit.disabled = !(terms.checked && renewal.checked); };
+          terms.addEventListener("change", update); renewal.addEventListener("change", update);
+          submit.onclick = async () => {
+            if (!terms.checked || !renewal.checked || submit.disabled) return;
+            submit.disabled = true;
+            const consent = {offer_version:offer.offer_version, terms_version:offer.terms_version,
+                             terms_accepted:true, renewal_accepted:true,
+                             ...(offer.commercial_offer?.available ? {commercial_assent:{version:offer.commercial_offer.version,sha256:offer.commercial_offer.sha256,accepted:true}} : {})};
+            try {
+              const result = await ivTeamsUI.request("/client/api/billing/trial", {method:"POST",protectedAction:true,body:consent});
+              if (result.checkout_url) window.location.href = result.checkout_url;
+              else { closeModal(); showToast(result.trial?.message || "Trial verification is in progress.", "info"); await refreshBillingOffer(true); }
+            } catch (error) {
+              if (error.code === "consent_required") {
+                closeModal();
+                const refreshed = await refreshBillingOffer(true);
+                if (refreshed?.trial_available) showBillingOfferConsent(refreshed);
+                showToast("The offer changed. Review the current terms before continuing.", "info");
+                return;
+              }
+              const target = document.getElementById("billing-consent-error");
+              if (target) target.textContent = error.message;
+              submit.disabled = !(terms.checked && renewal.checked);
+            }
+          };
+        }
+        async function startBillingTrial() {
+          try {
+            const offer = await refreshBillingOffer(true);
+            if (!offer?.enabled || !offer.trial_available) throw new Error("A new trial is not available. Use billing management or contact support.");
+            showBillingOfferConsent(offer);
+          } catch (error) { showToast(error.message, "error"); }
+        }
+        async function requestFirstPaymentRefund() {
+          try {
+            const offer = await refreshBillingOffer(true);
+            if (!offer?.enabled || !offer.refund_available) throw new Error("Use support to review this refund request.");
+            closeModal();
+            createModal(`<div class="iv-auth-modal" data-billing-consent><div class="iv-modal-header"><span class="iv-modal-icon" aria-hidden="true"><i data-lucide="rotate-ccw"></i></span><div><h3>Request your first-payment refund</h3>
+              <p>Request a refund of the first Normal base payment within 14 days, once per customer. Support reviews invoices that include other items.</p></div></div>
+              <p class="text-sm mt-4">Managed applications may stop when service ends. You can export data or contact support before continuing.</p>
+              <label class="flex items-start gap-3 text-sm mt-4"><input id="billing-refund-consent" type="checkbox" class="mt-1 shrink-0"><span>I understand that the refunded subscription ends when the refund is issued.</span></label>
+              <div class="iv-modal-actions"><button type="button" class="btn-secondary" onclick="closeModal()">Cancel</button><button type="button" id="billing-refund-submit" class="btn-primary px-4 py-2 rounded-lg text-sm font-semibold" disabled>Confirm refund request</button></div></div>`, "w-full max-w-xl mx-4");
+            const checkbox = document.getElementById("billing-refund-consent"), button = document.getElementById("billing-refund-submit");
+            checkbox.addEventListener("change", () => { button.disabled = !checkbox.checked; });
+            button.onclick = async () => {
+              if (!checkbox.checked || button.disabled) return;
+              button.disabled = true;
+              try {
+                const result = await ivTeamsUI.request("/client/api/billing/refund", {method:"POST",protectedAction:true,body:{end_service_accepted:true}});
+                closeModal();
+                showToast(result.refund?.message || "Refund request received.", result.refund?.state === "complete" ? "success" : "info");
+                await refreshBillingOffer(true);
+                if (typeof fetchAccountInfo === "function") await fetchAccountInfo();
+              } catch (error) {
+                showToast(error.message, "error");
+                button.disabled = !checkbox.checked;
+                await refreshBillingOffer(true).catch(() => null);
+              }
+            };
+          } catch (error) { showToast(error.message, "error"); }
+        }
+        // END BILLING OFFER CONTROLS
         const fleetSelection = InfraveilUI.fleetSelection.createController({
           document,
           storage: {
@@ -33,11 +158,6 @@
           _internalNetworkLogs = [],
           expandedInternalNetworkIds = new Set(),
           internalNetworkClearedNoticeActive = !1,
-          johnnySecurityEvents = [],
-          johnnyConfidenceScore = 0,
-          johnnyProofStartedAt = Date.now(),
-          johnnyProofSessionActive = !1,
-          johnnyProofSkipped = !1,
           globalAssistantHistory = [],
           pendingAssistantToolCalls = [],
           latestCommandReceipts = [],
@@ -59,10 +179,6 @@
           telemetry: "/client/api/telemetry",
           feedback: "/client/api/feedback",
           securitySettings: "/client/api/settings/security",
-          pin: "/client/api/settings/pin",
-          resetTotp: "/client/api/settings/reset-totp",
-          resetTotpEmailRequest:
-            "/client/api/settings/reset-totp-email-request",
           support: "/client/api/support",
           integrations: "/client/api/integrations",
           integrationsTest: "/client/api/integrations/test",
@@ -104,17 +220,25 @@
           lastStatusPageRenderSignature = "",
           lastServiceCatalogRenderSignature = "",
           _lastTrackedView = "",
-          _activeActionPin = "",
           _securitySettingsDirty = !1,
           _integrationsDirty = !1,
           _securityPolicyDirty = !1;
         // Quiet fetches must still handle terminal access responses.
         const dashboardPassivePaths = new Set([
           "/client/api/status", "/client/api/operations", "/client/api/revision", "/client/api/ui-version",
+          "/client/api/fleet/resources", "/client/api/app_logs", "/client/api/console",
+          "/client/api/network_logs", "/client/api/internal_network_logs", "/client/api/security/events",
+          "/client/api/security/pipeline_logs", "/client/api/security/insights", "/client/api/security",
         ]);
         const dashboardAccess = window.ivDashboardAccess = {
           paused: false, status: 0, epoch: 0, requests: new Map(), retry: null,
         };
+        async function dashboardLocalReadDenial(response, path) {
+          if (response.status !== 403 || path !== "/client/api/security/pipeline_logs") return false;
+          // This endpoint also uses 403 for an authenticated tier restriction.
+          const body = await response.clone().json().catch(() => null);
+          return body?.error === "Pipeline analytics is available on Enterprise.";
+        }
         function dashboardPausedResponse() {
           return new Response(JSON.stringify({ error: "Workspace refresh is paused", refresh_paused: true }), {
             status: dashboardAccess.status || 402, headers: { "Content-Type": "application/json" },
@@ -128,8 +252,6 @@
           clearTimeout(dashboardPollingInterval);
           clearTimeout(dashboardDrainTimer);
           dashboardPollingInterval = dashboardDrainTimer = null;
-          clearInterval(johnnyRefreshInterval);
-          johnnyRefreshInterval = null;
           pendingDashboardSections.clear();
           pendingDashboardRevision = 0;
           dashboardRefreshQueuedAll = false;
@@ -160,11 +282,12 @@
           const passive = method === "GET" && dashboardPassivePaths.has(url.pathname);
           if (passive && dashboardAccess.paused) return Promise.resolve(dashboardPausedResponse());
           const epoch = dashboardAccess.epoch;
-          const observe = (response) => {
+          const observe = async (response) => {
+            const localDenial = passive && await dashboardLocalReadDenial(response, url.pathname);
             if (epoch !== dashboardAccess.epoch && method === "GET")
               throw new DOMException("Workspace access changed during this read", "AbortError");
             if (epoch === dashboardAccess.epoch &&
-                ([402, 423].includes(response.status) || (passive && [401, 403].includes(response.status))))
+                ([402, 423].includes(response.status) || (passive && !localDenial && [401, 403].includes(response.status))))
               pauseDashboardForAccess(response.status);
             return response;
           };
@@ -366,6 +489,12 @@
         }
         async function startBillingCheckout() {
           try {
+            const offer = await refreshBillingOffer(true);
+            if (offer?.enabled) {
+              switchView("billing");
+              document.querySelector("#teams-capacity-form button[type=submit]")?.focus();
+              return;
+            }
             showPaymentProcessorLoading();
             const e = await fetch(API.billingCheckout, {
                 method: "POST",
@@ -504,12 +633,13 @@
               n = `Launcher-${t + 1}`;
             try {
               const o = { "Content-Type": "application/json" };
-              APP_STATE.demo_mode || (o["X-TOTP-Auth"] = e);
+              APP_STATE.demo_mode || (o["X-Infraveil-Approval"] = e);
               const r = await fetch("/client/api/launcher-host/create", {
                   method: "POST",
                   headers: o,
                   body: JSON.stringify({
                     name: n,
+                    ...window.ivCommercial?.host("billing-host-country"),
                     region: "global",
                     labels: "",
                     max_apis: 25,
@@ -537,7 +667,7 @@
             }
           };
           if (APP_STATE.demo_mode) return e();
-          showTotpPrompt("Provision launcher host", async (t) => e(t));
+          showActionPrompt("Provision launcher host", async (t) => e(t));
         }
         function commandReceiptBadge(e) {
           if (!e || !e.status) return "";
@@ -591,7 +721,7 @@
                       `<span class="text-[10px] text-zinc-500"><span class="text-zinc-400">Agent Id</span>: ${escapeCodeHtml(r.agent_id)}</span>`,
                     ),
                   (i.innerHTML = e.join(
-                    '<span class="text-zinc-700 mx-1">·</span>',
+                    '<span class="text-zinc-700 mx-1">Ã‚Â·</span>',
                   )));
               }
               e.classList.remove(

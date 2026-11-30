@@ -1,0 +1,29 @@
+const PASSKEY_PENDING = '__prepare_passkey__';
+const actionPasskeys = InfraveilPasskeys.create(async (path, payload) => {
+  const response = await __nativeFetch(path, { method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', [APP_STATE.csrf_header || 'X-Infraveil-CSRF']: window.APP_CONFIG.csrf_token || '' },
+    body: JSON.stringify(payload) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Passkey approval failed.');
+  if (result.csrf_token) window.APP_CONFIG.csrf_token = result.csrf_token;
+  return result;
+});
+function showActionPrompt(label, callback) {
+  closeModal();
+  if (APP_STATE.demo_mode) {
+    Promise.resolve(callback(APP_STATE.demo_access_code || window.__demoAccessCode || ''))
+      .catch(error => showToast(error.message || 'Demo action failed.', 'error'));
+    return;
+  }
+  if (!window.PublicKeyCredential) return showToast('Use a browser that supports passkeys.', 'error');
+  // The marker only requests a ceremony. It is never server authority. The
+  // fetch owner freezes and approves each actual action after its body exists.
+  Promise.resolve(callback(PASSKEY_PENDING)).catch(error => {
+    showToast(['AbortError', 'NotAllowedError'].includes(error.name)
+      ? 'Passkey approval cancelled. The action was not sent.' : error.message, 'error');
+  });
+}
+function getActionApproval(label) {
+  return Promise.resolve(APP_STATE.demo_mode
+    ? (APP_STATE.demo_access_code || window.__demoAccessCode || '') : PASSKEY_PENDING);
+}

@@ -27,6 +27,10 @@
                 </button>
               </div>
             </div>
+<section class="desk-panel" id="order-board"><header><h2>Startup sequence</h2><button type="button" id="order-load" class="btn-secondary">Load current sequence</button></header>
+<label>Sequence <select id="order-lane"><option value="launcher_order">Servers</option><option value="api_order">Workloads</option></select></label>
+<ol id="order-steps" aria-label="Startup order"></ol><p id="order-state" role="status">Load the saved order to adjust startup positions and delays.</p>
+<button type="button" class="btn-primary" id="order-save" disabled>Review and save sequence</button></section>
             <div class="acrylic-panel rounded-2xl overflow-hidden">
               <div class="px-8 py-5">
                 <div class="flex items-center justify-between">
@@ -159,6 +163,7 @@
                   /></label>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+{% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('stack-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
                   <select
                     id="power-stack-placement-mode"
                     class="ink-input w-full rounded-lg px-3 py-2 text-sm"

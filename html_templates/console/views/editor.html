@@ -1,4 +1,15 @@
 <div id="view-editor" class="view-section hidden w-full px-4 xl:px-6">
+            <section class="desk-panel" id="contract-wiring" tabindex="-1" aria-labelledby="contract-wiring-title">
+              <h2 id="contract-wiring-title">Application wiring</h2>
+              <div id="contract-wiring-path" role="group" aria-label="Configured request paths"></div>
+              <p id="contract-wiring-health" class="iv-caption" role="status">Choose a workload to inspect its configuration.</p>
+              <div class="iv-wiring-actions">
+                <button type="button" class="btn-primary" onclick="openRuntimeSetupGuide()">Configure application</button>
+                {% if not app_config.demo_mode %}<button class="btn-secondary" type="button" onclick="deployCode()">Review and save contract</button>{% else %}<small>The connected evaluation runs the supplied starter contract.</small>{% endif %}
+                <details><summary>Advanced configuration</summary><button class="btn-secondary" type="button" onclick="showRawRuntimeJson()">Open JSON editor</button></details>
+              </div>
+            </section>
+            <button type="button" class="iv-button" id="contract-wiring-return" onclick="reviewEditorWiring()">Return to application wiring</button>
             <div class="ide-workspace rounded-xl overflow-hidden flex flex-col">
               <div
                 class="ide-titlebar px-5 py-3 flex items-center justify-between gap-4 shrink-0"
@@ -199,7 +210,8 @@
                       class="code-textarea w-full h-full bg-transparent text-sm p-4 font-mono-cli custom-scroll"
                       style="color: #e4e4e7"
                       spellcheck="false"
-                      placeholder='{"services":[{"name":"existing-api","runtime":"external","start":"systemctl start my-api","port":8080}]}'
+                      aria-label="Runtime contract JSON"
+                      placeholder="Enter the runtime contract JSON"
                     ></textarea>
                   </div>
                   <div

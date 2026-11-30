@@ -17,19 +17,28 @@ window.ivReliability = (() => {
   const timestamp = value => finite(value) && value > 0 ? new Date(value*1000).toLocaleString() : 'Not yet';
   const clockTime = value => finite(value) && value > 0 ? new Date(value*1000).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit'}) : 'Not yet';
   const interval = seconds => seconds === 60 ? 'Every minute' : 'Every ' + Math.round(seconds/60) + ' minutes';
+  const canManage = () => !!window.ivWorkspace?.allowed('fleet.manage');
   function text(node,value) { if(node && node.textContent !== String(value)) node.textContent = String(value); }
   function notice(message='',tone='info') {
     text($('message'),message); $('message').hidden = !message; $('message').dataset.tone = tone;
   }
   function formError(message='') { text($('form-error'),message); $('form-error').hidden = !message; $('form-error').dataset.tone='error'; }
   function controls() {
-    const readOnly = busy || !snapshot || !!snapshot.demo_read_only || accessStopped;
+    const readOnly = busy || !snapshot || !!snapshot.demo_read_only || accessStopped || !canManage();
     $('form').querySelectorAll('input, select, button').forEach(node => { node.disabled=readOnly; });
     $('cards').querySelectorAll('button').forEach(node => { node.disabled=readOnly; });
     $('cancel').disabled=busy;
     const full = snapshot && snapshot.monitors.length >= snapshot.workspace_limit;
     $('add').disabled=readOnly || full || editorOpen;
     $('empty-add').disabled=readOnly || full || editorOpen;
+    text($('add-reason'),accessStopped?'Workspace access changed. Restore access before changing monitors.':
+      !snapshot?'Loading monitor settings before setup can begin.':
+      snapshot.demo_read_only?'This demo is read-only. Open a paid workspace to configure external checks.':
+      !canManage()?'Your role can view Reliability but cannot change monitors. Ask a workspace owner or admin to configure checks.':
+      full?'This workspace has reached its monitor limit. Delete a monitor before adding another.':
+      busy?'Saving a monitor change. Please wait.':
+      editorOpen?'Finish or cancel the current monitor draft before adding another.':
+      'Monitor setup is available for this workspace. A connected server is not required for hosted HTTPS checks.');
     for(const id of ['add','empty-add']) $(id).setAttribute('aria-expanded',String(editorOpen));
     $('empty').hidden = !snapshot || snapshot.monitors.length > 0 || editorOpen;
   }
@@ -51,7 +60,7 @@ window.ivReliability = (() => {
     activationNote();controls();$('name').focus({preventScroll:true});$('editor').scrollIntoView({block:'nearest'});
   }
   function create(trigger) {
-    if(busy || !snapshot || snapshot.demo_read_only || accessStopped) return;
+    if(busy || !snapshot || snapshot.demo_read_only || accessStopped || !canManage()) return;
     if(editorOpen) { $('name').focus(); return; }
     editing=null;dirty=false;$('form').reset();formError();
     text($('form-title'),'New monitor');text($('save'),'Save monitor');
@@ -75,7 +84,7 @@ window.ivReliability = (() => {
     });
   }
   async function edit(monitor,trigger) {
-    if(busy || snapshot?.demo_read_only || accessStopped) return;
+    if(busy || snapshot?.demo_read_only || accessStopped || !canManage()) return;
     if(editorOpen && dirty && !(await confirmAction('Replace your unsaved draft?','Your current draft has not been saved. Open this monitor’s saved settings instead?','Open saved settings'))) return;
     if(!active) return;
     editing={id:monitor.id,revision:monitor.revision};dirty=false;
@@ -91,11 +100,11 @@ window.ivReliability = (() => {
     closeEditor();
   }
   async function write(path,payload,title,onSuccess,successMessage) {
-    if(busy || snapshot?.demo_read_only || accessStopped) return;
-    showTotpPrompt(title,async code => {
+    if(busy || snapshot?.demo_read_only || accessStopped || !canManage()) return;
+    showActionPrompt(title,async code => {
       busy=true;controls();formError();
       try {
-        const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-TOTP-Auth':code},body:JSON.stringify(payload)});
+        const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Infraveil-Approval':code},body:JSON.stringify(payload)});
         const result=await response.json().catch(()=>({}));
         if(!response.ok || !result.success) throw new Error(result.error || 'The monitor could not be saved.');
         onSuccess();generation++;inflight?.abort();inflight=null;
@@ -128,13 +137,13 @@ window.ivReliability = (() => {
     node.innerHTML='<div class="iv-rel-card-body"><div class="iv-rel-card-head"><div class="iv-rel-endpoint"><h3 data-field="name"></h3><p data-field="url"></p></div>'+
       '<span class="iv-rel-pill"><span class="iv-rel-dot" data-field="dot" aria-hidden="true"></span><span data-field="latest"></span></span></div>'+
       '<div class="iv-rel-metrics"><div class="iv-rel-metric"><span>Good checks</span><strong data-field="observed"></strong></div><div class="iv-rel-metric"><span>Coverage</span><strong data-field="coverage"></strong></div><div class="iv-rel-metric"><span>Last latency</span><strong data-field="latency"></strong></div></div>'+
-      '<div class="iv-rel-history-bar"><div><span>Last 20 scheduled slots</span><span data-field="recent-summary"></span></div><div class="iv-rel-timeline" role="img"></div></div>'+
+      '<div class="iv-rel-history-bar"><div><span>Last 20 scheduled slots</span><span data-field="recent-summary"></span></div><div class="iv-rel-timeline" role="group" aria-label="Recent scheduled checks"></div><output class="iv-rel-slot-detail" aria-live="polite">Choose a slot to inspect its result.</output></div>'+
       '<div class="iv-rel-budget"><div class="iv-rel-budget-head"><span>Error budget</span><strong data-field="remaining"></strong></div><div class="iv-rel-budget-track"><span class="iv-rel-budget-fill"></span></div><div class="iv-rel-budget-detail"><span data-field="objective"></span><span data-field="target"></span></div></div></div>'+
       '<div class="iv-rel-card-footer"><div><span class="iv-rel-caption" data-field="cadence"></span><span class="iv-rel-caption" data-field="last-check"></span></div><button type="button" class="btn-secondary iv-rel-action" data-action="edit">Edit monitor</button></div>'+
       '<details class="iv-rel-history"><summary>Check history &amp; budget details</summary><p class="iv-rel-note iv-rel-caption" data-field="window"></p><p class="iv-rel-note iv-rel-caption" data-field="counts"></p><p class="iv-rel-caption" data-field="burn"></p><div class="iv-rel-table"><table><caption class="iv-rel-sr">Recent HTTPS checks; times use your browser’s timezone</caption><thead><tr><th scope="col">Checked at</th><th scope="col">Result</th><th scope="col">HTTP</th><th scope="col">Latency</th></tr></thead><tbody></tbody></table></div><div class="iv-rel-card-footer"><span class="iv-rel-caption">History retained for 30 days</span><button type="button" class="btn-secondary iv-rel-action" data-action="delete">Delete monitor</button></div></details>';
     node.querySelector('[data-action=edit]').addEventListener('click',event=>{const current=snapshot?.monitors.find(item=>item.id===monitor.id);if(current) edit(current,event.currentTarget);});
     node.querySelector('[data-action=delete]').addEventListener('click',()=>{const current=snapshot?.monitors.find(item=>item.id===monitor.id);if(current) remove(current);});
-    for(let i=0;i<20;i++){const tick=document.createElement('span');tick.className='iv-rel-tick';tick.setAttribute('aria-hidden','true');node.querySelector('.iv-rel-timeline').appendChild(tick);}
+    for(let i=0;i<20;i++){const tick=document.createElement('button');tick.type='button';tick.className='iv-rel-tick';tick.tabIndex=i===19?0:-1;tick.setAttribute('aria-pressed','false');node.querySelector('.iv-rel-timeline').appendChild(tick);}
     $('cards').appendChild(node);return node;
   }
   function timeline(node,monitor,generatedAt) {
@@ -146,6 +155,11 @@ window.ivReliability = (() => {
       const sample=records.get(slot);
       const state=sample && ['good','bad','unknown','pending'].includes(sample.state) ? sample.state : monitor.enabled && finite(monitor.first_slot) && slot>=monitor.first_slot ? 'unknown' : 'unscheduled';
       counts[state]++;tick.dataset.state=state;tick.title=timestamp(slot)+' · '+(states[state]||'Not scheduled');
+      const detail=[tick.title, sample?.status_code ? 'HTTP '+sample.status_code : '', finite(sample?.latency_ms) ? Math.round(sample.latency_ms)+' ms' : ''].filter(Boolean).join(' · ');
+      tick.setAttribute('aria-label',detail);
+      tick.onclick=()=>{node.querySelectorAll('.iv-rel-tick').forEach(t=>{t.tabIndex=t===tick?0:-1;t.setAttribute('aria-pressed',String(t===tick));});node.querySelector('.iv-rel-slot-detail').textContent=detail;};
+      tick.onkeydown=event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const ticks=[...node.querySelectorAll('.iv-rel-tick')];const idx=event.key==='Home'?0:event.key==='End'?19:Math.max(0,Math.min(19,index+(event.key==='ArrowRight'?1:-1)));ticks[idx].focus();ticks[idx].click();};
+
     });
     const summary=counts.good+' passed, '+counts.bad+' failed, '+(counts.unknown+counts.pending)+' unknown or pending, '+counts.unscheduled+' not scheduled';
     node.querySelector('.iv-rel-timeline').setAttribute('aria-label',summary);
@@ -160,6 +174,13 @@ window.ivReliability = (() => {
     text($('passing'),enabled.filter(m=>m.latest_state==='good').length);
     text($('failing'),enabled.filter(m=>m.latest_state==='bad').length);
     text($('unknown'),enabled.filter(m=>!['good','bad'].includes(m.latest_state)).length);
+    const distribution=$('distribution');
+    const counts=['good','bad','unknown'].map(state=>enabled.filter(m=>(['good','bad'].includes(m.latest_state)?m.latest_state:'unknown')===state).length);
+    const signature=counts.join(',');
+    if(distribution.dataset.counts!==signature){
+      distribution.dataset.counts=signature;
+      distribution.replaceChildren(...counts.map((count,i)=>{const part=document.createElement('span');part.dataset.state=['good','bad','unknown'][i];part.hidden=count===0;part.style.flexGrow=count;return part;}));
+    }
     const ids=new Set(monitors.map(m=>m.id));
     for(const node of Array.from($('cards').children)) if(!ids.has(node.dataset.monitor)){if(node.contains(document.activeElement)) $('refresh').focus();node.remove();}
     for(const monitor of monitors) {

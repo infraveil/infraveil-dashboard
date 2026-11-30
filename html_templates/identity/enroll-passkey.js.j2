@@ -1,0 +1,32 @@
+async function enrollDashboardPasskey() {
+  if (dashboardPasskeyBusy) return;
+  if (APP_STATE.demo_mode) return showToast('Register passkeys in your own account, not the demo.', 'info');
+  dashboardPasskeyBusy = true;
+  const generation = ++dashboardPasskeyGeneration;
+  const controller = dashboardPasskeyController = new AbortController();
+  setHelloButton('Confirm with an existing passkey…', true);
+  setHelloStatus('Approve adding a key, then register the new authenticator.', 'pending');
+  try {
+    const response = await fetch('/client/api/settings/passkey-enrollment', { method:'POST', signal:controller.signal,
+      headers:{'Content-Type':'application/json','X-Infraveil-Approval':PASSKEY_PENDING},body:'{}' });
+    const authorization = await response.json();
+    if (!response.ok) throw new Error(authorization.error || 'Enrollment approval failed.');
+    if (generation !== dashboardPasskeyGeneration) return;
+    const copy = dashboardPasskeyPlatformCopy[selectedDashboardPasskeyPlatform];
+    setHelloButton('Register your new passkey…', true);
+    await actionPasskeys.register({ authorizationId:authorization.authorization_id, name:copy.name,
+      hints:copy.hints, attachment:selectedDashboardPasskeyPlatform==='security-key'?'cross-platform':undefined, signal:controller.signal });
+    if (generation !== dashboardPasskeyGeneration) return;
+    setHelloStatus('Passkey added. Open Settings and choose Verify beside the new key before relying on it as a backup.', 'success');
+    syncPasskeyEnrollmentAvailability(true);
+    await refreshPasskeyList();
+  } catch(error) {
+    if (generation !== dashboardPasskeyGeneration) return;
+    setHelloStatus(['AbortError','NotAllowedError'].includes(error.name)
+      ? 'Setup cancelled. Your existing keys are unchanged.' : error.message, 'error');
+  } finally {
+    if (generation === dashboardPasskeyGeneration) {
+      dashboardPasskeyBusy=false;dashboardPasskeyController=null;setHelloButton();
+    }
+  }
+}

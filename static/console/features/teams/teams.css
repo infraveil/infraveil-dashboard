@@ -1,0 +1,116 @@
+@font-face {
+  font-family: 'Source Sans 3';
+  src: url('/static/enterprise/fonts/SourceSans3VF-Upright.ttf.woff2') format('woff2');
+  font-weight: 200 900;
+  font-display: swap;
+}
+.teams-page {
+  margin:0; background:var(--bg-body); color:var(--text-main);
+  font:16px/1.55 'Instrument Sans','Helvetica Neue',Arial,sans-serif;
+}
+.teams-entry { width:100%; max-width:1480px; margin:auto; padding:clamp(48px,6vw,92px) var(--gutter,clamp(22px,4.5vw,72px)) 96px; box-sizing:border-box; }
+.teams-entry header { max-width:920px; margin-bottom:48px; }
+.teams-entry h1,.teams-view h2 { font-weight:600; letter-spacing:-.025em; line-height:1.2; margin:12px 0; }
+.teams-entry h1 { font-size:clamp(36px,4.5vw,60px); }
+.teams-entry header > .teams-muted { max-width:720px; font-size:18px; line-height:1.55; }
+.teams-entry h2 { margin:0 0 20px; font-size:20px; font-weight:600; }
+.teams-entry .teams-card:has(a[href^="/client/withdrawal?workspace="]),
+.teams-entry .teams-card:has(input[name="contract"]) { overflow-wrap:anywhere; }
+.teams-person { padding-top:16px; margin-top:24px; border-top:1px solid var(--panel-border); color:var(--text-muted); overflow-wrap:anywhere; font-size:14px; }
+.teams-person:empty { display:none; }
+.teams-view { color:var(--text-main); font-family:'Source Sans 3',sans-serif; max-width:1240px; }
+.teams-view [hidden],.teams-entry [hidden],#teams-billing [hidden],#workspace-team-badge[hidden],
+#workspace-scope-alert[hidden],#global-ai-access[hidden],.dashboard-sidebar [hidden],#user-popover [hidden] { display:none!important; }
+.teams-eyebrow { font-size:12px; text-transform:uppercase; letter-spacing:.12em; color:var(--text-muted); }
+.teams-muted { color:var(--text-muted); }
+.teams-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:24px; }
+.teams-workspaces-layout { grid-template-columns:minmax(0,7fr) minmax(320px,5fr); align-items:start; gap:32px; }
+.teams-workspaces-layout > * { min-width:0; }
+.teams-card { border:1px solid var(--panel-border); background:var(--panel-bg); border-radius:12px; padding:24px; min-width:0; }
+.teams-view > .teams-card,.teams-view > .teams-grid,.teams-view > .teams-row { margin-bottom:24px; }
+.teams-entry .teams-grid + * { margin-top:24px; }
+.teams-card h2,.teams-card h3 { margin:0 0 8px; font-size:20px; font-weight:600; }
+.teams-card p { margin:8px 0 16px; }
+.teams-card dl { margin:16px 0; }
+.teams-card dt { font-size:13px; color:var(--text-muted); }
+.teams-card dd { margin:4px 0 16px; font-size:18px; overflow-wrap:anywhere; }
+.teams-form { display:grid; gap:16px; margin-top:24px; }
+.teams-form > .teams-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.teams-form label { display:grid; gap:8px; font-weight:500; }
+.teams-form input,.teams-form select,.teams-select {
+  box-sizing:border-box; min-height:44px; width:100%; max-width:100%; min-width:0;
+  border:1px solid var(--input-border); border-radius:8px; background:var(--input-bg);
+  color:var(--text-main); padding:10px 12px; font:inherit;
+}
+.teams-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.teams-button {
+  display:inline-flex; align-items:center; justify-content:center; min-height:44px;
+  padding:10px 16px; border:1px solid var(--input-border); border-radius:8px;
+  background:var(--panel-bg); color:var(--text-main);
+  font:600 14px/1.4 'Source Sans 3',sans-serif; text-decoration:none; cursor:pointer;
+}
+.teams-button:hover:not(:disabled) { border-color:var(--text-main); background:var(--surface-hover); }
+.teams-button.primary {
+  background:var(--iv-action-fill,#1656bf); border-color:var(--iv-action-fill,#1656bf); color:var(--iv-action-ink,#fff);
+}
+.teams-button.primary:hover:not(:disabled) {
+  background:color-mix(in srgb,var(--iv-action-fill,#1656bf) 88%,#000);
+  border-color:var(--iv-action-fill,#1656bf); color:var(--iv-action-ink,#fff);
+}
+.teams-page .teams-button { font-family:'Instrument Sans','Helvetica Neue',Arial,sans-serif; }
+.teams-button.danger { color:var(--signal-critical,#ff9e9e); border-color:var(--signal-critical,#ff9e9e); }
+.teams-button:disabled { opacity:.5; cursor:not-allowed; }
+.teams-button:focus-visible,.teams-select:focus-visible,.teams-form input:focus-visible,
+.teams-form select:focus-visible,.teams-entry a:focus-visible {
+  outline:3px solid var(--focus-color,#2878ff); outline-offset:3px;
+}
+.teams-table-wrap { overflow:auto; }
+.teams-table { width:100%; border-collapse:collapse; text-align:left; font-size:14px; }
+.teams-table th { font-weight:500; color:var(--text-muted); font-size:12px; }
+.teams-table td,.teams-table th { padding:16px 12px; border-bottom:1px solid var(--table-border); vertical-align:top; }
+.teams-table td:first-child { padding-left:0; overflow-wrap:anywhere; min-width:160px; }
+.teams-table .teams-select { min-width:120px; }
+.teams-table .teams-actions { margin-top:12px; }
+.teams-table details { margin-top:16px; }
+.teams-table summary { cursor:pointer; color:var(--text-muted); }
+.teams-roles-disclosure { margin:0 0 24px; }
+.teams-roles-disclosure summary { min-height:48px; font-size:15px; }
+.teams-roles-disclosure summary:hover { color:var(--accent); }
+.teams-roles-disclosure summary:focus-visible { outline:3px solid var(--focus-color,#2878ff); outline-offset:-3px; }
+.teams-roles-disclosure dl { display:grid; grid-template-columns:minmax(100px,160px) minmax(0,1fr); gap:0 16px; margin:0; padding:8px 16px 16px; }
+.teams-roles-disclosure dt,.teams-roles-disclosure dd { margin:0; padding:12px 0; border-bottom:1px solid var(--table-border); font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+.teams-roles-disclosure dt { color:var(--text-main); font-weight:700; }
+.teams-roles-disclosure dd { color:var(--text-muted); }
+#view-billing #billing-legacy-hero,#view-billing #billing-legacy-plan-pitch,
+#view-billing #billing-scale-panel button { display:none!important; }
+.teams-roles-disclosure dt:nth-last-of-type(1),.teams-roles-disclosure dd:nth-last-of-type(1) { border-bottom:0; }
+@media(max-width:520px) { .teams-roles-disclosure dl { grid-template-columns:minmax(0,1fr); gap:0; } .teams-roles-disclosure dt { padding-bottom:0; border-bottom:0; } .teams-roles-disclosure dd { padding-top:4px; } }
+.teams-table caption { text-align:left; margin:12px 0; font-size:13px; color:var(--text-muted); }
+.teams-badge { display:inline-block; padding:4px 8px; border:1px solid var(--panel-border); border-radius:4px; font-size:12px; font-weight:600; letter-spacing:.02em; }
+.teams-notice { padding:16px; border:1px solid var(--input-border); border-radius:8px; background:var(--panel-bg); margin:16px 0; color:var(--text-main); }
+.teams-notice .teams-actions { margin-top:16px; }
+#teams-message { overflow-wrap:anywhere; margin:0 0 24px; padding:12px 16px; border:1px solid var(--panel-border); border-radius:8px; color:var(--text-main); }
+#teams-message:empty { display:none; }
+#teams-message[data-error=true] { color:var(--signal-critical,#ff9e9e); }
+.teams-row { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; }
+.teams-stat { font-size:30px; font-weight:600; }
+.teams-list { display:grid; gap:16px; }
+.teams-workspace-link { display:block; text-decoration:none; color:inherit; }
+.teams-workspace-link:hover { border-color:var(--text-muted); }
+.teams-entry a:not(.teams-button):not(.teams-workspace-link) { color:var(--text-main); text-underline-offset:4px; }
+.dashboard-sidebar > .h-24 .teams-brand-row { align-items:center; min-width:0; }
+.dashboard-sidebar > .h-24 #workspace-team-badge {
+  flex:none; margin:0 0 0 8px; padding:0; border:0; border-radius:0;
+  font:700 15px/20px 'Source Sans 3',sans-serif; letter-spacing:.04em; color:var(--text-main);
+}
+@media(max-width:640px) {
+  .teams-card { padding:16px; }
+  .teams-entry { padding:48px 22px 64px; }
+  .teams-entry header { margin-bottom:32px; }
+  .teams-entry header > .teams-muted { font-size:16px; }
+  .teams-workspaces-layout { grid-template-columns:minmax(0,1fr); gap:32px; }
+  .teams-table td,.teams-table th { padding:12px 8px; }
+  .teams-actions .teams-button { flex:1 1 auto; }
+  .teams-form > .teams-grid { grid-template-columns:minmax(0,1fr); }
+}
+@media(prefers-reduced-motion:reduce) { .teams-view *,.teams-entry * { scroll-behavior:auto!important; } }
