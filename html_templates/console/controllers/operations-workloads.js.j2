@@ -586,14 +586,25 @@
             failedServices = services.some((service) => service && (service.alive === false || service.healthy === false)),
             unhealthy = failedServices || runtime.payload_detached_ok === false || (runtime.manifest?.gateway_enabled !== false && runtime.gateway_alive === false) || agent.health === "unhealthy" || ["retrying", "repairing", "blocked"].includes(runtime.recovery?.phase),
             reportedHealthy = agent.health === "healthy" || agent.runtime_healthy === true || agent.runtimeHealthy === true,
-            healthy = connected && !stale && !staleRuntime && !timingUnverified && hasPayload && !rejectedHealth && !unhealthy && reportedHealthy && services.length > 0 && services.every((service) => service?.alive === true && service?.healthy === true),
-            starting = hasPayload && (runtime.payload_mode === "starting" || services.some((service) => service?.status === "starting") || runtime.payload_detached_ok !== true),
+            healthy = connected && !!runtimeAt && !stale && !staleRuntime && !timingUnverified && hasPayload && !rejectedHealth && !unhealthy && reportedHealthy && services.length > 0 && services.every((service) => service?.alive === true && service?.healthy === true),
+            starting = hasPayload && runtimeAge !== null && !staleRuntime && !timingUnverified && (runtime.payload_mode === "starting" || services.some((service) => service?.status === "starting")),
             unavailableHost = !!host && String(host.status || "").toLowerCase() !== "online",
             explanation = connected && !stale && unavailableHost
               ? `${hasPayload ? "App" : "Agent"} is reporting independently; server connection is unavailable.`
               : unavailableHost ? "Server connection is unavailable; this does not prove the app stopped." : "Agent connection and application health are separate signals.",
             ageText = [workloadReportTime("Agent heartbeat", agent.last_heartbeat, heartbeatAge), workloadReportTime("App report", runtimeAt, runtimeAge), host ? workloadReportTime("Server sync", host.last_sync, workloadReportAge(host.last_sync, now)) : "Server sync: not in this inventory slice"].join(" · ");
-          const label = stale ? "Agent report stale" : !connected ? ["stopping", "stopped"].includes(agent.status) ? `Agent ${agent.status}` : "Agent disconnected" : !hasPayload ? "Agent connected · no app attached" : runtime.recovery?.phase === "blocked" ? "Recovery stopped · action required" : ["retrying", "repairing"].includes(runtime.recovery?.phase) ? "Runtime recovering" : healthy ? "App reported healthy" : unhealthy ? "App reported unhealthy" : starting ? "Agent connected · app starting" : "Agent connected · no app health";
+          let label;
+          if (stale) label = "Agent report stale";
+          else if (!connected) label = ["stopping","stopped"].includes(agent.status) ? `Agent ${agent.status}` : "Agent disconnected";
+          else if (!hasPayload) label = "Agent connected · no app attached";
+          else if (!runtimeAt) label = "Agent connected · awaiting app health report";
+          else if (staleRuntime || timingUnverified) label = "App health unconfirmed";
+          else if (runtime.recovery?.phase === "blocked") label = "Recovery stopped · action required";
+          else if (["retrying","repairing"].includes(runtime.recovery?.phase)) label = "Runtime recovering";
+          else if (healthy) label = "App reported healthy";
+          else if (unhealthy) label = "App reported unhealthy";
+          else if (starting) label = "Agent connected · app starting";
+          else label = "App health unconfirmed";
           const healthDetail = stale || !connected || staleRuntime ? "Current app health is not confirmed by a fresh report." : !hasPayload ? "No current app payload is attached." : healthy ? "Every reported app service is alive and healthy; this is reported evidence, not an external uptime probe." : "Agent heartbeat alone does not confirm that an app service is running or healthy.";
           const recoveryDetail = runtime.recovery?.cause ? ` ${runtime.recovery.cause} · Attempts ${runtime.recovery.attempts ?? "unknown"}/${runtime.recovery.limit ?? "unknown"}. ${runtime.recovery.next_action || "Inspect Agent logs."}` : "";
           return { label, color: healthy ? "emerald" : unhealthy || stale || !connected ? "red" : "amber", connected, healthy, stale, staleRuntime, explanation, ageText, detail: `${healthDetail} ${explanation} ${ageText}${recoveryDetail}` };
@@ -657,6 +668,9 @@
               !!e.has_webauthn,
               e.client?.username,
             );
+          const hasLauncherHosts = Array.isArray(e.launcher_hosts);
+          const hosts = hasLauncherHosts ? e.launcher_hosts
+            : Array.isArray(window.__latestStatusPayload?.launcher_hosts) ? window.__latestStatusPayload.launcher_hosts : [];
           if (e.status) {
             const t = updateUserRuntimeStatus(e);
             const o = document.getElementById("network-status-dot");
@@ -666,15 +680,9 @@
                 (t ? "bg-blue-500" : "bg-red-500"));
             const r = document.getElementById("launcher-status-dot"),
               s = document.getElementById("launcher-status-text"),
-              hasLauncherHosts = Array.isArray(e.launcher_hosts),
-              a = hasLauncherHosts
-                ? e.launcher_hosts
-                : Array.isArray(window.__latestStatusPayload?.launcher_hosts)
-                  ? window.__latestStatusPayload.launcher_hosts
-                  : [],
               i =
-                a.find((e) => launcherHostMatches(e, fleetSelectionState.currentLauncherHostId)) ||
-                a[0] ||
+                hosts.find((host) => launcherHostMatches(host, fleetSelectionState.currentLauncherHostId)) ||
+                hosts[0] ||
                 null,
               l = i
                 ? "online" === i.status
@@ -691,17 +699,23 @@
                 : ((r.className = "operator-status-dot bg-red-500"),
                   (s.className = "text-sm font-semibold text-red-500"),
                   (s.innerText = i ? "LAUNCHER DISCONNECTED" : "NO LAUNCHER SYNC VERIFIED")));
+          }
+          if ((e.status || e.resource_page) && Array.isArray(e.agents)) {
             if (e.inventory?.resource_mode === "paged" && !e.resource_page) return;
             const c = document.getElementById("deployments-tbody");
+            const rows = e.agents.map(agent => {
+              const host = hosts.find(item => launcherHostMatches(item, agent.launcher_host_id));
+              return { agent, host, evidence: workloadRuntimeEvidence(agent, host) };
+            });
             const m = JSON.stringify(
-              (e.agents || []).map((e) => ({
+              rows.map(({ agent: e, host, evidence }) => ({
                 agent_id: e.agent_id,
                 name: e.name,
                 type: e.type || "Infrastructure Node",
-                host: e.launcher_host_id, heartbeat: e.last_heartbeat, hostLabel: a.find(host => launcherHostMatches(host, e.launcher_host_id))?.name,
+                host: e.launcher_host_id, heartbeat: e.last_heartbeat, hostLabel: host?.name,
                 status: e.status,
                 payload_hash: e.payload_hash || "",
-                evidence: workloadRuntimeEvidence(e, a.find((host) => launcherHostMatches(host, e.launcher_host_id))).detail,
+                evidence: evidence.detail,
               })),
             );
             e.agents.forEach((e) => {
@@ -717,16 +731,14 @@
                 0 === e.agents.length
                   ? (c.innerHTML =
                       '<tr><td colspan="6">'+(fleetSurfaceViewState('deployments').query ? 'No workloads match your search. Clear the search to see all workloads.' : 'No workloads in this scope.')+'</td></tr>')
-                  : (window.ivStableLogRows(c, e.agents.map((e) => {
-                      const evidence = workloadRuntimeEvidence(e, a.find((host) => launcherHostMatches(host, e.launcher_host_id))),
-                        t = evidence.color,
+                  : (window.ivStableLogRows(c, rows.map(({ agent: e, host, evidence }) => {
+                      const t = evidence.color,
                         n = escapeHtml(evidence.label),
                         o = e.type || "Infrastructure Node",
                         r = e.payload_hash,
                         s = r
                           ? r.substring(0, 8) + "..." + r.substring(56)
                           : null,
-                        host = a.find(item => launcherHostMatches(item, e.launcher_host_id)),
                         hostLabel = host?.name || host?.label || e.launcher_host_id || "Unassigned",
                         id = escapeHtml(e.agent_id),
                         name = escapeHtml(e.name || e.agent_id),

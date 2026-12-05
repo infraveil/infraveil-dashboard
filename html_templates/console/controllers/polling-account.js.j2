@@ -56,7 +56,12 @@
               p = "security" === l && wants("security", "security-events", "security-insights"),
               [infoPayload, t, n, o, r, s, a] = await Promise.all([
               infoRequested ? fetchAPI(API.info) : Promise.resolve(null),
-              statusRequested ? fetchAPI(API.status, !0) : Promise.resolve(null),
+              statusRequested ? fetchAPI(API.status, !0).then(status => {
+                if (status && !dashboardAccess.paused && !window.ivWorkspace?.stale && getCurrentViewId() === "overview") {
+                  window.ivDesk?.statusSnapshot?.(status);
+                }
+                return status;
+              }) : Promise.resolve(null),
               i ? fetchAPI(API.consoleLogs, !0) : Promise.resolve(null),
               d ? fetchAPI(API.network, !0) : Promise.resolve(null),
               u ? fetchAPI(API.internalNetwork, !0) : Promise.resolve(null),

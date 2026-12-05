@@ -327,7 +327,7 @@
             agentNames[String(item.agent_id || "").substring(0, 8)] = item.name;
           });
           if (view === "deployments") {
-            renderInfo({ ...(window.__latestInfoPayload || {}), agents, launcher_hosts: hosts, inventory: payload.inventory, resource_page: true });
+            renderInfo({ agents, launcher_hosts: hosts, inventory: payload.inventory, resource_page: true });
           } else if (view === "launcher") renderLauncherFleet(hosts, agents, payload.inventory, false);
           else if (view === "rollout") renderRolloutPlan(payload);
           else if (view === "capacity-audit") renderCapacityAudit(payload);
@@ -408,8 +408,9 @@
               setTelemetryReadState(view, true, "inventory");
               if (getCurrentViewId() === view && ["cache-queue", "process-supervisor", "gateway-routes"].includes(view) && !fleetSurfacePayload(view)) renderRuntimeSurfacePending(view);
             }
-            console.error(error);
-            showToast("Fleet query failed", "error");
+            // The owning view already shows the failed read inline. A late
+            // background read must not put an alert over the next view.
+            if (getCurrentViewId() === view && state.errorContext === context) console.error(error);
             return false;
           } finally {
             if (state.promise === request) {

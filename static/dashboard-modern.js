@@ -328,11 +328,23 @@
     if (mobileToggle) {
       if (!sidebar.id) sidebar.id = "dashboard-sidebar";
       mobileToggle.setAttribute("aria-controls", sidebar.id);
+      const closeDrawer = sidebar.querySelector(".iv-drawer-close");
+      closeDrawer?.addEventListener("click", () => {
+        window.toggleMobileNav(false);
+        mobileToggle.inert = false;
+        mobileToggle.focus({preventScroll:true});
+      });
       const syncMobileToggle = () => {
         const open = document.body.classList.contains("mobile-nav-open");
         mobileToggle.setAttribute("aria-expanded", String(open));
         mobileToggle.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
         sidebar.inert = mobileSidebar.matches && !open;
+        if (closeDrawer) {
+          const wasOnToggle = document.activeElement === mobileToggle;
+          mobileToggle.inert = mobileSidebar.matches && open;
+          closeDrawer.hidden = !mobileSidebar.matches || !open;
+          if (wasOnToggle && !closeDrawer.hidden) closeDrawer.focus({preventScroll:true});
+        }
       };
       mobileSidebar.addEventListener("change", syncMobileToggle);
       syncMobileToggle();
@@ -358,9 +370,10 @@
         nav.classList.remove("desk-primary-nav");
         nav.setAttribute("aria-label", name);
         const overview = nav.querySelector("#nav-overview");
-        overview.setAttribute("aria-label", "Fleet map");
-        overview.title = "Fleet map";
-        overview.querySelector(".iv-primary-name").textContent = "Fleet map";
+        const overviewLabel = document.querySelector("#view-overview.iv-overview-review") ? "Fleet overview" : "Fleet map";
+        overview.setAttribute("aria-label", overviewLabel);
+        overview.title = overviewLabel;
+        overview.querySelector(".iv-primary-name").textContent = overviewLabel;
       }
       group.classList.add("iv-nav-group");
       group.dataset.navGroup = key;
@@ -512,7 +525,10 @@
     issues.append(icon("bell", "w-4 h-4"), Object.assign(document.createElement("span"), {className: "iv-issue-label", textContent: "Checking health"}), Object.assign(document.createElement("span"), {className: "iv-issue-count", textContent: "…"}));
     issues.setAttribute("aria-label", "Checking fleet health");
     issues.setAttribute("aria-live", "polite");
-    issues.addEventListener("click", () => window.switchView?.("incidents"));
+    issues.addEventListener("click", () => {
+      if (window.ivDesk?.openRecommendations?.()) return;
+      window.switchView?.("incidents");
+    });
     if(!window.ivWorkspace || window.ivWorkspace.allowed('workspace.read'))headerItems.push(issues);
     const aiAccess = document.getElementById("global-ai-access");
     if (aiAccess && (!window.ivWorkspace || window.ivWorkspace.allowed('mcp.self'))) { aiAccess.className = "iv-icon-button"; headerItems.push(aiAccess); }
@@ -1430,6 +1446,7 @@
   let ivIssuePollingStopped = false;
   let ivIssueResumePending = false;
   window.ivRenderIssueIndicator = function renderIssueIndicator(payload) {
+    if (Array.isArray(payload.issues) || payload.available === false) window.ivDesk?.setIssues?.(payload);
     const button = document.getElementById("iv-issue-indicator");
     if (!button) return;
     const faults = Array.isArray(payload.issues);
@@ -1443,7 +1460,7 @@
     if (text && text.textContent !== label) text.textContent = label;
     if (badge) badge.textContent = !available ? "?" : count > 999 ? "999+" : String(count);
     button.dataset.state = !available ? "unknown" : count ? "attention" : "healthy";
-    button.setAttribute("aria-label", paused ? `${label}. Background refresh is paused.` : `${label}. Open incidents.`);
+    button.setAttribute("aria-label", paused ? `${label}. Background refresh is paused.` : `${label}. Show recommended next steps.`);
     button.title = paused ? "Background refresh is paused; current fleet health is unavailable." : payload.issues?.[0] ? `${payload.issues[0].name}: ${payload.issues[0].cause}` : label;
   };
   async function ivPollIssues() {
@@ -2371,6 +2388,192 @@
   let navigatingHistory=false, viewName="", requestGeneration=0, searchSequence=0;
   let searchController=null, historyController=null, lastOperations=null, lastStatus=null, lastAttention="", lastHistory="";
   let entries=[], bounds=null;
+  const reviewOverview = byId("view-overview")?.classList.contains("iv-overview-review");
+  const reviewRows = reviewOverview ? byId("review-workload-rows") : null;
+  const reviewOpenWorkloads = reviewOverview ? byId("review-open-workloads") : null;
+  const reviewBack = reviewOverview ? byId("review-back") : null;
+  const reviewLinks = reviewOverview ? Array.from(byId("view-overview").querySelectorAll("[data-review-link]")) : [];
+  const reviewHealthOrder = ["unhealthy", "offline", "unknown", "stopped", "healthy"];
+  const reviewHealthLabel = {unhealthy:"App reported unhealthy", offline:"Agent offline", unknown:"Unknown", stopped:"Stopped", healthy:"Healthy"};
+  let reviewRowsSignature = null;
+  let lastReviewWorkload = "";
+  let scopedProcessReport = null;
+  let quickStatus = null;
+  function statusSnapshot(status) {
+    if (!reviewOverview || viewName !== "overview" || !status?.overview) return;
+    quickStatus = lastStatus = status;
+    updateHome();
+  }
+  let reportedIssues = [];
+  const adviceNotice = byId("operator-advice-notice");
+  let noticeTarget = null, observedRevisions = null;
+  function setIssues(payload) {
+    reportedIssues = payload.available === false ? [] : (payload.issues || []);
+    if (adviceNotice) {
+      const revisions = new Set(reportedIssues.map(row => row.id + ":" + row.revision));
+      if (!revisions.has(adviceNotice.dataset.observation)) adviceNotice.hidden = true;
+      if (observedRevisions && !window.ivDashboardAccess?.paused) {
+        const changed = reportedIssues.filter(row => !observedRevisions.has(row.id + ":" + row.revision));
+        const next = issueRows(changed).find(row => row[3]);
+        if (next) {
+          noticeTarget = next;
+          adviceNotice.dataset.observation = next[3].observation;
+          updateReviewText(byId("operator-advice-text"), next[0] + " · " + next[1]);
+          updateReviewText(byId("operator-advice-open"), next[3].action);
+          adviceNotice.hidden = false;
+        }
+      }
+      observedRevisions = payload.available === false ? null : revisions;
+    }
+    if (reviewOverview && viewName === "overview" && focus().kind === "fleet") updateHome();
+  }
+  byId("operator-advice-dismiss")?.addEventListener("click", () => { adviceNotice.hidden = true; });
+  byId("operator-advice-open")?.addEventListener("click", () => {
+    if (!noticeTarget || !reportedIssues.some(row => row.id + ":" + row.revision === adviceNotice.dataset.observation)) return;
+    const [, , view, target] = noticeTarget;
+    adviceNotice.hidden = true;
+    if (available(view)) openScope(target.kind,target.id,target.label,target.hostId,view);
+  });
+  function openRecommendations() {
+    if (!reviewOverview || !available("overview")) return false;
+    openScope("fleet", "", "Entire fleet");
+    const panel = byId("desk-attention-label");
+    panel.tabIndex = -1;
+    panel.focus();
+    return true;
+  }
+  function issueRows(issues) {
+    const offlineHosts = new Set(issues.filter(row => row.signal === "server_offline").map(row => row.host_id));
+    const order = ["app_failed", "recovery_blocked", "server_offline", "agent_offline", "no_app_report", "no_agent_report", "server_warning"];
+    return issues.filter(row => order.includes(row.signal) && row.recommendation &&
+      !(row.signal === "agent_offline" && offlineHosts.has(row.host_id)))
+      .sort((a,b) => order.indexOf(a.signal) - order.indexOf(b.signal)).slice(0,3).map(row => {
+        const next = row.recommendation, host = next.view === "launcher" || !row.agent_id;
+        const id = host ? row.host_id : row.agent_id;
+        if (!id || !available(next.view)) return [row.name, row.cause];
+        const label = host && row.agent_id ? (lastOperations?.fleet_intelligence?.navigator?.launchers || []).find(h => h.id === id)?.label || "Assigned server" : row.name;
+        const last = reviewTimestamp(row.observed_at);
+        const affected = row.signal === "server_offline" ? issues.filter(i => i.signal === "agent_offline" && i.host_id === id).length : 0;
+        const detail = [row.cause, affected ? affected + " affected workload" + (affected === 1 ? "" : "s") + " reported here." : "",
+          last ? "Last observation " + time(last) + "." : "No current report."].filter(Boolean).join(" ");
+        return [row.name, detail, next.view, {kind:host ? "launcher" : "agent", id, label, hostId:row.host_id || "", action:next.label,
+          source:next.source, observation:row.id + ":" + row.revision}];
+      });
+  }
+
+  const restartPanel = byId("review-app-control"), appChoice = byId("review-app-choice"), restartButton = byId("review-restart-app");
+  const restartState = byId("review-restart-state"), restarts = new Map();
+  let appTargets = [], reviewBusy = false;
+  function reviewServiceRestart(agentId, name, instance, hostId, label) {
+    if (!reviewOverview || !available("overview") || !window.ivWorkspace?.allowed?.("workloads.control")) return;
+    const selected = focus();
+    if (!hostId && selected.kind === "agent" && selected.id === agentId) {
+      hostId = selected.hostId;
+      label = selected.label;
+    }
+    if (!agentId || !hostId || !name || !/^[0-9a-f]{32}$/.test(instance)) {
+      showToast("Refresh the service report before restarting.", "info"); return;
+    }
+    openScope("agent",agentId,label || agentId,hostId);
+    void requestAppRestart({service:name, instance, agent_id:agentId, host_id:hostId},label || agentId);
+  }
+  function updateOutputShortcut() {
+    const link = byId("app-log-workload-controls");
+    if (link) link.hidden = !(reviewOverview && focus().kind === "agent" && available("overview"));
+  }
+  byId("app-log-workload-controls")?.addEventListener("click", () => {
+    if (focus().kind !== "agent") return;
+    navigate("overview");
+    if (restartPanel && !restartPanel.hidden) restartButton.focus(); else focusReviewTitle();
+  });
+  function showRestartState(op) {
+    if (!restartState) return;
+    if (op && (op.agent !== focus().id || restarts.get(op.agent) !== op)) return;
+    const visible = !!op && focus().kind === "agent";
+    restartState.hidden = !visible;
+    if (visible) {
+      updateReviewText(restartState, op.message);
+      restartState.dataset.pending = String(op.pending);
+    }
+  }
+  function updateAppControl(agent, hostId) {
+    if (!restartPanel) return;
+    const selected = focus(), runtime = agent?.runtime_status || agent?.runtime || {};
+    const age = Date.now()/1000 - Number(agent?.runtime_status_at);
+    appTargets = [];
+    if (selected.kind === "agent" && agent && window.ivWorkspace?.allowed?.("workloads.control") &&
+        !window.APP_CONFIG?.demo_mode && !agent.operator_stopped && !agent.locked && agent.status === "online" &&
+        age >= -5 && age < 70 && runtime.app_restart_protocol === 1 && runtime.app_restart_host === hostId &&
+        runtime.payload_mode === "process" && runtime.payload_hash === agent.payload_hash) {
+      appTargets = Object.entries(runtime.services || {}).filter(([,s]) => s?.alive === true && s.manager === "agent" && /^[0-9a-f]{32}$/.test(s.instance))
+        .map(([service,s]) => ({service, instance:s.instance, agent_id:selected.id, host_id:hostId}));
+    }
+    const oldValue = appChoice.value, names = appTargets.map(t => t.service);
+    if (appChoice.dataset.names !== JSON.stringify(names)) {
+      appChoice.replaceChildren(...names.map(n => new Option(n,n)));
+      if (names.includes(oldValue)) appChoice.value = oldValue;
+      appChoice.dataset.names = JSON.stringify(names);
+    }
+    restartPanel.hidden = !appTargets.length;
+    const op = restarts.get(selected.id);
+    restartButton.disabled = reviewBusy || !!op?.pending;
+    showRestartState(op);
+  }
+  async function followAppRestart(op) {
+    const scope = {kind:"agent", id:op.agent, hostId:op.host};
+    while (op.pending && restarts.get(op.agent) === op && Date.now() < op.deadline && !window.ivDashboardAccess?.paused) {
+      try {
+        const records = await resources("receipts,agents",scope,"",24,AbortSignal.timeout(6000));
+        const receipt = records.receipts?.items?.find(r => r.command_id === op.id && r.agent_id === op.agent && r.launcher_host_id === op.host);
+        const agent = records.agents?.items?.find(a => a.agent_id === op.agent && a.launcher_host_id === op.host);
+        const service = agent?.runtime_status?.services?.[op.service];
+        if (receipt?.status === "failed" || receipt?.status === "cancelled") {
+          op.message = receipt.error || "Application restart cancelled. Check the current process."; op.pending = false;
+        } else if (receipt?.status === "completed") {
+          const matched = service?.instance === receipt.replacement_instance && service?.alive === true;
+          const age = Date.now()/1000 - Number(agent?.runtime_status_at);
+          const fresh = matched && age >= -5 && age < 70;
+          const checked = fresh && service.health_check === "http" && service.healthy === true && service.health_observed_at > 0;
+          const replacedAgain = service?.instance && service.instance !== receipt.replacement_instance && Number(agent?.runtime_status_at) > Number(receipt.completed_at);
+          op.message = replacedAgain ? "Application restarted. A newer process has since been reported." :
+            checked ? "Application restarted. Configured health check passed. Verify the original request." :
+            fresh && service.health_check === "process" ? "New application process is running. Verify the original request." :
+            "New process reported. Waiting for a fresh application health check…";
+          op.pending = !(replacedAgain || checked || (fresh && service.health_check === "process"));
+        } else if (receipt?.status === "acknowledged") {
+          op.message = "Restart offered to the agent. Waiting for the replacement process…";
+        }
+      } catch (_) { op.message = "Waiting for a fresh restart receipt…"; }
+      showRestartState(op);
+      if (op.pending) await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    if (op.pending) { op.pending = false; op.message = "Confirmation unavailable. Check the process and the original request."; }
+    if (focus().id === op.agent) updateHome();
+  }
+  restartButton?.addEventListener("click", () => {
+    const target = appTargets.find(t => t.service === appChoice.value);
+    if (target) void requestAppRestart(target,focus().label);
+  });
+  async function requestAppRestart(target,label) {
+    if (reviewBusy || restarts.get(target.agent_id)?.pending) return;
+    reviewBusy = true; restartButton.disabled = true;
+    try {
+      const ok = await reviewFleetTargets("Restart application " + target.service, "workload", [target.agent_id],
+        {rowName:label, detail:"Restart only " + target.service + " in " + label + ". Its agent, gateway and other services stay online."});
+      if (!ok || focus().id !== target.agent_id) return;
+      const approval = await getActionApproval("Restart application");
+      const response = await fetch("/client/api/agent/command", {method:"POST",headers:{"Content-Type":"application/json","X-Infraveil-Approval":approval},
+        body:JSON.stringify({...target,command:"restart-app"})});
+      const result = await response.json();
+      if (!response.ok || !result.command_id) throw Error(result.error || "Restart request was not accepted.");
+      const op = {id:result.command_id,agent:target.agent_id,host:target.host_id,service:target.service,
+        deadline:Date.now()+180000,pending:true,message:"Restart requested. Waiting for the agent…"};
+      restarts.set(op.agent,op);showRestartState(op);void followAppRestart(op);
+    } catch (e) {
+      const op={agent:target.agent_id,pending:false,message:e.message || "Restart approval was cancelled."};
+      restarts.set(op.agent,op);showRestartState(op);
+    } finally { reviewBusy=false;updateHome(); }
+  }
   function logBounds(){return bounds && bounds.agent===focus().id ? bounds : null;}
   function logWindow(epoch, scope){
     bounds={start:Math.max(0,epoch-120),end:epoch+120,agent:scope.id};
@@ -2386,6 +2589,7 @@
   function viewChanged(name) {
     if(!available(name))return;
     viewName=name;window.ivWorkspaceTour?.viewChanged(name);window.ivGatewayAssessment?.viewChanged(name);
+    updateOutputShortcut();
     if(name==="editor"){
       const view=byId("view-editor");view.dataset.deskEditor="summary";
       const wizard=byId("runtime-wizard");if(wizard)byId("contract-wiring")?.append(wizard);
@@ -2412,6 +2616,137 @@
 
     navigate(view||"overview");
   }
+  function focusReviewTitle() {
+    const title = byId("desk-focus-title");
+    title.tabIndex = -1;
+    title.focus();
+  }
+  reviewBack?.addEventListener("click", () => {
+    if (focus().kind === "fleet" || !available("overview")) return;
+    window.setGlobalFleetScope?.({kind:"fleet", label:"Entire fleet"});
+    const row = Array.from(reviewRows.querySelectorAll("button")).find(item => item.dataset.reviewWorkload === lastReviewWorkload);
+    if (row) row.focus(); else focusReviewTitle();
+  });
+  reviewRows?.addEventListener("click", (event) => {
+    const button = event.target.closest("tr")?.querySelector("button[data-review-workload]");
+    if (!button || focus().kind !== "fleet" || !available("overview")) return;
+    lastReviewWorkload = button.dataset.reviewWorkload;
+    openScope("agent", lastReviewWorkload, button.textContent, button.dataset.reviewHost);
+    if (viewName === "overview") focusReviewTitle();
+  });
+  function updateReviewText(node, value) {
+    if (node && node.textContent !== value) node.textContent = value;
+  }
+  function reviewTimestamp(value) {
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+    const seconds = Number(value);
+    const instant = new Date(Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value));
+    return instant.getTime() > 0 ? instant.toISOString() : null;
+  }
+  function renderReviewRows(services, hosts, total = null) {
+    if (!reviewRows) return;
+    const workloads = (Array.isArray(services) ? services : []).flatMap((service) => {
+      const id = service?.service_id ?? service?.agent_id ?? service?.id;
+      if (typeof id !== "string" || !id) return [];
+      const disconnected = service.health === "unhealthy" && service.status && service.status !== "online";
+      const status = ["stopping","stopped"].includes(service.status) ? "stopped" : disconnected ? "offline" : service.health;
+      return [{id, name:String(service.name || service.label || id), hostId:service.launcher_host_id ?? service.host_id ?? "", hostName:service.host_name,
+        health:reviewHealthOrder.includes(status) ? status : "unknown",
+        report:service.runtime_status_at}];
+    });
+    workloads.sort((a,b) => reviewHealthOrder.indexOf(a.health) - reviewHealthOrder.indexOf(b.health)
+      || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    const inventoryAvailable = Array.isArray(services) && workloads.length === services.length &&
+      (total === null || (Number.isInteger(total) && total >= 0 && workloads.length === Math.min(5,total))) &&
+      new Set(workloads.map((workload) => workload.id)).size === services.length;
+    const hostLabels = new Map((hosts || []).filter(Boolean).map((host) => [host.host_id ?? host.id, host.name || host.label]));
+    const preview = (inventoryAvailable ? workloads.slice(0, 5) : []).map((workload) => ({
+      ...workload,
+      server: workload.hostName || hostLabels.get(workload.hostId) || (workload.hostId ? "Server unavailable" : "Unassigned"),
+      report: reviewTimestamp(workload.report),
+    }));
+    const size = total === null ? workloads.length : total;
+    const count = !inventoryAvailable ? "—" : preview.length < size ? preview.length + " of " + size.toLocaleString() : String(preview.length);
+    updateReviewText(byId("review-count"), count);
+    const empty = !lastOperations && total === null ? "Waiting for workload inventory." :
+      !inventoryAvailable ? "Workload inventory unavailable." : "No workloads registered.";
+    const signature = JSON.stringify([preview, empty]);
+    if (signature === reviewRowsSignature) return;
+    reviewRowsSignature = signature;
+
+    const focused = reviewRows.contains(document.activeElement) ? document.activeElement : null;
+    const staging = document.createElement("tbody");
+    for (const workload of preview) {
+      const row = document.createElement("tr");
+      row.dataset.ivRowKey = "review-workload:" + workload.id;
+      const name = document.createElement("th");
+      name.scope = "row";
+      const button = text("button", workload.name, "desk-link review-workload");
+      button.type = "button";
+      button.dataset.reviewWorkload = workload.id;
+      button.dataset.reviewHost = workload.hostId;
+      name.append(button);
+      const status = document.createElement("td");
+      const health = text("span", reviewHealthLabel[workload.health], "review-health");
+      health.dataset.health = workload.health;
+      status.append(health);
+      const lastReport = text("td", workload.report ? null : "No report");
+      if (workload.report) {
+        const reportedAt = text("time", time(workload.report));
+        reportedAt.dateTime = workload.report;
+        lastReport.append(reportedAt);
+      }
+      row.append(name, text("td", workload.server), status, lastReport);
+      staging.append(row);
+    }
+    if (!preview.length) {
+      const row = document.createElement("tr");
+      row.dataset.ivRowKey = "review-empty";
+      const cell = text("td", empty);
+      cell.colSpan = 4;
+      row.append(cell);
+      staging.append(row);
+    }
+    window.ivStableLogRows(reviewRows, staging);
+    if (focused && document.activeElement !== focused) {
+      if (focused.isConnected) focused.focus({preventScroll:true});
+      else if (reviewOpenWorkloads && !reviewOpenWorkloads.hidden) reviewOpenWorkloads.focus({preventScroll:true});
+      else focusReviewTitle();
+    }
+  }
+  function renderReviewOverview() {
+    const quick = quickStatus?.overview, inventory = quickStatus?.inventory;
+    const summary = quick && inventory ? {healthy_services:quick.healthy,reported_unhealthy_services:quick.unhealthy,
+      unconfirmed_services:quick.unknown,hosts:inventory.hosts,offline_hosts:inventory.offline_hosts} : lastOperations?.summary;
+    const validCount = (value) => Number.isInteger(value) && value >= 0;
+    const displayCount = (value) => validCount(value) ? value.toLocaleString() : "—";
+    updateReviewText(byId("review-healthy"), displayCount(summary?.healthy_services));
+    updateReviewText(byId("review-unhealthy"), displayCount(summary?.reported_unhealthy_services ?? summary?.unhealthy_services));
+    updateReviewText(byId("review-unknown"), displayCount(summary?.unconfirmed_services ?? summary?.unknown_services));
+    const hosts = summary?.hosts, offline = summary?.offline_hosts;
+    updateReviewText(byId("review-servers"), validCount(hosts) && validCount(offline) && offline <= hosts
+      ? displayCount(hosts - offline) + " / " + displayCount(hosts) : "—");
+    const stamp = quick ? reviewTimestamp(quickStatus.server_time) :
+      reviewTimestamp(lastOperations?.runtime_snapshot_at) || reviewTimestamp(lastOperations?.generated_at);
+    const snapshot = byId("review-snapshot");
+    updateReviewText(snapshot, stamp ? "Snapshot · " + time(stamp) :
+      lastOperations ? "Snapshot time unavailable" : "Waiting for fleet snapshot");
+    if (snapshot && snapshot.title !== (stamp || "")) snapshot.title = stamp || "";
+    if (snapshot?.tagName === "TIME" && snapshot.dateTime !== (stamp || "")) snapshot.dateTime = stamp || "";
+    if (quick) { renderReviewRows(quick.rows, [], quick.total); return; }
+    const catalog = lastOperations?.catalog;
+    const navigator = lastOperations?.fleet_intelligence?.navigator;
+    const complete = (workloads, servers) => Array.isArray(workloads) && workloads.length === summary?.services &&
+      Array.isArray(servers) && servers.length === summary?.hosts;
+    // Compact operations keeps the full same-snapshot navigator, while the catalog is empty or scoped to another view.
+    if (catalog?.resource_mode !== "paged" && complete(catalog?.services, catalog?.hosts)) {
+      renderReviewRows(catalog.services, catalog.hosts);
+    } else if (complete(navigator?.agents, navigator?.launchers)) {
+      renderReviewRows(navigator.agents, navigator.launchers);
+    } else {
+      renderReviewRows(null, null);
+    }
+  }
   function renderAttention(rows) {
     const list=byId("desk-attention-items");
     if(!list)return;
@@ -2421,20 +2756,46 @@
     const nodes=rows.map(row=>{
       const div=document.createElement("div");div.className="desk-observation";
       div.append(text("strong",row[0]),text("span",row[1]));
-      if(row[2]&&available(row[2]))div.append(action("Inspect",()=>navigate(row[2])));
+      if(row[2]&&available(row[2])) {
+        const target = row[3];
+        div.append(action(target?.action || "Inspect", () => target ?
+          openScope(target.kind,target.id,target.label,target.hostId,row[2]) : navigate(row[2])));
+        if (target?.source === "model") div.append(text("small","AI-selected next step","iv-caption"));
+      }
       return div;
     });
     list.replaceChildren(...nodes);
   }
   function updateHome() {
-    if(!byId("desk-focus-title"))return;
+    const title = byId("desk-focus-title");
+    if(!title)return;
     const selected=focus(), inventory=lastStatus?.inventory||{};
-    byId("desk-focus-title").textContent=selected.label||"Entire fleet";
-    byId("desk-focus-description").textContent=selected.kind==="fleet"
-      ? (Number.isFinite(inventory.hosts)?inventory.hosts+" registered servers · "+inventory.agents+" assigned workloads":"Waiting for fleet inventory")
-      : selected.kind==="launcher"?"Server reports and its assigned workloads":"Workload observations and operating history";
     const scoped=selected.kind!=="fleet";
-    byId("view-overview").dataset.focus=selected.kind;
+    updateReviewText(title, reviewOverview && !scoped ? "Fleet overview" : selected.label || "Entire fleet");
+    byId("desk-focus-description").textContent=selected.kind==="fleet"
+      ? (Number.isFinite(inventory.hosts)
+          ? `${inventory.hosts} registered server${inventory.hosts === 1 ? "" : "s"} · ${inventory.agents} assigned workload${inventory.agents === 1 ? "" : "s"}`
+          : "Waiting for fleet inventory")
+      : selected.kind==="launcher"?"Server reports and its assigned workloads":"Workload observations and operating history";
+    const overview = byId("view-overview");
+    if (overview.dataset.focus !== selected.kind) overview.dataset.focus = selected.kind;
+    if (reviewBack && reviewBack.hidden === scoped) reviewBack.hidden = !scoped;
+    for (const link of reviewLinks) {
+      const visible = available(link.dataset.deskView);
+      if (link.hidden === visible) link.hidden = !visible;
+    }
+    if (reviewOpenWorkloads) {
+      const mayOpen = available("deployments");
+      if (reviewOpenWorkloads.hidden === mayOpen) reviewOpenWorkloads.hidden = !mayOpen;
+    }
+    if (reviewOverview && !scoped && viewName === "overview") renderReviewOverview();
+    if (restartPanel) {
+      const node = selected.kind === "agent" ? lastOperations?.fleet_intelligence?.navigator?.agents?.find(a => a.id === selected.id) : null;
+      const scoped = selected.kind === "agent" && scopedProcessReport?.agent_id === selected.id ? scopedProcessReport : null;
+      if (scoped && (!node || Number(scoped.runtime_status_at) >= Number(node.runtime_status_at))) {
+        updateAppControl(scoped, scoped.launcher_host_id);
+      } else updateAppControl(node,node?.host_id);
+    }
     byId("desk-attention-label").textContent=scoped?"Current observation":"Needs attention";
     byId("desk-wiring").hidden=selected.kind!=="agent";
     byId("desk-scoped-traffic").hidden=!scoped;byId("desk-scoped-chart").hidden=!scoped;
@@ -2447,6 +2808,10 @@
       return;
     }
     byId("desk-attention-items").dataset.scope="fleet";
+    if (reviewOverview) {
+      const recommended = issueRows(reportedIssues);
+      if (recommended.length) { renderAttention(recommended); return; }
+    }
     if(!lastOperations){renderAttention([["Waiting for observations","Fleet activity has not yet been received."]]);return;}
     const items=(lastOperations.incidents||[]).filter(i=>!["contained","observed"].includes(String(i.status).toLowerCase()));
     if(items.length)renderAttention(items.slice(0,4).map(i=>[i.title,i.detail||i.status,available(i.view)?i.view:"incidents"]));
@@ -2460,12 +2825,8 @@
     if(!response.ok)throw Error("Inventory unavailable");
     return (await response.json()).resources||{};
   }
-  async function loadHistory() {
-    if(!byId("desk-history")||viewName!=="overview")return;
-    const generation=++requestGeneration, selected=focus();
-    historyController?.abort();historyController=new AbortController();
-    try{
-      const signal=historyController.signal;
+  async function loadScopedTraffic(selected,generation,signal) {
+    try {
       if(selected.kind!=="fleet"){
         const query=new URLSearchParams({scope_kind:selected.kind,scope_id:selected.id||"",scope_ids:(selected.ids||[]).join(","),scope_host_ids:(selected.hostIds||[]).join(","),scope_selection_type:selected.selectionType||"agent"});
         const r=await fetch("/client/api/observations/traffic?"+query,{cache:"no-store",signal});
@@ -2474,8 +2835,32 @@
         const buckets=data?.buckets||[],max=Math.max(1,...buckets.map(b=>b.requests));
         byId("desk-scoped-chart").replaceChildren(...buckets.map(b=>{const bar=text("span",null,"desk-sample");bar.style.height=(100*b.requests/max)+"%";bar.title=time(b.start)+" · "+b.requests+" received";return bar;}));
       }
+    } catch (error) {
+      if (error.name !== "AbortError" && generation === requestGeneration) byId("desk-scoped-traffic").textContent = "Traffic unavailable for this scope.";
+    }
+  }
+  async function loadHistory() {
+    if(!byId("desk-history")||viewName!=="overview")return;
+    const generation=++requestGeneration, selected=focus();
+    historyController?.abort();historyController=new AbortController();
+    try{
+      const signal=historyController.signal;
+      void loadScopedTraffic(selected,generation,signal);
       const plans=await resources(["agent","launcher"].includes(selected.kind)?"receipts,agents,hosts":"receipts",selected,"",12,signal);
       if(generation!==requestGeneration)return;
+      if (restartPanel && selected.kind === "agent") {
+        scopedProcessReport = plans.agents?.items?.find(a => a.agent_id === selected.id) || null;
+        if (scopedProcessReport) updateAppControl(scopedProcessReport,scopedProcessReport.launcher_host_id);
+      }
+      if (restartPanel && selected.kind === "agent" && !restarts.has(selected.id)) {
+        const recent = plans.receipts?.items?.find(r => r.agent_id === selected.id && r.command === "restart-app" &&
+          Date.now()/1000 - Number(r.issued_at) < 180 && ["queued","acknowledged","completed"].includes(r.status));
+        if (recent) {
+          const op={id:recent.command_id,agent:recent.agent_id,host:recent.launcher_host_id,service:recent.service,
+            deadline:Number(recent.issued_at)*1000+180000,pending:true,message:"Checking the application restart receipt…"};
+          restarts.set(op.agent,op);showRestartState(op);void followAppRestart(op);
+        }
+      }
       if(selected.kind==="launcher"){
         const server=plans.hosts?.items?.find(h=>h.host_id===selected.id);
         renderAttention([[server?.name||selected.label,server ? "Last launcher sync: "+time(server.last_sync)+" · "+(plans.agents?.page?.total??plans.agents?.items?.length??0)+" assigned workloads" : "No current host observation.","capacity-audit"]]);
@@ -2485,7 +2870,9 @@
         const agent=plans.agents?.items?.find(a=>a.agent_id===selected.id);
         const host=plans.hosts?.items?.find(h=>h.host_id===agent?.launcher_host_id);
         const evidence=agent?window.ivWorkloadRuntimeEvidence?.(agent,host):null;
-        renderAttention([[evidence?.label||"Workload unavailable",evidence?.detail||"The selected workload was not returned.","process-supervisor"]]);
+        const recommended = issueRows(reportedIssues.filter(row => row.agent_id === selected.id))[0];
+        renderAttention([[evidence?.label||"Workload unavailable",evidence?.detail||"The selected workload was not returned.",
+          recommended?.[2] || "process-supervisor", recommended?.[3]]]);
         const wire=byId("desk-wire-nodes");
         wire.replaceChildren(...[[host?.name||agent?.launcher_host_id||"Unassigned server",host?"Last sync "+time(host.last_sync):"Host report unavailable"],["Workload agent",evidence?.connected?"Reporting":"No current heartbeat"],[agent?.name||selected.label,evidence?.label||"Health unconfirmed"]].map(([name,detail])=>{
           const node=text("div",null,"desk-wire-node");node.append(text("strong",name),text("small",detail));return node;
@@ -2525,7 +2912,11 @@
     }catch(error){if(error.name!=="AbortError"&&generation===requestGeneration){lastHistory="";byId("desk-history").textContent="Operation history is unavailable.";}}
   }
   let historyAt=0;
-  function observations(status,ops) {lastStatus=status;lastOperations=ops;updateHome();if(viewName==="overview" && Date.now()-historyAt>20000){historyAt=Date.now();loadHistory();}}
+  function observations(status,ops) {
+    lastStatus=status;lastOperations=ops;
+    updateHome();
+    if(viewName==="overview" && Date.now()-historyAt>20000){historyAt=Date.now();loadHistory();}
+  }
   async function search(query) {
     const box=byId("desk-matches");if(!box)return;
     const generation=++searchSequence;searchController?.abort();entries=[];
@@ -2600,6 +2991,7 @@
   }
   window.addEventListener("DOMContentLoaded",()=>restoreHistoryScope(history.state,false));
   window.addEventListener("iv:fleet-scope-change",()=>{
+    updateOutputShortcut();
     const scope=focus(),url=new URL(location.href);if(["agent","launcher"].includes(scope.kind)){
       url.searchParams.set("focus",scope.kind);url.searchParams.set("target",scope.id);
       if(scope.hostId)url.searchParams.set("host",scope.hostId);else url.searchParams.delete("host");
@@ -2626,7 +3018,7 @@
       button.disabled=!allowed;bar.append(button);
     }
   }
-  window.ivDesk=Object.freeze({viewChanged,initialView,observations,time,openScope,loadHistory,logBounds,sourceParams,sourcePage});
+  window.ivDesk=Object.freeze({viewChanged,initialView,observations,statusSnapshot,time,openScope,openRecommendations,setIssues,reviewServiceRestart,loadHistory,logBounds,sourceParams,sourcePage});
 })();
 
 (function startupSequence(){
