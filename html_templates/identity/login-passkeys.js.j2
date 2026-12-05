@@ -65,6 +65,15 @@ document.getElementById('btn-init').addEventListener('click', async event => {
   button.textContent = 'Waiting for your passkey…';
   try {
     const username = document.getElementById('input-username').value.trim();
+    if (username && !pendingVerificationCredential) {
+      const check = await apiCall('/client/auth/login-email/start', { username });
+      if (check?.status !== 'check_email' || !/^[0-9a-f]{32}$/.test(check.request_id || ''))
+        throw new Error(check?.error || 'The email check could not be started.');
+      currentUsername = username;
+      activeLoginEmailRequest = check.request_id;
+      switchStep('step-email', 45);
+      return;
+    }
     const result = await passkeys.login(username, pendingVerificationCredential);
     const destination = new URL(result.redirect || '/client/workspaces', location.origin);
     if (destination.origin !== location.origin) throw new Error('Unexpected sign-in destination.');
@@ -97,9 +106,25 @@ document.getElementById('btn-demo-login').addEventListener('click', async event 
 document.getElementById('btn-verify-email').addEventListener('click', async event => {
   const button = event.currentTarget;
   const code = document.getElementById('input-email-code').value.trim();
-  if (!code) return showError('Enter the contact verification code from your signup email.');
+  if (!code && !loginEmailVerified) return showError('Enter the verification code from your email.');
   button.disabled = true;
   try {
+    if (activeLoginEmailRequest || loginEmailVerified) {
+      if (!loginEmailVerified) {
+        const verified = await apiCall('/client/auth/login-email/verify', {
+          username: currentUsername, request_id: activeLoginEmailRequest, code });
+        if (verified?.status !== 'ready')
+          throw new Error(verified?.error || 'The sign-in code could not be verified.');
+        activeLoginEmailRequest = '';
+        loginEmailVerified = true;
+        document.getElementById('input-email-code').value = '';
+      }
+      const result = await passkeys.login(currentUsername);
+      const destination = new URL(result.redirect || '/client/workspaces', location.origin);
+      if (destination.origin !== location.origin) throw new Error('Unexpected sign-in destination.');
+      window.location.replace(requestedApproval ? signinDestination : destination.href);
+      return;
+    }
     const result = await apiCall('/client/auth/verify-email', { username: currentUsername, code, signup_token: currentSignupToken });
     if (result?.status !== 'setup_passkey') throw new Error(result?.error || 'Contact verification could not be completed.');
     currentUsername = result.username;

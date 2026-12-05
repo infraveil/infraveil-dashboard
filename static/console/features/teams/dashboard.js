@@ -147,7 +147,7 @@
     const result=await post('billing/cancel-checkout',body);await refresh();message(result.message);
   }));
   $('billing-portal').addEventListener('click',event=>action(event.currentTarget,async()=>{
-    const result=await request('/client/api/billing/portal-session',{method:'POST',body:{return_path:'/dashboard?workspace='+encodeURIComponent(ivWorkspace.id)},protectedAction:true});
+    const result=await request('/client/api/billing/portal-session',{method:'POST',body:{},protectedAction:true});
     const url=new URL(result.url);if(url.protocol!=='https:'||url.hostname!=='billing.stripe.com')throw new Error('Unexpected billing destination.');location.assign(url.href);
   }));
   $('demo-role').addEventListener('change',event=>action(event.currentTarget,async()=>{await request('/client/api/teams/demo',{method:'POST',body:{role:event.currentTarget.value}});location.reload();}));
