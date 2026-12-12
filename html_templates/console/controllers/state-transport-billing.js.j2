@@ -273,6 +273,37 @@
           }
           if (changed) window.dispatchEvent(new Event("infraveil:access-paused"));
         }
+        // A tab change can fan out into several reads while fleet polling is
+        // still in flight. Reserve room for operator actions and passkey prompts.
+        const dashboardReadQueue = [];
+        let dashboardBusyReads = 0;
+        function scheduleDashboardRead(run, signal) {
+          return new Promise((resolve, reject) => {
+            const cancel = () => {
+              const index = dashboardReadQueue.indexOf(start);
+              if (index >= 0) dashboardReadQueue.splice(index, 1);
+              reject(new DOMException("Read cancelled", "AbortError"));
+            };
+            const start = async () => {
+              signal?.removeEventListener("abort", cancel);
+              dashboardBusyReads++;
+              try {
+                resolve(await run());
+              } catch (error) {
+                reject(error);
+              } finally {
+                dashboardBusyReads--;
+                dashboardReadQueue.shift()?.();
+              }
+            };
+            if (signal?.aborted) cancel();
+            else if (dashboardBusyReads < 3) start();
+            else {
+              dashboardReadQueue.push(start);
+              signal?.addEventListener("abort", cancel, { once:true });
+            }
+          });
+        }
         function dashboardFetch(input, init = {}) {
           const raw = typeof input === "string" ? input : input?.url || "";
           const url = new URL(raw, window.location.href);
@@ -291,7 +322,31 @@
               pauseDashboardForAccess(response.status);
             return response;
           };
-          if (!passive) return __nativeFetch(input, init).then(observe);
+          const event = method === "POST" && url.pathname === "/client/api/telemetry";
+          if (method !== "GET" && !event) return __nativeFetch(input, init).then(observe);
+          const send = (signal, received) => scheduleDashboardRead(async () => {
+            const check = () => {
+              if (signal?.aborted || dashboardAccess.epoch !== epoch || window.ivWorkspace?.stale)
+                throw new DOMException("The workspace changed before this request", "AbortError");
+            };
+            check();
+            const options = signal ? { ...init, signal } : init;
+            let response = await __nativeFetch(input, options);
+            // A single retry for display-only reads. Never repeat an action,
+            // a telemetry submission, a final tour check or a permission denial.
+            if (method === "GET" && [502, 503, 504].includes(response.status) &&
+                ["/client/api/fleet/resources", "/client/api/teams/transfers"].includes(url.pathname) &&
+                !url.searchParams.has("evaluation_read") && !response.headers?.has?.("Retry-After") &&
+                !response.headers?.has?.("X-Infraveil-Workspace-Error")) {
+              await new Promise(resolve => setTimeout(resolve, 350));
+              check();
+              response = await __nativeFetch(input, options);
+            }
+            // The pause handler must not abort the response that caused the lock.
+            received?.();
+            return observe(response);
+          }, signal);
+          if (!passive) return send(init.signal || input?.signal);
           // Dedupe only concurrent background GETs, never actions or different scopes.
           url.searchParams.delete("_ts");
           url.searchParams.delete("_");
@@ -301,14 +356,10 @@
           if (existing) return waitForDashboardRead(existing, init.signal || input?.signal);
           const controller = new AbortController();
           const entry = { controller, promise: null, readers: 0 };
-          entry.promise = Promise.resolve().then(() => __nativeFetch(input, { ...init, signal: controller.signal }))
-            .then((response) => {
-              // Do not abort the body of the response that caused the lock.
-              if (dashboardAccess.requests.get(key) === entry) dashboardAccess.requests.delete(key);
-              return observe(response);
-            }).finally(() => {
-              if (dashboardAccess.requests.get(key) === entry) dashboardAccess.requests.delete(key);
-            });
+          const forget = () => {
+            if (dashboardAccess.requests.get(key) === entry) dashboardAccess.requests.delete(key);
+          };
+          entry.promise = Promise.resolve().then(() => send(controller.signal, forget)).finally(forget);
           dashboardAccess.requests.set(key, entry);
           return waitForDashboardRead(entry, init.signal || input?.signal);
         }

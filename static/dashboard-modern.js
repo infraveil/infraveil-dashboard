@@ -1929,7 +1929,7 @@
     if (ivMcpBusy || ivMcpCopyBusy) return;
     if (!["codex", "claude", "cursor", "manual"].includes(document.getElementById("mcp-client")?.value) || !["windows", "posix"].includes(document.getElementById("mcp-platform")?.value)) { ivMcpMessage("Choose a supported client and computer before continuing."); return; }
     ivMcpAccessSummary(); ivMcpSetStage("permissions", true);
-    ivMcpMessage(ivMcpIsDesktopPreview() ? "This file has no authenticated workspace. Review the choices here; real access must be issued by the running application." : "Review permissions, then approve the new connection using your existing account factor.");
+    ivMcpMessage(ivMcpPreviewOnly() ? "Review the choices here. Open a signed-in workspace to issue access." : "Review permissions, then approve the new connection using your existing account factor.");
   };
   window.ivMcpBackStep = () => { if (!ivMcpBusy && !ivMcpCopyBusy) ivMcpSetStage("client", true); };
   window.ivMcpCheckConnection = async () => {
@@ -1972,8 +1972,8 @@
     const panel = document.getElementById("mcp-verification"); if (panel) panel.hidden = false;
   }
 
-  function ivMcpIsDesktopPreview() {
-    return window.APP_CONFIG?.asset_version === "desktop";
+  function ivMcpPreviewOnly() {
+    return window.APP_CONFIG?.asset_version === "desktop" || window.APP_CONFIG?.workspace_context?.synthetic === true;
   }
 
   function ivMcpClientLabel(client) {
@@ -1989,18 +1989,25 @@
   }
 
   function ivMcpRequireWorkspace() {
-    if (!ivMcpIsDesktopPreview()) return;
+    if (!ivMcpPreviewOnly()) return;
     ivMcpClearCommand();
-    const note = document.getElementById("mcp-preview-note"); if (note) note.hidden = false;
+    const note = document.getElementById("mcp-preview-note");
+    if (note) {
+      note.hidden = false;
+      if (window.APP_CONFIG?.workspace_context?.synthetic === true)
+        note.textContent = "This demo uses sample data. Open a signed-in workspace to connect an AI client.";
+    }
     const connections = document.getElementById("mcp-connections"); if (connections) connections.textContent = "Connect to your signed-in workspace to load real connections.";
     const tools = document.getElementById("mcp-tools"); if (tools) tools.textContent = "Connect to your workspace to load its tool catalogue.";
     ivMcpSetBusy(false);
-    ivMcpMessage("No workspace is connected. Setup and copying require an authenticated workspace.");
+    ivMcpMessage(window.APP_CONFIG?.workspace_context?.synthetic === true
+      ? "You can preview permissions here. This demo cannot create, copy or revoke MCP connections."
+      : "No workspace is connected. Setup and copying require an authenticated workspace.");
   }
 
   window.ivMcpOptionsChanged = () => {
     ivMcpAccessSummary();
-    if (ivMcpIsDesktopPreview()) return;
+    if (ivMcpPreviewOnly()) return;
     if (ivMcpSetupSnapshot || ivMcpSetupCommands) {
       ivMcpClearCommand();
       ivMcpMessage("Connection options changed. The previous prompt was cleared; inspect or revoke its unused connection before creating another.");
@@ -2013,7 +2020,7 @@
 
   function ivMcpSetBusy(busy) {
     ivMcpBusy = busy;
-    const preview = ivMcpIsDesktopPreview();
+    const preview = ivMcpPreviewOnly();
     const editingBlocked = busy || ivMcpCopyBusy || (!preview && !demoGuideCanNavigate());
     const blocked = preview || editingBlocked;
     const create = document.getElementById("mcp-create");
@@ -2057,7 +2064,7 @@
   }
 
   window.ivMcpChoosePlatform = () => {
-    if (ivMcpIsDesktopPreview()) return;
+    if (ivMcpPreviewOnly()) return;
     const platform = document.getElementById("mcp-platform")?.value;
     if (!ivMcpSetupCommands || !ivMcpSetupSnapshot) return;
     if (!demoGuideCanNavigate() || ivMcpCommandWorkspace !== String(window.APP_CONFIG?.client_id || "") || performance.now() >= ivMcpCommandExpires) { ivMcpClearCommand(); ivMcpMessage("Setup command expired or workspace access changed."); return; }
@@ -2071,7 +2078,7 @@
   };
 
   async function ivMcpRequest(path, body = undefined) {
-    if (ivMcpIsDesktopPreview()) throw new Error("Live MCP actions are unavailable in this Desktop preview.");
+    if (ivMcpPreviewOnly()) throw new Error("Live MCP actions are unavailable in this preview.");
     if (!demoGuideCanNavigate()) throw new Error("Resolve workspace access before managing MCP connections.");
     const epoch = ivMcpContextEpoch, workspace = String(window.APP_CONFIG?.client_id || ""), started = performance.now();
     if (!workspace) throw new Error("Workspace identity is unavailable. Reload before managing MCP connections.");
@@ -2102,7 +2109,7 @@
   }
 
   function ivMcpRender(data) {
-    if (ivMcpIsDesktopPreview()) { ivMcpRequireWorkspace(); return; }
+    if (ivMcpPreviewOnly()) { ivMcpRequireWorkspace(); return; }
     const container = document.getElementById("mcp-connections"), tools = document.getElementById("mcp-tools");
     if (!container || !tools) return;
     ivMcpLiveDemo = data.capabilities?.live_demo === true;
@@ -2142,7 +2149,7 @@
   }
 
   window.ivMcpRefresh = (force = false) => {
-    if (ivMcpIsDesktopPreview()) { ivMcpRequireWorkspace(); return Promise.resolve(false); }
+    if (ivMcpPreviewOnly()) { ivMcpRequireWorkspace(); return Promise.resolve(false); }
     if (ivMcpRefreshPromise) return force ? ivMcpRefreshPromise.then(() => window.ivMcpRefresh()) : ivMcpRefreshPromise;
     if (!demoGuideCanNavigate()) { ivMcpMessage("MCP controls are paused until workspace access is restored."); return Promise.resolve(false); }
     const epoch = ivMcpContextEpoch, revision = ivMcpMetadataRevision;
@@ -2155,7 +2162,7 @@
   };
 
   window.ivMcpCreateConnection = () => {
-    if (ivMcpIsDesktopPreview()) { ivMcpRequireWorkspace(); return; }
+    if (ivMcpPreviewOnly()) { ivMcpRequireWorkspace(); return; }
     const actionMode = document.getElementById("mcp-action-mode")?.value || "confirm";
     const allowAutomatic = document.getElementById("mcp-auto-consent")?.checked === true;
     if (actionMode === "automatic" && !allowAutomatic) { ivMcpMessage("Confirm the automatic-execution permission before creating this connection."); return; }
@@ -2213,11 +2220,11 @@
 
   window.ivMcpCopySetup = async () => {
     if (ivMcpCopyBusy || ivMcpBusy) return false;
-    if (ivMcpIsDesktopPreview()) { ivMcpRequireWorkspace(); return false; }
+    if (ivMcpPreviewOnly()) { ivMcpRequireWorkspace(); return false; }
     if (!demoGuideCanNavigate() || ivMcpCommandWorkspace !== String(window.APP_CONFIG?.client_id || "") || !ivMcpSetupSnapshot || !ivMcpCommandExpires || performance.now() >= ivMcpCommandExpires) { ivMcpClearCommand(); ivMcpMessage("Setup prompt expired or workspace access changed."); return false; }
     const prompt = document.getElementById("mcp-setup-prompt"), command = document.getElementById("mcp-setup-command"); if (!prompt?.value || !command?.value) return false;
     const value = prompt.value, rawCommand = command?.value || "", epoch = ivMcpContextEpoch, commandEpoch = ivMcpCommandEpoch, workspace = String(window.APP_CONFIG?.client_id || "");
-    const current = () => epoch === ivMcpContextEpoch && commandEpoch === ivMcpCommandEpoch && !ivMcpIsDesktopPreview() && workspace === String(window.APP_CONFIG?.client_id || "") && demoGuideCanNavigate() && performance.now() < ivMcpCommandExpires && prompt.value === value && (command?.value || "") === rawCommand;
+    const current = () => epoch === ivMcpContextEpoch && commandEpoch === ivMcpCommandEpoch && !ivMcpPreviewOnly() && workspace === String(window.APP_CONFIG?.client_id || "") && demoGuideCanNavigate() && performance.now() < ivMcpCommandExpires && prompt.value === value && (command?.value || "") === rawCommand;
     ivMcpCopyBusy = true; ivMcpSetBusy(ivMcpBusy);
     let phase = "owner-check";
     try {
@@ -2244,7 +2251,7 @@
   };
 
   window.ivMcpRevoke = async (id, name) => {
-    if (ivMcpIsDesktopPreview()) { ivMcpMessage("Revocation is unavailable in this Desktop preview. Use your signed-in workspace."); return; }
+    if (ivMcpPreviewOnly()) { ivMcpMessage("Revocation is unavailable in this preview. Use your signed-in workspace."); return; }
     if (!id || ivMcpBusy || ivMcpCopyBusy || !demoGuideCanNavigate()) return;
     const epoch = ivMcpContextEpoch, workspace = String(window.APP_CONFIG?.client_id || "");
     if (!(await ivConfirm(`Revoke MCP access for ${name}? The client will lose this connection immediately.`, { confirmText: "Revoke", danger: true }))) return;
@@ -2265,7 +2272,7 @@
   window.addEventListener("infraveil:session-expired", ivMcpInvalidateContext);
   window.addEventListener("infraveil:access-resumed", () => { ivMcpSetBusy(false); ivMcpMessage("Workspace access restored. Previously displayed connections may be stale until the next refresh."); });
   window.addEventListener("pagehide", ivMcpInvalidateContext);
-  if (ivMcpIsDesktopPreview()) ivMcpRequireWorkspace();
+  if (ivMcpPreviewOnly()) ivMcpRequireWorkspace();
   ivMcpSetStage("start");
   ivMcpSetBusy(false);
 
