@@ -280,7 +280,10 @@
       : appearance === "light" || appearance === "dark" ? appearance
       : localStorage.getItem("infraveil-dashboard-theme") === "light" ? "light" : "dark";
     const basic = !stored || ["light","dark"].includes(stored.preset);
-    applyThemeConfig(appearance && basic ? presetTheme(fallback) : stored || presetTheme(fallback), { persist: false });
+    const initial = appearance && basic ? {
+      ...presetTheme(fallback), density: stored?.density, reduceMotion: stored?.reduceMotion,
+    } : stored || presetTheme(fallback);
+    applyThemeConfig(initial, { persist: false });
     if (activeThemeScope === "workspace") loadWorkspaceTheme(true);
   }
 
@@ -2491,6 +2494,7 @@
     if (op && (op.agent !== focus().id || restarts.get(op.agent) !== op)) return;
     const visible = !!op && focus().kind === "agent";
     restartState.hidden = !visible;
+    window.ivWorkspacePresentation?.restart(visible ? op : null);
     if (visible) {
       updateReviewText(restartState, op.message);
       restartState.dataset.pending = String(op.pending);
@@ -2524,30 +2528,48 @@
     while (op.pending && restarts.get(op.agent) === op && Date.now() < op.deadline && !window.ivDashboardAccess?.paused) {
       try {
         const records = await resources("receipts,agents",scope,"",24,AbortSignal.timeout(6000));
-        const receipt = records.receipts?.items?.find(r => r.command_id === op.id && r.agent_id === op.agent && r.launcher_host_id === op.host);
+        const receipt = records.receipts?.items?.find(r => r.command_id === op.id && r.agent_id === op.agent &&
+          r.launcher_host_id === op.host && r.command === "restart-app" && r.service === op.service);
         const agent = records.agents?.items?.find(a => a.agent_id === op.agent && a.launcher_host_id === op.host);
         const service = agent?.runtime_status?.services?.[op.service];
         if (receipt?.status === "failed" || receipt?.status === "cancelled") {
+          op.confirmed = 0;
           op.message = receipt.error || "Application restart cancelled. Check the current process."; op.pending = false;
         } else if (receipt?.status === "completed") {
-          const matched = service?.instance === receipt.replacement_instance && service?.alive === true;
+          const matched = typeof receipt.replacement_instance === "string" && !!receipt.replacement_instance &&
+            service?.instance === receipt.replacement_instance && service?.alive === true;
           const age = Date.now()/1000 - Number(agent?.runtime_status_at);
-          const fresh = matched && age >= -5 && age < 70;
-          const checked = fresh && service.health_check === "http" && service.healthy === true && service.health_observed_at > 0;
+          const fresh = matched && age >= -5 && age < 70 && agent?.status === "online" &&
+            !agent.operator_stopped && !agent.locked && !!agent.payload_hash &&
+            agent.runtime_status?.payload_hash === agent.payload_hash;
+          const checkAge = Date.now()/1000 - Number(service?.health_observed_at);
+          const checked = fresh && service.health_check === "http" && service.healthy === true &&
+            checkAge >= -5 && checkAge < 70 && Number(service.health_observed_at) >= Number(receipt.issued_at);
           const replacedAgain = service?.instance && service.instance !== receipt.replacement_instance && Number(agent?.runtime_status_at) > Number(receipt.completed_at);
+          op.confirmed = checked ? 3 : fresh ? 2 : 1;
           op.message = replacedAgain ? "Application restarted. A newer process has since been reported." :
             checked ? "Application restarted. Configured health check passed. Verify the original request." :
-            fresh && service.health_check === "process" ? "New application process is running. Verify the original request." :
+            fresh && service.health_check === "process" ? "New application process is running. No HTTP check is configured. Verify the original request." :
+            !fresh ? "Restart acknowledged. Waiting for a current report from the replacement process…" :
             "New process reported. Waiting for a fresh application health check…";
           op.pending = !(replacedAgain || checked || (fresh && service.health_check === "process"));
         } else if (receipt?.status === "acknowledged") {
+          op.confirmed = 1;
           op.message = "Restart offered to the agent. Waiting for the replacement process…";
         }
-      } catch (_) { op.message = "Waiting for a fresh restart receipt…"; }
+      } catch (_) {
+        op.confirmed = Math.min(1,op.confirmed || 0);
+        op.message = "Waiting for a fresh restart receipt…";
+      }
       showRestartState(op);
       if (op.pending) await new Promise(resolve => setTimeout(resolve, 1500));
     }
-    if (op.pending) { op.pending = false; op.message = "Confirmation unavailable. Check the process and the original request."; }
+    if (op.pending) {
+      op.pending = false;
+      op.confirmed = 0;
+      op.message = "Confirmation unavailable. Check the process and the original request.";
+      showRestartState(op);
+    }
     if (focus().id === op.agent) updateHome();
   }
   restartButton?.addEventListener("click", () => {
@@ -2589,6 +2611,7 @@
   function viewChanged(name) {
     if(!available(name))return;
     viewName=name;window.ivWorkspaceTour?.viewChanged(name);window.ivGatewayAssessment?.viewChanged(name);
+    window.ivWorkspacePresentation?.selectView(name);
     updateOutputShortcut();
     if(name==="editor"){
       const view=byId("view-editor");view.dataset.deskEditor="summary";
@@ -2723,6 +2746,7 @@
     updateReviewText(byId("review-healthy"), displayCount(summary?.healthy_services));
     updateReviewText(byId("review-unhealthy"), displayCount(summary?.reported_unhealthy_services ?? summary?.unhealthy_services));
     updateReviewText(byId("review-unknown"), displayCount(summary?.unconfirmed_services ?? summary?.unknown_services));
+    window.ivWorkspacePresentation?.snapshot(summary, quick?.total ?? summary?.services);
     const hosts = summary?.hosts, offline = summary?.offline_hosts;
     updateReviewText(byId("review-servers"), validCount(hosts) && validCount(offline) && offline <= hosts
       ? displayCount(hosts - offline) + " / " + displayCount(hosts) : "—");
@@ -2833,10 +2857,15 @@
         const data=r.ok?await r.json():null;if(generation!==requestGeneration)return;
         byId("desk-scoped-traffic").textContent=data?.available?data.requests+" received requests in the last 15 minutes for "+selected.label:"Traffic unavailable for this scope.";
         const buckets=data?.buckets||[],max=Math.max(1,...buckets.map(b=>b.requests));
+        window.ivWorkspacePresentation?.displayTraffic(byId("desk-scoped-chart"),data?.available ? buckets.map(b=>b.requests) : [],60);
         byId("desk-scoped-chart").replaceChildren(...buckets.map(b=>{const bar=text("span",null,"desk-sample");bar.style.height=(100*b.requests/max)+"%";bar.title=time(b.start)+" · "+b.requests+" received";return bar;}));
       }
     } catch (error) {
-      if (error.name !== "AbortError" && generation === requestGeneration) byId("desk-scoped-traffic").textContent = "Traffic unavailable for this scope.";
+      if (error.name !== "AbortError" && generation === requestGeneration) {
+        byId("desk-scoped-traffic").textContent = "Traffic unavailable for this scope.";
+        byId("desk-scoped-chart").replaceChildren();
+        window.ivWorkspacePresentation?.displayTraffic(byId("desk-scoped-chart"),[],60);
+      }
     }
   }
   async function loadHistory() {
@@ -3162,4 +3191,496 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
   previous.onclick=()=>{if(page>1){page--;search();}};next.onclick=()=>{if(page<pages){page++;search();}};
   field.addEventListener("input",()=>{page=1;request++;controller?.abort();results.replaceChildren();clearTimeout(timer);timer=setTimeout(search,180);});
   menu.addEventListener("toggle",()=>{if(menu.open)search();else{clearTimeout(timer);request++;controller?.abort();}});
+})();
+
+/* Northstar: enhance the existing authenticated routes, controls and keyed
+   content. All figures come from the current workspace's read models. */
+(function installWorkspacePresentation() {
+  "use strict";
+
+  const get = id => document.getElementById(id);
+  const query = selector => document.querySelector(selector);
+  const node = (tag, cls, label) => {
+    const result = document.createElement(tag);
+    if (cls) result.className = cls;
+    if (label != null) result.textContent = label;
+    return result;
+  };
+  const button = (label, cls, handler) => {
+    const control = node("button", cls, label);
+    control.type = "button";
+    control.addEventListener("click", handler);
+    return control;
+  };
+  const glyph = name => {
+    const holder = node("i", "ns-icon");
+    holder.setAttribute("data-lucide", name);
+    return holder;
+  };
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const canRead = view => get("view-" + view) && window.ivWorkspace?.canView(view)
+    && (view !== "api-reference" || window.APP_CONFIG?.demo_mode);
+  const allowed = key => window.ivWorkspace?.allowed(key);
+  const mayChange = () => !window.ivWorkspace?.stale && !window.ivDashboardAccess?.paused
+    && !window.APP_CONFIG?.demo_mode && !window.APP_CONFIG?.workspace_locked && !window.APP_CONFIG?.payment_required;
+  const reduce = () => document.documentElement.dataset.reducedMotion === "true" ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const page = get("dashboard-page-scroll");
+  if (!page || !document.body.matches('[data-console-experience="customer"],[data-console-experience="evaluation"]')) return;
+
+  // Secondary routes stay on the existing handlers. Grouping must never grant
+  // access, including when a billing-only member lacks the fleet overview.
+  const sections = [
+    ["Overview", "layout-grid", ["overview"]],
+    ["Workloads", "boxes", ["deployments","catalog","process-supervisor","runtime-evidence","cache-queue","editor"]],
+    ["Servers", "server", ["launcher","rollout","capacity-audit"]],
+    ["Incidents", "triangle-alert", ["incidents"]],
+    ["Releases", "git-branch", ["updates"], "Operations"],
+    ["Approvals", "shield-check", ["trust-receipts"]],
+    ["Protected VMs", "cuboid", ["protected-workloads"]],
+    ["Gateway", "network", ["gateway-routes","security","pipelines","pipeline-logs"]],
+    ["Logs", "square-terminal", ["app-logs","console","network","internal-network"], "Observe"],
+    ["Reliability", "activity", ["reliability","status-page"]],
+    ["Team", "users", ["teams"], "Workspace"],
+    ["Integrations", "blocks", ["integrations","remediation"]],
+    ["Settings", "settings", ["auth-settings","billing","usage","scale","export-data","settings"]],
+    ["Help & support", "circle-help", ["docs","api-reference","support","feedback"]]
+  ];
+  const labels = {
+    deployments:"Inventory", catalog:"Service catalog", "process-supervisor":"Processes",
+    "runtime-evidence":"Runtime controls", "cache-queue":"Cache & queue", editor:"Configuration",
+    launcher:"Inventory", rollout:"Placement", "capacity-audit":"Capacity",
+    "gateway-routes":"Routes", security:"Security policy", pipelines:"Pipeline builder",
+    "pipeline-logs":"Analytics", "app-logs":"Application output", console:"Agent logs",
+    network:"Gateway requests", "internal-network":"Control traffic", reliability:"Endpoint health",
+    "status-page":"Status page", integrations:"Event delivery", remediation:"MCP connections",
+    "auth-settings":"Account & access", billing:"Billing & usage",
+    "export-data":"Export data", docs:"Guides", "api-reference":"Starter API", support:"Support", feedback:"Feedback"
+  };
+  let activeView = "", currentSection, navigation, tabs, addMenu, addButton;
+  const go = view => {
+    if (canRead(view) && !window.ivWorkspace?.stale) window.switchView(view);
+  };
+  function buildRail() {
+    const sidebar = query(".dashboard-sidebar");
+    const host = sidebar?.querySelector(":scope > .flex-1");
+    if (!host || !window.ivWorkspace || !get("iv-sidebar-toggle")) return false;
+    const legacy = node("div","ns-legacy");
+    legacy.hidden = true;
+    const groups = document.createDocumentFragment();
+    const entries = new Map();
+    let pendingLabel = "";
+    for (const [name, icon, views, label] of sections) {
+      if (label) pendingLabel = label;
+      const target = views.find(canRead);
+      if (!target) continue;
+      if (pendingLabel) groups.append(node("div","ns-nav-label",pendingLabel));
+      pendingLabel = "";
+      const caption = target === "remediation" ? "MCP connections" : name;
+      const control = get("nav-" + target) || button("", "", () => go(target));
+      if (!control.id) control.id="nav-"+target;
+      const updateDot = control.querySelector("#nav-updates-dot");
+      control.className = "nav-item ns-destination";
+      control.dataset.section = name;
+      control.title = caption;
+      control.setAttribute("aria-label",caption);
+      control.replaceChildren(glyph(icon), node("span","ns-name",caption));
+      if (updateDot) control.append(updateDot);
+      groups.append(control);
+      for (const view of views) entries.set(view, {control,views,name});
+    }
+    if (!entries.size) return false;
+    legacy.append(...host.childNodes);
+    navigation = entries;
+    const destinations = node("nav","ns-rail");
+    destinations.setAttribute("aria-label","Workspace navigation");
+    destinations.append(groups);
+    host.replaceChildren(destinations,legacy);
+    host.classList.add("ns-scroll-nav");
+    const masthead = sidebar.firstElementChild;
+    masthead?.classList.add("ns-brand");
+    const logo = sidebar.querySelector(".iv-brand-wordmark");
+    if (logo) {
+      logo.width=120;
+      logo.height=24;
+    }
+    if (masthead) masthead.append(get("iv-sidebar-toggle"));
+    const originalTitle = get("page-title");
+    const workspace = node("a","ns-workspace");
+    workspace.href = window.APP_CONFIG?.workspace_context?.synthetic ? "/client/demos" : "/client/workspaces";
+    workspace.setAttribute("aria-label","Choose workspace");
+    workspace.append(glyph("layers"),node("span", "", window.APP_CONFIG?.business_name || "Workspace"),glyph("chevrons-up-down"));
+    originalTitle?.before(workspace);
+    const scope = get("iv-global-fleet-scope");
+    if (scope && canRead("overview")) {
+      workspace.after(scope);
+      scope.setAttribute("role","button");
+      scope.tabIndex=0;
+      scope.title="Open the fleet map to select a server or workload";
+      scope.addEventListener("click", openMap);
+      scope.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") {e.preventDefault();openMap();}
+      });
+    }
+    const search=query(".iv-command-button span");
+    if (search) search.textContent="Search or jump to…";
+    const strip=node("div","ns-page-heading");
+    tabs=node("nav","ns-tabs");
+    tabs.setAttribute("aria-label","Section views");
+    strip.append(node("h2","ns-current"),tabs);
+    page.prepend(strip);
+    return true;
+  }
+  function openMap(){
+    go("overview");
+    requestAnimationFrame(()=>{
+      get("operations-fleet-navigator")?.scrollIntoView({block:"start"});
+      get("iv-fleet-search")?.focus({preventScroll:true});
+    });
+  }
+  function selectView(view) {
+    if(!navigation || !canRead(view))return;
+    const section=navigation.get(view);
+    if(!section)return;
+    closeAdd(false);
+    const changed=activeView!==view;
+    activeView=view;
+    const home=view==="overview";
+    const heading=tabs.parentElement;
+    heading.hidden=home;
+    heading.firstElementChild.textContent=section.control.getAttribute("aria-label");
+    for(const item of document.querySelectorAll(".ns-destination")){
+      if(item===section.control)item.setAttribute("aria-current","page");
+      else item.removeAttribute("aria-current");
+    }
+    const list=section.views.filter(id=>labels[id] && canRead(id) && (id!=="editor"||id===view));
+    const identity=list.join(",");
+    if(identity!==currentSection){
+      currentSection=identity;
+      tabs.replaceChildren(...list.map(id=>{
+        const item=button(labels[id],"ns-tab",()=>go(id));
+        item.dataset.destination=id;
+        return item;
+      }));
+    }
+    tabs.hidden=list.length<2;
+    for(const item of tabs.children){
+      if(item.dataset.destination===view){
+        item.setAttribute("aria-current","page");
+        if(tabs.scrollWidth>tabs.clientWidth)tabs.scrollLeft=Math.max(0,item.offsetLeft-12);
+      } else item.removeAttribute("aria-current");
+    }
+    if(!changed)return;
+    const sectionNode=get("view-"+view);
+    if (view==="trust-receipts") {
+      const configure=sectionNode.querySelector('[data-iv-local-key="configure"]');
+      if(configure && configure.getAttribute("aria-selected")!=="true") configure.click();
+    }
+    if(!reduce() && sectionNode.animate) {
+      sectionNode.animate([{opacity:.55,transform:"translateY(5px)"},{opacity:1,transform:"none"}],
+        {duration:190,easing:"cubic-bezier(.2,.65,.3,1)"});
+    }
+  }
+  function closeAdd(restore){
+    if(!addMenu||addMenu.hidden)return;
+    addMenu.hidden=true;
+    addButton.setAttribute("aria-expanded","false");
+    if(restore)addButton.focus({preventScroll:true});
+  }
+  function positionAdd() {
+    if(!addMenu||addMenu.hidden)return;
+    const box=addButton.getBoundingClientRect();
+    const roomBelow=innerHeight-box.bottom-20;
+    const roomAbove=box.top-20;
+    const above=roomBelow<addMenu.scrollHeight && roomAbove>roomBelow;
+    if(box.bottom<=0||box.top>=innerHeight){closeAdd(false);return;}
+    addMenu.style.maxHeight=Math.max(50,above?roomAbove:roomBelow)+"px";
+    addMenu.style.top=(above?box.top-8-addMenu.offsetHeight:box.bottom+8)+"px";
+    addMenu.style.left=Math.max(12,Math.min(innerWidth-addMenu.offsetWidth-12,box.right-addMenu.offsetWidth))+"px";
+  }
+  function installAddMenu() {
+    const actions=query("#view-overview .review-header-actions");
+    if(!actions || !mayChange())return;
+    const add=document.createElement("div");
+    add.className="ns-add-wrap";
+    addButton=button("Add new","iv-button ns-add",()=>{
+      if(!mayChange())return;
+      if(!addMenu.hidden){closeAdd(true);return;}
+      window.ivCloseUserMenu?.();
+      document.querySelectorAll(".desk-row-menu[open]").forEach(el=>{el.open=false;});
+      addMenu.hidden=false;
+      addButton.setAttribute("aria-expanded","true");
+      positionAdd();
+      addMenu.firstElementChild?.focus({preventScroll:true});
+    });
+    addButton.prepend(glyph("plus"));
+    addButton.append(glyph("chevron-down"));
+    addButton.setAttribute("aria-haspopup","menu");
+    addButton.setAttribute("aria-expanded","false");
+    addButton.setAttribute("aria-controls","ns-add-menu");
+    addMenu=node("div","ns-add-menu");
+    addMenu.id="ns-add-menu";
+    addMenu.hidden=true;
+    addMenu.setAttribute("role","menu");
+    addMenu.setAttribute("aria-label","Add to workspace");
+    function entry(permission,view,label,detail,icon,run) {
+      if(!allowed(permission)||!canRead(view))return;
+      const option=button("","ns-create-entry",()=>{
+        closeAdd(true);
+        if(mayChange() && allowed(permission) && canRead(view))run();
+      });
+      option.setAttribute("role","menuitem");
+      const copy=node("span");
+      copy.append(node("strong",null,label),node("small",null,detail));
+      option.append(glyph(icon),copy);
+      addMenu.append(option);
+    }
+    const focusDestination=(view,selector)=>{
+      go(view);
+      requestAnimationFrame(()=>{
+        const control=get("view-"+view)?.querySelector(selector);
+        control?.scrollIntoView({block:"center"});
+        control?.focus({preventScroll:true});
+      });
+    };
+    entry("deployments.write","deployments","Add workload","Register an app in your fleet","boxes",()=>window.createAgentNode());
+    entry("fleet.manage","launcher","Add server","Register another Linux server","server",()=>focusDestination("launcher","#launcher-host-name,button[onclick='createLauncherHost()']"));
+    entry("release.manage","trust-receipts","Connect a server","Get setup for a registered server","terminal",()=>focusDestination("trust-receipts","#setup-target-server,#trust-console-download"));
+    entry("fleet.manage","reliability","Add monitor","Set up an HTTPS check","activity",()=>focusDestination("reliability","#reliability-add"));
+    if(!addMenu.childElementCount)return;
+    add.append(addButton);
+    actions.append(add);
+    document.body.append(addMenu);
+    addMenu.addEventListener("keydown",event=>{
+      const items=[...addMenu.children];
+      const index=items.indexOf(document.activeElement);
+      const targets={ArrowUp:(index-1+items.length)%items.length,ArrowDown:(index+1)%items.length,Home:0,End:items.length-1};
+      if(Object.hasOwn(targets,event.key)){
+        event.preventDefault();
+        items[targets[event.key]].focus();
+      }
+      if(event.key==="Escape"||event.key==="Tab"){
+        if(event.key==="Escape")event.preventDefault();
+        closeAdd(true);
+      }
+    });
+    const dismiss=event=>{if(!add.contains(event.target)&&!addMenu.contains(event.target))closeAdd(false);};
+    document.addEventListener("pointerdown",dismiss,true);
+    document.addEventListener("focusin",dismiss,true);
+    document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!addMenu.hidden)closeAdd(true);});
+    window.addEventListener("resize",positionAdd);
+    page.addEventListener("scroll",positionAdd,{passive:true});
+  }
+  function ratioMeter(id,part,total) {
+    const field=get(id);
+    if(!field)return;
+    const box=field.parentElement;
+    let meter=box.querySelector(".ns-ratio");
+    if(!meter){
+      meter=node("div","ns-ratio");
+      meter.setAttribute("aria-hidden","true");
+      meter.append(node("i"));
+      box.append(meter);
+    }
+    meter.hidden=!(count(part)&&count(total)&&total>0&&part<=total);
+    if(!meter.hidden){
+      const width=(100*part/total).toFixed(2)+"%";
+      if(meter.firstElementChild.style.width!==width)meter.firstElementChild.style.width=width;
+    }
+  }
+  function snapshot(summary,total) {
+    if(!summary)return;
+    const values=[summary.healthy_services,summary.reported_unhealthy_services??summary.unhealthy_services,
+      summary.unconfirmed_services??summary.unknown_services];
+    ["review-healthy","review-unhealthy","review-unknown"].forEach((id,i)=>ratioMeter(id,values[i],total));
+    const connected=count(summary.hosts)&&count(summary.offline_hosts)?summary.hosts-summary.offline_hosts:null;
+    ratioMeter("review-servers",connected,summary.hosts);
+    const countLabel=get("ns-total");
+    if(countLabel)countLabel.textContent=count(total)?total.toLocaleString():"";
+  }
+  function reportMeter(parent,phase,labels,key,blocked=false) {
+    if(!parent)return;
+    let meter=parent.querySelector(":scope > .ns-report");
+    if(!meter){
+      meter=node("div","ns-report");
+      for(const label of labels){
+        const cell=node("span");
+        cell.append(node("i"),node("span","",label));
+        meter.append(cell);
+      }
+      meter.setAttribute("role","img");
+      parent.append(meter);
+    }
+    const nextKey=String(key??"");
+    const changed=meter.dataset.subject!==nextKey;
+    meter.dataset.subject=nextKey;
+    const stage=Math.max(0,Math.min(labels.length,phase));
+    const caption=stage?labels.slice(0,stage).join(", "):"Awaiting a fresh report";
+    meter.setAttribute("aria-label",`${stage} of ${labels.length} confirmed. ${caption}`);
+    for(const [index,cell] of [...meter.children].entries()){
+      const reported=index<stage;
+      const state=reported?"confirmed":index===stage?(blocked?"blocked":"waiting"):"idle";
+      if(changed || cell.dataset.step!==state) {
+        cell.dataset.step=state;
+        if(reported&&!changed&&!reduce()&&cell.firstElementChild.animate){
+          cell.firstElementChild.animate([{transform:"scaleX(0)"},{transform:"scaleX(1)"}],{duration:320,easing:"ease-out"});
+        }
+      }
+    }
+  }
+  function restart(op) {
+    const host=get("review-restart-state");
+    if(!host)return;
+    let holder=get("ns-restart-report");
+    if(!holder) {
+      holder=node("div","ns-restart-report");
+      holder.id="ns-restart-report";
+      host.after(holder);
+    }
+    holder.hidden=!op;
+    if(!op)return;
+    reportMeter(holder,op.confirmed||0,["Agent accepted","New process","Health passed"],op.id,!op.pending);
+  }
+  function evaluation(phase,subject) {
+    const holder=get("ns-evaluation-report");
+    if(!holder)return;
+    reportMeter(holder,phase,["Server verified","Starter healthy","Request verified"],subject);
+  }
+  function densityPreview(){
+    const field=get("iv-theme-density");
+    if(!field || get("ns-density-preview"))return;
+    const sample=node("section","ns-density");
+    sample.id="ns-density-preview";
+    sample.setAttribute("aria-label","Table spacing preview");
+    sample.append(node("strong",null,"Table spacing preview"));
+    const rows=node("div","ns-density-rows");
+    for(let i=0;i<6;i++){
+      const row=node("span");
+      row.append(node("i"),node("i"),node("i"));
+      rows.append(row);
+    }
+    sample.append(rows,node("small","ns-comfort-copy","Comfortable · 4 rows in 240 px"),
+      node("small","ns-compact-copy","Compact · 6 rows in 240 px"),node("small","ns-touch-copy","Compact · 5 touch rows in 240 px"));
+    field.closest(".iv-theme-geometry")?.after(sample);
+  }
+  function displayTraffic(host,values,seconds) {
+    if(!host || !Array.isArray(values))return;
+    let figure=host.nextElementSibling;
+    if(!figure?.classList.contains("ns-plot")){
+      figure=node("div","ns-plot");
+      host.after(figure);
+    }
+    const valid=values.length>1 && values.every(value=>Number.isFinite(value)&&value>=0);
+    const peak=valid?Math.max(...values):0;
+    const key=JSON.stringify([values,seconds]);
+    if(figure.dataset.buckets===key)return;
+    const initial=figure.hidden||!figure.dataset.buckets;
+    figure.dataset.buckets=key;
+    figure.replaceChildren();
+    figure.hidden=!peak;
+    host.classList.toggle("ns-chart-source",!!peak);
+    if(!peak)return;
+    const svgNS="http://www.w3.org/2000/svg";
+    const svg=(tag,attributes={})=>{
+      const el=document.createElementNS(svgNS,tag);
+      for(const [key,value] of Object.entries(attributes))el.setAttribute(key,String(value));
+      return el;
+    };
+    const plot=svg("svg",{viewBox:"0 0 660 160",preserveAspectRatio:"none","aria-hidden":"true"});
+    const gradientId=host.id+"-fill";
+    const gradient=svg("linearGradient",{id:gradientId,x1:0,y1:0,x2:0,y2:1});
+    gradient.append(svg("stop",{offset:"0%","stop-color":"currentColor","stop-opacity":".42"}),svg("stop",{offset:"100%","stop-color":"currentColor","stop-opacity":".02"}));
+    const defs=svg("defs");
+    defs.append(gradient);
+    plot.append(defs);
+    const interval=peak<=4?1:Math.ceil(peak/4);
+    const upper=interval*4;
+    for(let j=0;j<=4;j++){
+      const label=node("span","ns-axis-value",((4-j)*interval).toLocaleString());
+      label.style.top=25*j+"%";
+      figure.append(label);
+      plot.append(svg("path",{d:"M0 "+40*j+" H660",stroke:"var(--table-border)","stroke-dasharray":"3 4","vector-effect":"non-scaling-stroke"}));
+    }
+    const points=values.map((n,i)=>[(660*i/(values.length-1)).toFixed(2),(160-n*160/upper).toFixed(2)]);
+    const d=points.map(([x,y],i)=>(i?"L":"M")+x+" "+y).join(" ");
+    plot.append(svg("path",{d:d+" L660 160 H0Z",fill:"url(#"+gradientId+")"}),
+      svg("path",{d,fill:"none",stroke:"currentColor","stroke-width":2.3,"vector-effect":"non-scaling-stroke","stroke-linejoin":"round"}));
+    figure.append(plot);
+    const caption="Gateway traffic, "+values.length+" intervals. Peak "+peak.toLocaleString()+" requests. Use the arrow keys to inspect each interval.";
+    figure.setAttribute("role","group");
+    figure.tabIndex=0;
+    figure.setAttribute("aria-label",caption);
+    const label=node("span","ns-readout");
+    label.hidden=true;
+    figure.append(label);
+    let selected=values.length-1;
+    const inspect=index=>{
+      const i=Math.max(0,Math.min(values.length-1,index));
+      selected=i;
+      const time=(values.length-i)*seconds;
+      label.textContent=values[i].toLocaleString()+" requests · "+(time>=60?Math.floor(time/60)+"m "+time%60+"s":time+"s")+" ago";
+      label.hidden=false;
+      label.style.left=Math.max(0,Math.min(figure.clientWidth-label.offsetWidth,figure.clientWidth*i/(values.length-1)-label.offsetWidth/2))+"px";
+      if(document.activeElement===figure)figure.setAttribute("aria-label",caption+" "+label.textContent);
+    };
+    figure.onpointermove=event=>{
+      const box=figure.getBoundingClientRect();
+      inspect(Math.round((event.clientX-box.left)/box.width*(values.length-1)));
+    };
+    figure.onpointerleave=()=>{label.hidden=true;};
+    figure.onfocus=()=>inspect(selected);
+    figure.onblur=()=>{label.hidden=true;};
+    figure.onkeydown=event=>{
+      const positions={ArrowLeft:selected-1,ArrowRight:selected+1,Home:0,End:values.length-1};
+      if(Object.hasOwn(positions,event.key)){event.preventDefault();inspect(positions[event.key]);}
+      if(event.key==="Escape")label.hidden=true;
+    };
+    if(initial&&!reduce()&&plot.animate)plot.animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0)"}],{duration:440,easing:"ease-out"});
+  }
+  function registered(id,name,kind="agent"){
+    if(!id || !name || !canRead("overview") || window.ivWorkspace.stale)return;
+    const target=get("view-overview");
+    get("ns-created")?.remove();
+    const notice=node("section","ns-created");
+    notice.id="ns-created";
+    notice.setAttribute("role","status");
+    const text=node("div");
+    text.append(node("strong",null,name),node("p",null,kind==="agent"?
+      "Registered in your fleet. Check its assignment and app report in Workloads.":
+      "Registered in your fleet. Select this server during setup and wait for its first report."));
+    notice.append(text,button(kind==="agent"?"Open workload":"Open server","iv-button",()=>{
+      window.ivDesk?.openScope(kind,id,name,kind==="launcher"?id:"",kind==="agent"?"overview":"launcher");
+    }),button("Dismiss","desk-link",()=>notice.remove()));
+    target.querySelector(".review-page-head")?.after(notice);
+    window.ivDesk?.openScope("fleet","","Entire fleet");
+  }
+  function install(){
+    if(!buildRail())return;
+    document.body.classList.add("iv-northstar");
+    const workloadTitle=get("review-workload-title");
+    if(workloadTitle){
+      const total=node("span","ns-total");
+      total.id="ns-total";
+      workloadTitle.append(total);
+    }
+    installAddMenu();
+    densityPreview();
+    const initial=query(".view-section.active")||query(".view-section:not(.hidden)");
+    if(initial)selectView(initial.id.replace(/^view-/,""));
+    const guide=query(".review-tour");
+    if(guide)guide.textContent="Tour";
+    window.lucide?.createIcons();
+  }
+  for(const event of ["infraveil:access-paused","infraveil:workspace-stale","infraveil:session-expired"]){
+    addEventListener(event,()=>{
+      closeAdd(false);
+      if(addButton)addButton.disabled=true;
+      restart(null);
+      evaluation(0,"");
+    });
+  }
+  addEventListener("infraveil:access-resumed",()=>{if(addButton)addButton.disabled=!mayChange();});
+  window.ivWorkspacePresentation=Object.freeze({selectView,snapshot,restart,evaluation,densityPreview,displayTraffic,registered});
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",install,{once:true});
+  else install();
 })();

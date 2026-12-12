@@ -834,7 +834,7 @@
                   p = document.getElementById("launcher-host-labels"),
                   m = document.getElementById("launcher-host-max-apis"),
                   g = document.getElementById("launcher-host-weight");
-                (showToast("Launcher host created.", "success"),
+                (showToast("Server registered. Connect it to receive reports.", "success"),
                   d && (d.value = ""),
                   u && (u.value = ""),
                   p && (p.value = ""),
@@ -842,6 +842,7 @@
                   g && (g.value = "100"),
                   await updateDashboardData(),
                   switchView("launcher"));
+                if (l.host_id) window.ivWorkspacePresentation?.registered(l.host_id, l.name || e, "launcher");
               } catch (e) {
                 showToast(
                   e.message || "Could not create launcher host.",

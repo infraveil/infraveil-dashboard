@@ -607,7 +607,12 @@
           else label = "App health unconfirmed";
           const healthDetail = stale || !connected || staleRuntime ? "Current app health is not confirmed by a fresh report." : !hasPayload ? "No current app payload is attached." : healthy ? "Every reported app service is alive and healthy; this is reported evidence, not an external uptime probe." : "Agent heartbeat alone does not confirm that an app service is running or healthy.";
           const recoveryDetail = runtime.recovery?.cause ? ` ${runtime.recovery.cause} · Attempts ${runtime.recovery.attempts ?? "unknown"}/${runtime.recovery.limit ?? "unknown"}. ${runtime.recovery.next_action || "Inspect Agent logs."}` : "";
-          return { label, color: healthy ? "emerald" : unhealthy || stale || !connected ? "red" : "amber", connected, healthy, stale, staleRuntime, explanation, ageText, detail: `${healthDetail} ${explanation} ${ageText}${recoveryDetail}` };
+          const currentAgent = connected && heartbeatAge !== null && !stale;
+          const currentApp = currentAgent && runtimeAge !== null && !staleRuntime && hasPayload &&
+            (!agent.payload_hash || runtime.payload_hash === agent.payload_hash);
+          const running = currentApp && services.length > 0 && services.every(service => service?.alive === true);
+          const reports = running && healthy ? 3 : running ? 2 : currentAgent ? 1 : 0;
+          return { label, reports, color: healthy ? "emerald" : unhealthy || stale || !connected ? "red" : "amber", connected, healthy, stale, staleRuntime, explanation, ageText, detail: `${healthDetail} ${explanation} ${ageText}${recoveryDetail}` };
         }
         window.ivWorkloadRuntimeEvidence = workloadRuntimeEvidence;
         function formatDashboardReportTime(value) {
@@ -716,6 +721,7 @@
                 status: e.status,
                 payload_hash: e.payload_hash || "",
                 evidence: evidence.detail,
+                reports: evidence.reports,
               })),
             );
             e.agents.forEach((e) => {
@@ -754,7 +760,11 @@
                         '<td data-col="Select"><input type="checkbox" class="infraveil-check" data-workload-select="' + id + '" aria-label="Select ' + name + '"' + (fleetSelectionState.selectedWorkloadIds.has(e.agent_id) ? ' checked' : '') + '></td>' +
                         '<td data-col="Workload"><button class="desk-name" data-row-action="inspect">' + name + '</button><small>' + escapeHtml(o) + '</small></td>' +
                         '<td data-col="Server">' + escapeHtml(hostLabel) + '</td>' +
-                        '<td data-col="Application health"><span>' + n + '</span><details><summary>Evidence</summary><p>' + escapeHtml(evidence.explanation) + '</p><p>' + escapeHtml(evidence.ageText) + '</p></details></td>' +
+                        '<td data-col="Application health"><span>' + n + '</span>' +
+                        '<span class="ns-startup" data-stage="' + evidence.reports + '" role="img" aria-label="' +
+                        ['Awaiting current agent report','Agent connected','Application processes running','Application health confirmed'][evidence.reports] +
+                        '"><i></i><i></i><i></i></span>' +
+                        '<details><summary>Evidence</summary><p>From left to right, the bars show a current agent report, running application processes and confirmed health.</p><p>' + escapeHtml(evidence.explanation) + '</p><p>' + escapeHtml(evidence.ageText) + '</p></details></td>' +
                         '<td data-col="Last report">' + escapeHtml(lastReport) + '</td>' +
                         '<td data-col="Actions"><details class="desk-row-menu"><summary aria-label="Actions for ' + name + '">Actions</summary>' +
                         '<div class="desk-row-action-list">' + button("logs", "Application output") + menu + '</div>' +

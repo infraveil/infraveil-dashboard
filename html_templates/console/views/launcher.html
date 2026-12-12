@@ -42,7 +42,10 @@
                   0 Hosts
                 </div>
 {% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('fleet-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
-                <button
+                <label class="ns-host-name" data-capability="fleet.manage">Server name
+                  <input id="launcher-host-name" type="text" maxlength="80" placeholder="e.g. prod-us-01" autocomplete="off" />
+                </label>
+                <button data-capability="fleet.manage"
                   onclick="createLauncherHost()"
                   class="btn-primary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
                 >

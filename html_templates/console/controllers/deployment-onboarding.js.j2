@@ -418,9 +418,10 @@
           window.lucide && lucide.createIcons();
         }
         document.addEventListener("DOMContentLoaded", () => {
+          const initialView = fallback => window.ivDesk?.initialView?.(fallback) ?? fallback;
           if(APP_STATE.workspace_context?.synthetic){
             buildAccountMenuPages();applyWorkspaceState();dismissDashboardLoader();
-            switchView(window.ivDesk.initialView(APP_STATE.workspace_context.experience==='teams'?'teams':window.ivWorkspace.defaultView()));
+            switchView(initialView(APP_STATE.workspace_context.experience==='teams'?'teams':window.ivWorkspace.defaultView()));
             return;
           }
           const n = document.getElementById("source-code-editor");
@@ -438,7 +439,7 @@
               (o.title =
                 "Validation is interactive in the demo; saving requires your own workspace.")),
             buildAccountMenuPages(),
-            switchView(window.ivDesk.initialView(window.ivWorkspace.defaultView())),
+            switchView(initialView(window.ivWorkspace.defaultView())),
             applyWorkspaceState(),
             setTimeout(maybeShowAccountOnboardingPrompt, 850),
             dismissDashboardLoader(), APP_STATE.demo_mode)

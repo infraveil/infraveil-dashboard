@@ -458,8 +458,16 @@
                 }
               });
         }
-        function createAgentNode() {
-          showActionPrompt("Provision New Agent Node", async (e) => {
+        async function createAgentNode() {
+          if (!window.ivWorkspace?.allowed("deployments.write") || window.ivWorkspace.stale) return;
+          if (APP_STATE.demo_mode) return showToast("Use a customer workspace to add workloads.", "info");
+          const name = (await window.ivPrompt("Choose a name for Fleet overview. Placement assigns an eligible server. You can attach an application after registration.", {
+            title: "Add workload", confirmText: "Review workload",
+          }))?.trim();
+          if (!name) return;
+          if (name.length > 80 || /[\x00-\x1F\x7F]/.test(name)) return showToast("Use a workload name up to 80 characters long.", "error");
+          if (window.ivWorkspace.stale || window.ivDashboardAccess?.paused) return;
+          showActionPrompt("Add workload", async (e) => {
             try {
               let t = await fetch("/client/api/agent/create", {
                 method: "POST",
@@ -468,14 +476,17 @@
                   "X-Infraveil-Approval": e,
                 },
                 body: JSON.stringify({
-                  name: "Node-" + Math.floor(1e3 * Math.random()),
+                  name,
                 }),
               });
               const n = await t.json().catch(() => ({}));
               if (!t.ok || !n.success)
                 throw new Error(n.error || "Passkey approval failed or access denied");
-              (showToast("Node Provisioned Successfully!", "info"),
-                await updateDashboardData());
+              showToast("Workload registered. Waiting for its first report.", "success");
+              await updateDashboardData();
+              if (n.agent_id && !window.ivWorkspace.stale) {
+                window.ivWorkspacePresentation?.registered(n.agent_id, name);
+              }
             } catch (e) {
               showToast(e.message, "error");
             }

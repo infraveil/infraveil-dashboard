@@ -3,6 +3,11 @@
     <div><h2 id="pw-title">Protected Workloads</h2><p class="pw-muted">Host-reported guests, their allowed network paths and containment requests.</p></div>
     <div class="pw-actions"><span class="pw-badge" id="pw-environment">Checking access</span><button type="button" class="pw-button" id="pw-refresh"><i data-lucide="refresh-cw" aria-hidden="true"></i>Refresh</button></div>
   </header>
+  <details class="ns-vm-guide">
+    <summary>How protected VMs work</summary>
+    <p>Each protected workload runs inside a guest with its own Linux kernel. KVM runs the guest on your server, QEMU provides the virtual hardware, and libvirt manages the VM.</p>
+    <p>The host owner approves the release, disk, resources and network peers. Quarantine cuts network access. Freeze also pauses execution. Restoration requires separate host approval under the original contract.</p>
+  </details>
   <p id="pw-message" class="pw-message" role="status" aria-live="polite"></p>
   <aside id="pw-demo-banner" class="pw-notice" hidden><i data-lucide="flask-conical" aria-hidden="true"></i><div><strong>Interactive simulation</strong><p>Try quarantine, freeze and a separate host-approval step. No real VM, server or payment is affected. <span id="pw-demo-id"></span></p></div><a href="/client/demos">Change demo</a></aside>
   <div id="pw-scope" class="pw-scope"><span id="pw-scope-label">Entire workspace</span><button type="button" id="pw-scope-clear" class="iv-button" hidden>Show all hosts</button></div>

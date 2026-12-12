@@ -114,3 +114,146 @@
   .teams-form > .teams-grid { grid-template-columns:minmax(0,1fr); }
 }
 @media(prefers-reduced-motion:reduce) { .teams-view *,.teams-entry * { scroll-behavior:auto!important; } }
+
+/* The chooser is the only entry page with four demo-start controls. */
+.teams-entry:has([data-demo-experience]) {
+  --chooser-line: var(--panel-border, #2b2d31);
+  --chooser-muted: var(--text-muted, #b7bcc3);
+  max-width: 1184px;
+  padding: clamp(36px, 5vw, 72px) clamp(20px, 4.5vw, 64px) clamp(48px, 6vw, 88px);
+}
+.teams-entry:has([data-demo-experience]) > header {
+  margin: 0 0 28px;
+}
+.teams-entry:has([data-demo-experience]) > header h1 {
+  margin: 0 0 8px;
+  font-size: clamp(34px, 4vw, 52px);
+  letter-spacing: -.045em;
+}
+.teams-entry:has([data-demo-experience]) > header p {
+  margin: 0;
+  color: var(--chooser-muted);
+}
+.teams-entry:has([data-demo-experience]) #teams-message:empty {
+  display: none;
+}
+.teams-grid:has([data-demo-experience]) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(24px, 3vw, 36px);
+}
+.teams-grid:has([data-demo-experience]) > .teams-card:first-child {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 24px;
+  align-items: center;
+  border-color: var(--chooser-line);
+  border-radius: 10px;
+  padding: 20px 24px;
+}
+.teams-grid:has([data-demo-experience]) > .teams-card:first-child h2 {
+  margin: 0;
+  font-size: 19px;
+}
+.teams-grid:has([data-demo-experience]) > .teams-card:first-child p {
+  grid-column: 1;
+  margin: 0;
+  max-width: 66ch;
+  color: var(--chooser-muted);
+}
+.teams-grid:has([data-demo-experience]) > .teams-card:first-child > a {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  justify-self: end;
+  color: var(--text-main);
+  background: var(--panel-bg, #08090b);
+  border-color: var(--input-border, #494b50);
+}
+.teams-card:has([data-demo-experience]) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.teams-card:has([data-demo-experience]) > .iv-pane-head,
+.teams-card:has([data-demo-experience]) > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.teams-card:has([data-demo-experience]) h2 {
+  margin: 0;
+  font-size: clamp(22px, 2.4vw, 28px);
+  letter-spacing: -.025em;
+}
+.teams-card:has([data-demo-experience]) > p {
+  max-width: 76ch;
+  color: var(--chooser-muted);
+}
+.teams-card:has([data-demo-experience]) > .teams-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  min-width: 0;
+  gap: 20px;
+  padding: clamp(18px, 2.4vw, 28px);
+  margin: 10px 0 0;
+  border: 1px solid var(--chooser-line);
+  border-radius: 12px;
+  background: var(--panel-bg, #090a0c);
+}
+.teams-card:has([data-demo-experience]) > .teams-row > strong {
+  font-size: 24px;
+  letter-spacing: -.03em;
+  line-height: 1.2;
+}
+.teams-card:has([data-demo-experience]) .iv-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.teams-card:has([data-demo-experience]) .teams-button {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 10px 14px;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: start;
+}
+.teams-card:has([data-demo-experience]) .teams-button:not([data-demo-protected]) {
+  background: #174eae;
+  border-color: #3369c2;
+  color: #fff;
+}
+.teams-card:has([data-demo-experience]) .teams-button:not([data-demo-protected]):hover {
+  background: #1d5bc7;
+}
+.teams-card:has([data-demo-experience]) > p:last-child {
+  margin-top: 8px;
+  font-size: 14px;
+}
+.teams-entry:has([data-demo-experience]) .teams-button:focus-visible {
+  outline: 2px solid var(--focus-color, #639aff);
+  outline-offset: 3px;
+}
+@media (max-width: 680px) {
+  .teams-card:has([data-demo-experience]),
+  .teams-grid:has([data-demo-experience]) > .teams-card:first-child {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .teams-grid:has([data-demo-experience]) > .teams-card:first-child {
+    padding: 18px;
+  }
+  .teams-grid:has([data-demo-experience]) > .teams-card:first-child > a {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 8px;
+  }
+  .teams-card:has([data-demo-experience]) > .teams-row {
+    gap: 14px;
+  }
+}

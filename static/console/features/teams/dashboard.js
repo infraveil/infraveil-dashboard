@@ -3,6 +3,30 @@
   const $=name=>document.getElementById('teams-'+name);
   let snapshot=null,cursor='',quote=null,inflight=null,pendingBilling=null,billingDirty=false,quoteGeneration=0,readConsent;
   const roleDrafts=new Map(),transferDrafts=new Map();
+  function showSeatImpact() {
+    const hint=$('seat-impact'), choice=$('invite-role');
+    if (!hint || !choice || !snapshot) return;
+    const needsSeat=['admin','operator'].includes(choice.value);
+    const free=snapshot.available_operators;
+    const known=Number.isSafeInteger(free)&&free>=0;
+    const full=known&&needsSeat&&free===0;
+    hint.textContent=full ? 'All operator seats are assigned or reserved. Revoke an invitation or choose a free role.' :
+      !needsSeat ? 'This role uses no operator seat.' :
+      known ? 'Reserves one seat for up to 48 hours. '+(free-1)+' will remain available.' :
+      'This invitation reserves one operator seat for up to 48 hours.';
+    hint.dataset.full=String(full);
+    const send=$('invite-form')?.querySelector('button[type="submit"]');
+    if (send) send.disabled=full || snapshot.demo || snapshot.experience!=='teams' || snapshot.entitlement_status!=='active' || !allowed('members.manage');
+  }
+  function drawOperatorSeats() {
+    const bar=$('seat-bar');
+    if (!bar) return;
+    const assigned=snapshot.assigned_operators, reserved=snapshot.reserved_operators, limit=snapshot.operator_capacity;
+    bar.hidden=![assigned,reserved,limit].every(n=>Number.isSafeInteger(n)&&n>=0) || !limit;
+    if (bar.hidden) return;
+    bar.firstElementChild.style.width=Math.min(100,100*assigned/limit)+'%';
+    bar.lastElementChild.style.width=Math.max(0,100*Math.min(reserved,limit-assigned)/limit)+'%';
+  }
   const allowed=cap=>root.ivWorkspace.allowed(cap);
   const post=(path,body)=>request('/client/api/teams/'+path,{method:'POST',body,protectedAction:true});
   const money=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
@@ -79,7 +103,8 @@
       billingForm.elements.operators.min=snapshot.experience==='teams'?3:1;
       billingForm.elements.extra_servers.value=snapshot.extra_servers||0;billingForm.elements.extra_workloads.value=snapshot.extra_workloads||0;
     }
-    $('invite-form').querySelector('button').disabled=snapshot.demo||snapshot.experience!=='teams'||snapshot.entitlement_status!=='active';
+    drawOperatorSeats();
+    showSeatImpact();
     $('capacity-form').hidden=!allowed('billing.purchase')||snapshot.demo;
     $('billing-portal').disabled=snapshot.demo;
     if(allowed('billing.read')){
@@ -104,9 +129,23 @@
   }
   function refresh(){if(inflight)return inflight;document.getElementById('view-teams').setAttribute('aria-busy','true');inflight=doRefresh().catch(error=>message(error.message,true)).finally(()=>{inflight=null;document.getElementById('view-teams').setAttribute('aria-busy','false');});return inflight;}
   $('refresh').addEventListener('click',event=>action(event.currentTarget,refresh));
+  $('invite-role').addEventListener('change',showSeatImpact);
   $('more').addEventListener('click',event=>action(event.currentTarget,()=>loadMembers(true)));
   $('invite-form').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;
-    action(form.querySelector('button'),async()=>{const result=await post('invitations',{email:form.elements.email.value,role:form.elements.role.value});form.elements.email.value='';await refresh();message('Invitation queued for '+result.email+'. Delivery is not yet confirmed. No charge was created.');});});
+    const send=form.querySelector('button[type="submit"]');
+    if (send.disabled || !snapshot || snapshot.demo || !allowed('members.manage')) return;
+    const values={email:form.elements.email.value,role:form.elements.role.value};
+    form.elements.role.disabled=true;
+    action(send,async()=>{
+      const result=await post('invitations',values);
+      if (form.elements.email.value===values.email) form.elements.email.value='';
+      await refresh();
+      message('Invitation queued for '+result.email+'. Delivery is not yet confirmed. No charge was created.');
+    }).finally(()=>{
+      form.elements.role.disabled=false;
+      showSeatImpact();
+    });
+  });
   $('leave').addEventListener('click',()=>{$('leave-confirm').hidden=!$('leave-confirm').hidden;});
   $('leave-apply').addEventListener('click',event=>action(event.currentTarget,async()=>{await post('leave',{revision:snapshot.membership_revision});location.assign('/client/workspaces');}));
   $('capacity-form').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;

@@ -804,3 +804,437 @@
   window.InfraveilUI = window.InfraveilUI || {};
   window.InfraveilUI.fleetNavigator = { createController };
 })();
+
+/* Select a server for setup. The authenticated Trust Console owns command issuance and copying. */
+(() => {
+  "use strict";
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+  function mount() {
+    const view = document.getElementById("view-trust-receipts");
+    const generate = document.getElementById("trust-console-download");
+    const status = document.getElementById("trust-console-download-status");
+    const consoleUI = window.ivTrustConsole;
+    if (!view || !generate || !status || !consoleUI || document.getElementById("setup-target-server")) return;
+
+    const group = document.createElement("div");
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    label.htmlFor = select.id = "setup-target-server";
+    label.textContent = "Linux server";
+    label.className = "block mb-2 text-sm font-semibold";
+    select.className = "ink-input w-full rounded-lg px-3 py-3 text-sm";
+    select.setAttribute("aria-describedby", status.id);
+    status.tabIndex = -1;
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "btn-secondary mt-2 px-3 py-2 rounded-lg text-sm";
+    next.hidden = true;
+    group.append(label, select, next);
+    const prerequisite = document.createElement("details");
+    prerequisite.className = "iv-technical-details mt-2";
+    const connected = window.APP_CONFIG?.demo_mode === true && !window.ivWorkspace?.context?.synthetic;
+    prerequisite.open = connected;
+    const prerequisiteTitle = document.createElement("summary");
+    prerequisiteTitle.textContent = "Prepare a fresh Ubuntu or Debian server";
+    const reason = document.createElement("p");
+    reason.textContent = connected ? "The launcher needs Python’s venv package. The starter API also needs Node.js. Run this in the server terminal before getting a setup command." : "The launcher needs Python’s venv package. Run this in the server terminal if it is missing.";
+    function copyExample(code, text) {
+      const button = document.createElement("button");
+      button.type = "button"; button.className = "iv-button"; button.textContent = text;
+      code.tabIndex = 0;
+      button.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(code.textContent); button.textContent = "Copied"; }
+        catch { code.focus(); const range = document.createRange(); range.selectNodeContents(code); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); button.textContent = "Command selected — copy it"; }
+      });
+      return button;
+    }
+    const packageCommand = document.createElement("code");
+    packageCommand.textContent = "sudo apt-get update && sudo apt-get install python3-venv" + (connected ? " nodejs" : "");
+    const packageLine = document.createElement("p");
+    packageLine.append(packageCommand);
+    prerequisite.append(prerequisiteTitle, reason, packageLine, copyExample(packageCommand, "Copy prerequisite command"));
+    {
+      const recovery = document.createElement("details");
+      const heading = document.createElement("summary");
+      heading.textContent = "A previous attempt says “No module named pip”";
+      const instructions = document.createElement("p");
+      instructions.textContent = "If the December 5 installer stopped before enrollment, install python3-venv first. Run this as your normal user in the same directory as the failed setup, then get a fresh command.";
+      const pre = document.createElement("pre"), code = document.createElement("code");
+      pre.style.whiteSpace = "pre-wrap"; pre.style.overflowWrap = "anywhere";
+      // The serving .5 console uses this dependency-lock directory. Newer consoles repair pip during setup.
+      code.textContent = [
+        "v=./infraveil-control/.venv-171b83ff7c031edcc5358a46",
+        'if [ "$(id -u)" != 0 ] && [ -O "$v" ] && [ ! -L "$v" ] &&',
+        '   [ -f "$v/pyvenv.cfg" ] && [ ! -e "$v/.infraveil-runtime.json" ] &&',
+        '   [ -O "$v/bin/python" ] && [ ! -L "$v/bin/python" ]; then',
+        '  "$v/bin/python" -I -m ensurepip --default-pip',
+        "fi"
+      ].join("\n");
+      pre.append(code); recovery.append(heading, instructions, pre, copyExample(code, "Copy repair command")); prerequisite.append(recovery);
+    }
+    if (!window.ivWorkspace?.context?.synthetic) group.append(prerequisite);
+    generate.before(group);
+    // The request itself can disable the button independently while it is in flight.
+    const fieldset = document.createElement("fieldset");
+    generate.before(fieldset);
+    fieldset.append(generate);
+    const issuedCommand = document.getElementById("trust-console-command");
+    if (issuedCommand) {
+      const labelCommand = () => {
+        if (!generate.disabled) generate.textContent = issuedCommand.textContent ? "Get a fresh setup command" : "Get setup command";
+      };
+      new MutationObserver(labelCommand).observe(issuedCommand, {childList:true});
+      new MutationObserver(labelCommand).observe(generate, {attributes:true, attributeFilter:["disabled"]});
+      generate.addEventListener("click", () => {
+        if (!fieldset.disabled && !generate.disabled && issuedCommand.textContent) consoleUI.clear();
+      }, true);
+    }
+
+    const hosts = new Map();
+    let chosen = "", page = 0, pages = 0, total = 0, loading = null, failed = false, gone = false, shown = false;
+    const originalCommand = consoleUI.command;
+    const workspace = () => window.ivWorkspace;
+    const active = () => view.classList.contains("active");
+    const openView = name => () => window.switchView(name);
+    const reload = () => location.reload();
+    const login = () => location.assign("/client/login");
+
+    function accessProblem() {
+      const scope = workspace(), state = window.APP_STATE || {}, access = window.ivDashboardAccess || {};
+      if (gone || access.status === 401) return ["Your session expired. Sign in again to connect this server.", "Sign in", login];
+      if (!scope?.id || scope.id !== window.APP_CONFIG?.client_id || scope.stale)
+        return ["Refresh this workspace to load your current server permissions.", "Refresh workspace", reload];
+      if (scope.context?.synthetic) return ["This preview uses sample servers. Open the connected evaluation to set up a Linux server you control.",
+        "Open connected evaluation", () => location.assign("/demo?tour=production")];
+      if (state.payment_required || access.status === 402) return scope.canView("billing")
+        ? ["Billing needs attention before you can connect a server.", "Open Billing", openView("billing")]
+        : ["Ask your workspace billing contact to review Billing before connecting a server."];
+      if (state.workspace_locked || access.status === 423) return scope.canView("support")
+        ? ["This workspace is locked. Contact Support to restore access.", "Open Support", openView("support")]
+        : ["This workspace is locked. Ask your workspace owner to review access."];
+      if (access.paused) return ["Workspace requests are paused. Refresh this workspace to reconnect.", "Refresh workspace", reload];
+      if (!scope.allowed("release.manage")) return ["Your role cannot create setup commands. Ask your workspace owner to connect this server or update your role."];
+      return null;
+    }
+
+    function scopeTarget() {
+      const scope = window.getFleetScope?.();
+      if (scope?.kind === "launcher") return String(scope.id || "");
+      if (scope?.kind === "selection" && scope.selectionType === "launcher" && scope.ids?.length === 1) return String(scope.ids[0]);
+      if (!scope && typeof fleetSelectionState !== "undefined") return String(fleetSelectionState.launcherUserPinnedHostId || "");
+      return "";
+    }
+
+    function message() {
+      const problem = accessProblem();
+      if (problem) return problem;
+      if (loading) return ["Loading servers for this workspace…"];
+      if (failed) return ["The server list could not be loaded. Try loading it again.", "Reload servers", () => load(1)];
+      if (!page) return ["Loading servers for this workspace…"];
+      if (!hosts.size) return ["Open Servers and choose Add Server to create your first server slot.", "Open Servers", openView("launcher")];
+      if (!hosts.has(chosen)) return [chosen ? "That server is no longer available here. Choose another Linux server above." : "Choose the Linux server you want to connect from the list above."];
+      const host = hosts.get(chosen);
+      if (host.revoked || host.locked) return ["Setup is unavailable for this server. Choose another server or review its status in Servers.", "Open Servers", openView("launcher")];
+      return null;
+    }
+
+    function render(targetChanged = false) {
+      const reason = message(), blocked = !!reason;
+      fieldset.disabled = blocked;
+      select.disabled = !!accessProblem() || !hosts.size || !!loading || failed;
+      const action = reason?.[1] ? reason : !accessProblem() && page < pages && !loading && !failed ? ["", "Show more servers", () => load(page + 1)] : null;
+      next.hidden = !action;
+      next.textContent = action?.[1] || "";
+      next.onclick = action?.[2] || null;
+      if (blocked) status.textContent = reason[0];
+      else if (!document.getElementById("trust-console-command")?.textContent && (!generate.disabled || targetChanged)) {
+        status.textContent = "Get the command for " + hosts.get(chosen).name + ", then paste it into that server’s Linux terminal. Each command allows one download and expires in five minutes.";
+      }
+    }
+
+    function options() {
+      const previous = select.value;
+      const placeholder = new Option("Choose a Linux server", "");
+      placeholder.disabled = true;
+      select.replaceChildren(placeholder);
+      const names = new Set(), duplicate = new Set();
+      for (const host of hosts.values()) { if (names.has(host.name)) duplicate.add(host.name); names.add(host.name); }
+      for (const [id, host] of hosts) select.add(new Option(duplicate.has(host.name) ? host.name + " (" + id + ")" : host.name, id));
+      select.value = hosts.has(chosen) ? chosen : "";
+      if (previous && previous !== select.value) consoleUI.clear();
+      render(previous !== select.value);
+    }
+
+    function addHosts(items) {
+      for (const host of items) {
+        if (typeof host.host_id !== "string" || !host.host_id) continue;
+        hosts.set(host.host_id, {name:String(host.name || host.host_id), revoked:host.revoked, locked:host.locked});
+      }
+    }
+
+    async function load(number) {
+      loading?.abort();
+      if (accessProblem() || !active()) { loading = null; render(); return; }
+      const request = new AbortController(), context = workspace(), target = chosen;
+      loading = request;
+      failed = false;
+      render();
+      async function list(kind, id, n) {
+        const query = new URLSearchParams({kinds:"hosts", scope_kind:kind, scope_id:id, page:String(n), limit:"50", sort:"name"});
+        const response = await fetch("/client/api/fleet/resources?" + query, {signal:request.signal, cache:"no-store"});
+        if (!response.ok) throw Error("server list unavailable");
+        const data = (await response.json()).resources?.hosts;
+        if (!Array.isArray(data?.items) || !Number.isInteger(data.page?.total_items) || !Number.isInteger(data.page.total_pages)) throw Error("invalid server list");
+        return data;
+      }
+      try {
+        const data = await list("fleet", "", number);
+        let extra = [];
+        if (target && !data.items.some(row => row.host_id === target) && (number === 1 || !hosts.has(target)) && data.page.total_pages > 1) {
+          extra = (await list("launcher", target, 1)).items.filter(row => row.host_id === target);
+        }
+        if (loading !== request || accessProblem() || context !== workspace() || !active()) return;
+        if (number === 1) hosts.clear();
+        addHosts(data.items); addHosts(extra);
+        page = data.page.number; pages = data.page.total_pages; total = data.page.total_items;
+        if (!chosen && total === 1 && hosts.size === 1) chosen = hosts.keys().next().value;
+      } catch (error) {
+        if (loading === request && !request.signal.aborted) { failed = true; consoleUI.clear(); }
+      } finally {
+        if (loading === request) { loading = null; options(); }
+      }
+    }
+
+    function prepareTarget() {
+      if (!active()) {
+        if (workspace()?.canView("trust-receipts")) window.switchView("trust-receipts");
+        return false;
+      }
+      viewChanged();
+      const reason = message();
+      if (reason) {
+        render();
+        (select.disabled ? next.hidden ? status : next : select).focus();
+        return false;
+      }
+      if (typeof selectLauncherHost !== "function" || typeof fleetSelectionState === "undefined") {
+        status.textContent = "The server controls did not finish loading. Refresh this workspace and try again.";
+        return false;
+      }
+      // Use the same selection owner the signed setup handler reads. Opening the page never issues a command.
+      if (fleetSelectionState.currentLauncherHostId !== chosen) selectLauncherHost(chosen, {user:false});
+      const target = window.currentLauncherHostId || fleetSelectionState.currentLauncherHostId;
+      if (target !== chosen) {
+        consoleUI.clear("Your server selection changed. Reopen this workspace before getting a command.");
+        return false;
+      }
+      return true;
+    }
+
+    window.ivSetupTarget = Object.freeze({prepare:prepareTarget});
+    // The currently serving controller predates the preflight hook.
+    if (!consoleUI.checksSetupTarget) {
+      consoleUI.command = function (...args) {
+        if (prepareTarget()) return originalCommand.apply(consoleUI, args);
+        return Promise.resolve();
+      };
+    }
+    select.addEventListener("change", () => {
+      if (!hosts.has(select.value) || accessProblem()) { options(); return; }
+      chosen = select.value;
+      consoleUI.clear();
+      if (typeof selectLauncherHost === "function") selectLauncherHost(chosen);
+      render(true);
+    });
+    function enter() {
+      loading?.abort(); loading = null;
+      consoleUI.clear();
+      if (!active()) return;
+      chosen = scopeTarget();
+      load(1);
+    }
+    function viewChanged() {
+      if (shown === active()) return;
+      shown = active();
+      enter();
+    }
+    new MutationObserver(viewChanged).observe(view, {attributes:true, attributeFilter:["class"]});
+    window.addEventListener("iv:fleet-scope-change", () => {
+      const id = scopeTarget();
+      if (id === chosen) return;
+      chosen = id;
+      consoleUI.clear();
+      if (!active()) return;
+      if ((id && !hosts.has(id)) || loading) load(1);
+      else { if (!id && total === 1 && hosts.size === 1) chosen = hosts.keys().next().value; options(); }
+    });
+    for (const event of ["infraveil:workspace-stale", "infraveil:access-paused", "infraveil:session-expired"]) {
+      window.addEventListener(event, () => {
+        if (event === "infraveil:session-expired") gone = true;
+        loading?.abort(); loading = null; hosts.clear(); page = pages = total = 0; chosen = "";
+        consoleUI.clear(); options();
+      });
+    }
+    window.addEventListener("infraveil:access-resumed", enter);
+    window.addEventListener("pagehide", () => { loading?.abort(); loading = null; consoleUI.clear(); });
+    window.addEventListener("pageshow", event => { if (event.persisted) enter(); });
+    viewChanged();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount, {once:true});
+  else mount();
+})();
+
+/* Keep the connected tour on normal navigation and the starter's reported gateway. */
+(() => {
+  "use strict";
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+  function mount() {
+    const endpoints = document.getElementById("view-api-reference");
+    if (!document.getElementById("evaluation-next") || !endpoints || !window.ivWorkspace || window.ivWorkspace.context.synthetic) return;
+    const space = window.ivWorkspace;
+    const usable = () => space.id === window.APP_CONFIG?.client_id && !space.stale &&
+      !window.ivDashboardAccess?.paused && !window.APP_STATE?.payment_required && !window.APP_STATE?.workspace_locked;
+    const activeView = () => document.querySelector(".view-section.active")?.id?.slice(5);
+    const steps = [
+      {view:"trust-receipts", title:"Open server setup", target:"#setup-target-server", hint:"One Linux server runs both the launcher and the starter API. Open server setup, copy the command, then run it in that server’s terminal.", here:"Get the setup command below and run it on your Linux server. Return to connection progress after the launcher starts."},
+      {view:"deployments", title:"Open starter workload", target:"#view-deployments", hint:"Inspect the starter workload. A health report from the running application completes this step.", here:"Check the starter’s health here, then return to connection progress."},
+      {view:"api-reference", title:"Open starter endpoints", target:"#evaluation-gateway-probe", hint:"Open starter endpoints and run the displayed test command on your Linux server. Once the gateway reports the completed minute, choose Check and finish.", here:"Run the test command below on your Linux server, then choose Check and finish after the gateway reports the request."},
+    ];
+    const text = (node, value) => { if (node && node.textContent !== value) node.textContent = value; };
+    let panel = null;
+    function step() {
+      if (!panel || panel.hidden || !usable()) return null;
+      const path = panel.querySelector('ol.iv-tour-path[aria-label="Bring a starter API online"]');
+      return path && steps[[...path.children].findIndex(li => li.getAttribute("aria-current") === "step")];
+    }
+    function describe() {
+      const s = step();
+      if (!s || !space.canView(s.view)) return;
+      const here = activeView() === s.view;
+      const show = panel.querySelector("[data-tour-show]");
+      if (!show) return;
+      text(show, here ? "Back to connection progress" : s.title);
+      text(panel.querySelector(".iv-tour-prompt"), here ? s.here : s.hint);
+      const status = panel.querySelector("[data-tour-status]");
+      if (here && status?.textContent === "You can return here when you’re ready.") text(status, "");
+    }
+    function bindPanel() {
+      const found = document.getElementById("workspace-tour");
+      if (!found || panel === found) return;
+      panel = found;
+      new MutationObserver(describe).observe(panel, {subtree:true, childList:true});
+      panel.addEventListener("click", event => {
+        if (!event.target.closest("[data-tour-show]")) return;
+        const s = step();
+        if (!s || !space.canView(s.view)) return;
+        event.preventDefault(); event.stopImmediatePropagation();
+        const back = activeView() === s.view;
+        window.switchView(back ? "overview" : s.view);
+        requestAnimationFrame(() => {
+          describe();
+          const target = document.querySelector(back ? "#evaluation-next" : s.target);
+          target?.scrollIntoView({block:"center"});
+          (target?.matches("select:disabled") ? document.getElementById("release-approval-panel") : target)?.focus({preventScroll:true});
+        });
+      }, true);
+      describe();
+    }
+    const parent = document.getElementById("dashboard-page-scroll");
+    if (parent) new MutationObserver(bindPanel).observe(parent, {childList:true});
+    bindPanel();
+    const refreshGuide = new MutationObserver(describe);
+    for (const s of ["overview", ...steps.map(s => s.view)]) {
+      const view = document.getElementById("view-" + s);
+      if (view) refreshGuide.observe(view, {attributes:true, attributeFilter:["class"]});
+    }
+
+    // A backup is an optional fleet action. No second machine participates in starter setup.
+    const inspector = document.getElementById("iv-fleet-inspector");
+    function backupPresentation() {
+      const pick = inspector?.querySelector("#iv-fleet-backup-select");
+      if (pick) {
+        const block = pick.closest(".iv-fleet-backup-control");
+        if (block) block.hidden = pick.disabled && pick.options.length === 1;
+        text(block?.querySelector("label span"), "Backup server (optional)");
+      }
+      const menu = document.getElementById("iv-fleet-context-menu");
+      const backup = menu?.querySelector(`button[onclick*="'backup'"]`);
+      if (backup) {
+        const count = window.__latestStatusPayload?.inventory?.hosts;
+        backup.hidden = count === 1 || (!!pick && pick.disabled && pick.options.length === 1);
+        const link = menu.querySelector(`button[onclick*="'install'"]`);
+        if (link && backup.previousElementSibling !== link) backup.before(link);
+      }
+    }
+    if (inspector) new MutationObserver(backupPresentation).observe(inspector, {childList:true});
+    let boundMenu;
+    function bindMenu() {
+      const menu = document.getElementById("iv-fleet-context-menu");
+      if (menu && menu !== boundMenu) {
+        boundMenu = menu;
+        new MutationObserver(backupPresentation).observe(menu, {childList:true});
+        backupPresentation();
+      }
+    }
+    new MutationObserver(bindMenu).observe(document.body, {childList:true});
+    bindMenu(); backupPresentation();
+
+    const pane = endpoints.querySelector(".iv-pane");
+    if (!pane || document.getElementById("evaluation-gateway-probe")) return;
+    const box = document.createElement("section"); box.id = "evaluation-gateway-probe"; box.className = "iv-evidence-step"; box.tabIndex = -1;
+    const title = document.createElement("h3");title.textContent = "Test the starter on your server";
+    const note = document.createElement("p");note.className = "iv-caption";note.setAttribute("role","status");
+    const line = document.createElement("pre"), code = document.createElement("code");code.tabIndex = 0;line.append(code);
+    line.style.whiteSpace = "pre-wrap";line.style.overflowWrap = "anywhere";
+    const copy = document.createElement("button");copy.type = "button";copy.className = "iv-button";copy.textContent = "Copy test command";
+    const retry = document.createElement("button");retry.type = "button";retry.className = "iv-button";retry.textContent = "Refresh gateway port";
+    box.append(title, note, line, copy, retry);pane.prepend(box);
+    let pending = null, value = "", timer = 0;
+    function reset(message) {
+      clearTimeout(timer);pending?.abort();pending = null;value = "";text(code,"");text(note,message);line.hidden = copy.hidden = true;copy.textContent = "Copy test command";
+    }
+    function scopeKey() {
+      const scope = window.getFleetScope?.() || {kind:"fleet"};
+      return [scope.kind,scope.id || "",scope.hostId || "",(scope.ids || []).join(",")].join("|");
+    }
+    async function readPort() {
+      reset("Reading the starter’s reported gateway port…");
+      if (!endpoints.classList.contains("active") || !usable() || !space.allowed("workspace.read")) return;
+      const controller = new AbortController();pending = controller;
+      const scope = window.getFleetScope?.() || {kind:"fleet"}, key = scopeKey();
+      if (scope.kind === "selection") {reset("Select one starter workload or its Linux server in Fleet overview.");return;}
+      const query = new URLSearchParams({kinds:"agents",scope_kind:scope.kind,scope_id:scope.id || "",scope_host_id:scope.hostId || "",page:"1",limit:"10"});
+      try {
+        const response = await fetch("/client/api/fleet/resources?" + query,{cache:"no-store",signal:controller.signal});
+        if (!response.ok || response.headers.get("X-Infraveil-Workspace-ID") !== space.id) throw Error("unavailable");
+        const result = (await response.json()).resources?.agents;
+        if (pending !== controller || !usable() || key !== scopeKey() || !endpoints.classList.contains("active")) return;
+        const apps = (result?.items || []).filter(a => a.starter_service_name && (scope.kind !== "agent" || a.agent_id === scope.id) &&
+          (scope.kind !== "launcher" || a.launcher_host_id === scope.id));
+        if (result?.page?.total_pages !== 1 || apps.length !== 1) {reset("Select one starter workload in Fleet overview to see its gateway command.");return;}
+        const app = apps[0], runtime = app.runtime_status, port = runtime?.port_allocation?.ports?.gateway?.assigned;
+        if (app.status !== "online" || app.operator_stopped || runtime?.gateway_alive !== true || !Number.isInteger(port) || port < 1 || port > 65535) {
+          reset("Waiting for the starter to report its gateway port. Finish server setup, then refresh here.");
+          timer = setTimeout(readPort, 10000);return;
+        }
+        value = "curl --fail --show-error http://127.0.0.1:" + port + "/api/status";
+        text(code,value);text(note,"Run this command in a second terminal on the Linux server running " + (app.name || "the starter") + ". A successful response contains JSON.");
+        line.hidden = copy.hidden = false;
+      } catch (error) {
+        if (pending === controller) reset("The gateway port could not be read. Refresh to try again.");
+      } finally {if (pending === controller) pending = null;}
+    }
+    copy.addEventListener("click",async()=>{
+      if (!value || !usable()) return;
+      const current = value;
+      try {await navigator.clipboard.writeText(current);if (value === current) text(copy,"Copied");}
+      catch {const range=document.createRange();range.selectNodeContents(code);const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);code.focus();text(note,"The command is selected. Copy it and run it on the starter’s Linux server.");}
+    });
+    retry.addEventListener("click",readPort);
+    new MutationObserver(readPort).observe(endpoints,{attributes:true,attributeFilter:["class"]});
+    window.addEventListener("iv:fleet-scope-change",readPort);
+    for (const event of ["infraveil:workspace-stale","infraveil:session-expired","infraveil:access-paused","pagehide"]) window.addEventListener(event,()=>reset("Refresh the workspace to read the current gateway."));
+    readPort();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded",mount,{once:true});else mount();
+})();

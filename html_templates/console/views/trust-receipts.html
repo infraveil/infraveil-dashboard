@@ -19,8 +19,8 @@
               <div class="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4">
                 <div>
                   <div class="iv-eyebrow">Server connection</div>
-                  <h3 class="text-lg mt-1" style="color: var(--text-main)">Connect your server</h3>
-                  <p class="text-sm mt-2 max-w-3xl" style="color: var(--text-muted)">Copy one command into your Linux server's terminal. Setup checks and installs the server software, then asks which apps you want to run.</p>
+                  <h3 class="text-lg mt-1" style="color: var(--text-main)">Connect one Linux server</h3>
+                  <p class="text-sm mt-2 max-w-3xl" style="color: var(--text-muted)">Choose the server below. Its launcher and your first app can run on the same machine.</p>
                 </div>
                 <div class="flex items-center gap-3">
                   <span id="ra-enforcement" class="text-[10px] uppercase tracking-widest font-bold px-3 py-1 rounded-full border border-white/10" style="color: var(--text-muted)">Checking</span>
@@ -31,9 +31,9 @@
                 You choose what runs. Getting a command does not connect a server or approve an app. Existing workloads are not stopped just because setup is incomplete.
               </div>
               <div class="iv-approval-flow" aria-label="Connect a Linux server">
-                <div><span>1</span><strong>Open your server's terminal</strong><p>Use SSH or your hosting provider's web console. Sign in as a regular Linux user with sudo access—not as root.</p></div>
-                <div><span>2</span><strong>Copy and run the command</strong><p>Get a setup command below. Copy it, paste it into that terminal and press Enter. No file transfer needed.</p></div>
-                <div><span>3</span><strong>Choose your apps</strong><p>Follow the terminal prompts. Allow only the apps you want to start. This page updates when your server connects.</p></div>
+                <div><span>1</span><strong>Open the server terminal</strong><p>Use SSH or your provider’s console. Sign in as a regular Linux user with sudo access.</p></div>
+                <div><span>2</span><strong>Run the setup command</strong><p>Copy the command for the selected server. Paste it in that server’s terminal and press Enter.</p></div>
+                <div><span>3</span><strong>Review what will run</strong><p>Check the server and app names in Trust Console. Approve the exact releases, then wait for a server report.</p></div>
               </div>
               <div class="grid xl:grid-cols-2 gap-4">
                 <div class="iv-evidence-step space-y-3">
@@ -46,15 +46,16 @@
                   <div id="trust-console-download-status" role="status" aria-live="polite" class="text-[11px]" style="color: var(--text-muted)">Select your server, then get its command. It expires after five minutes. Keep it private.</div>
                 </div>
                 <div class="iv-evidence-step space-y-3">
-                  <div class="iv-eyebrow">No manual keys or signatures</div>
-                  <p class="text-[11px]" style="color: var(--text-muted)">Setup handles verification for you. Keep its terminal open until it confirms installation. If this workspace already has an approval key on another machine, setup will explain how to use that key; it cannot silently replace it.</p>
+                  <h4>Where do I approve?</h4>
+                  <p>Your passkey confirms the setup request here. The Trust Console signs the releases locally. Keep the terminal open until setup finishes.</p>
+                  <p><strong>Already connected another server?</strong> Use the original signing machine to review this server. Its existing private key stays there.</p>
                   <div id="ra-enrollment-status" class="text-[11px]" style="color: var(--text-muted)">Waiting for setup. The server is connected only when it reports in.</div>
                 </div>
               </div>
               <div class="grid xl:grid-cols-[0.8fr_1.2fr] gap-4">
                 <div class="iv-evidence-step space-y-2">
-                  <div class="iv-eyebrow">You choose what runs</div>
-                  <p class="text-[11px]" style="color: var(--text-muted)">Review the named changes in setup on your server. Keep manual approval to decide each change yourself. Viewing or refreshing this list never approves anything.</p>
+                  <h4>Review later changes</h4>
+                  <p>On the signing machine, open Trust Console and choose manual review. Match the app, server and release with this list. You can leave a change pending and keep running the last approved release.</p>
                 </div>
                 <div class="iv-evidence-step">
                   <div class="iv-eyebrow mb-2">Changes awaiting your review</div>

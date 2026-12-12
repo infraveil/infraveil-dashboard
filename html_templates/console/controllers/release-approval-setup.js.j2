@@ -261,14 +261,22 @@
         }
         var setupCommand = null, setupRequest = null, setupEpoch = 0, setupExpiryTimer = 0;
         function setupHostId() {
-          var selected = window.currentLauncherHostId || (typeof fleetSelectionState.currentLauncherHostId !== "undefined" ? fleetSelectionState.currentLauncherHostId : "");
+          var selected = window.currentLauncherHostId || (typeof fleetSelectionState !== "undefined" ? fleetSelectionState.currentLauncherHostId : "");
           return String(typeof canonicalLauncherHostId === "function" ? canonicalLauncherHostId(selected) : selected || "").trim();
         }
         function setupWorkspaceId() { return String((window.APP_CONFIG || {}).client_id || ""); }
         function setupAccessAllowed() {
-          return !(window.ivDashboardAccess && window.ivDashboardAccess.paused)
+          return !window.ivWorkspace?.stale
+            && (!window.ivWorkspace || window.ivWorkspace.allowed("release.manage"))
+            && !(window.ivDashboardAccess && window.ivDashboardAccess.paused)
             && !(window.APP_STATE && (APP_STATE.payment_required || APP_STATE.workspace_locked))
             && !(typeof lockRequiresBilling === "function" && lockRequiresBilling());
+        }
+        function setupProblem() {
+          if (!setupWorkspaceId() || window.ivWorkspace?.stale) return "Refresh the workspace to load your current server access.";
+          if (window.APP_STATE?.payment_required) return "Open Billing to review this workspace before connecting a server.";
+          if (!setupAccessAllowed()) return "Server setup is unavailable with your current access. Ask your workspace owner to review it.";
+          return setupHostId() ? "" : "Open Servers, choose the Linux server you want to connect, then open its setup.";
         }
         function clearSetupCommand(message) {
           setupEpoch += 1;
@@ -291,7 +299,8 @@
         }
         async function requestTrustConsole(approval) {
           var hostId = setupHostId(), workspaceId = setupWorkspaceId();
-          if (!hostId || !workspaceId || !setupAccessAllowed()) throw new Error("Select your Linux server and resolve workspace access first.");
+          var problem = setupProblem();
+          if (problem) throw new Error(problem);
           clearSetupCommand();
           var epoch = setupEpoch;
           var button = el("trust-console-download"), status = el("trust-console-download-status");
@@ -322,13 +331,21 @@
           }
         }
         window.ivTrustConsole = {
+          checksSetupTarget: true,
           clear: clearSetupCommand,
           command: function () {
             if (setupRequest) return setupRequest;
-            if (!setupHostId() || !setupWorkspaceId() || !setupAccessAllowed()) { ivAlert("Select your Linux server and resolve workspace access first."); return Promise.resolve(); }
+            if (window.ivSetupTarget && !window.ivSetupTarget.prepare()) return Promise.resolve();
+            var problem = setupProblem();
+            if (problem) { ivAlert(problem); return Promise.resolve(); }
             if (currentSetupCommand()) return Promise.resolve();
+            var expectedHost = setupHostId(), expectedWorkspace = setupWorkspaceId(), expectedEpoch = setupEpoch;
             function prepare(approval) {
               if (setupRequest) return setupRequest;
+              if (setupEpoch !== expectedEpoch || setupHostId() !== expectedHost || setupWorkspaceId() !== expectedWorkspace || !setupAccessAllowed()) {
+                clearSetupCommand("The server or workspace changed. Get a new command for the server shown here.");
+                return Promise.resolve();
+              }
               setupRequest = requestTrustConsole(approval).catch(function (error) { ivAlert(error.message || "Could not prepare setup."); })
                 .finally(function () { setupRequest = null; });
               return setupRequest;
@@ -369,7 +386,7 @@
             if (accepted) return window.ivTrustConsole.command();
           }
         };
-        ["infraveil:access-paused", "infraveil:session-expired", "infraveil:launcher-selected", "pagehide"].forEach(function (name) {
+        ["infraveil:access-paused", "infraveil:workspace-stale", "infraveil:session-expired", "infraveil:launcher-selected", "pagehide"].forEach(function (name) {
           window.addEventListener(name, function () { clearSetupCommand("Get a fresh command when you return to this server."); });
         });
         window.addEventListener("infraveil:status-receipt", function () { currentSetupCommand(); });
