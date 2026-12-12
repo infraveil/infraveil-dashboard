@@ -25,13 +25,13 @@
     <div class="iv-rel-window"><label for="reliability-window">Budget window</label><select id="reliability-window" class="ink-input"><option value="3600">Last hour</option><option value="86400" selected>Last 24 hours</option><option value="604800">Last 7 days</option></select></div>
   </div>
 
-  <div id="reliability-cards" class="iv-rel-cards"></div>
+  <div id="reliability-cards" class="iv-rel-cards ns-scroll" role="region" aria-label="HTTPS monitors" tabindex="0"></div>
   <div id="reliability-empty" class="iv-rel-empty" hidden>
     <div class="iv-rel-empty-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>
     <h3>Add your first health check</h3>
-    <p>Choose a public HTTPS endpoint you control. See its responses, latency and measurement gaps in one place.</p>
+    <p id="reliability-empty-copy">Choose a public HTTPS endpoint you control. See its responses, latency and measurement gaps in one place.</p>
     <button type="button" id="reliability-empty-add" class="btn-primary iv-rel-action" aria-controls="reliability-editor" aria-expanded="false">Set up a monitor</button>
-    <span class="iv-rel-caption">Nothing sends traffic until you explicitly enable checks.</span>
+    <span id="reliability-empty-note" class="iv-rel-caption">Nothing sends traffic until you explicitly enable checks.</span>
   </div>
 
   <section id="reliability-editor" class="iv-rel-editor" aria-labelledby="reliability-form-title" hidden>
@@ -56,11 +56,11 @@
       </fieldset>
       <fieldset class="iv-rel-fieldset iv-rel-activation">
         <legend>Activation</legend>
-        <label class="iv-rel-check" for="reliability-enabled"><input id="reliability-enabled" type="checkbox"><span><strong>Enable periodic checks</strong><span id="reliability-activation-note" class="iv-rel-caption">Save paused; no requests will be sent.</span></span></label>
+        <label class="iv-rel-check" for="reliability-enabled"><input id="reliability-enabled" type="checkbox"><span><strong id="reliability-activation-title">Enable periodic checks</strong><span id="reliability-activation-note" class="iv-rel-caption">Save paused; no requests will be sent.</span></span></label>
         <label class="iv-rel-check" for="reliability-consent"><input id="reliability-consent" type="checkbox" required><span>I control this read-only endpoint and authorize Infraveil to make periodic GET requests.</span></label>
       </fieldset>
       <div id="reliability-form-error" class="iv-rel-notice" role="alert" hidden></div>
-      <footer class="iv-rel-form-footer"><p>Changing settings or pausing starts a new measurement series. Your application is not changed.</p><button type="submit" id="reliability-save" class="btn-primary iv-rel-action">Save monitor</button></footer>
+      <footer class="iv-rel-form-footer"><p id="reliability-form-note">Changing settings or pausing starts a new measurement series. Your application is not changed.</p><button type="submit" id="reliability-save" class="btn-primary iv-rel-action">Save monitor</button></footer>
     </form>
   </section>
 

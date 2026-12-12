@@ -23,27 +23,68 @@ window.ivReliability = (() => {
     text($('message'),message); $('message').hidden = !message; $('message').dataset.tone = tone;
   }
   function formError(message='') { text($('form-error'),message); $('form-error').hidden = !message; $('form-error').dataset.tone='error'; }
+  // Practice monitors never go to the API. A read-only response without the
+  // matching demo document must remain locked, including during refresh.
+  const demoPage = window.APP_CONFIG?.demo_mode===true;
+  const practice = () => demoPage && snapshot?.demo_read_only===true && !window.ivWorkspace?.stale && !accessStopped && canManage();
+  let practiceRows=[], serial=0, responseData=null;
+  const displayRows = data => data?.demo_read_only && demoPage ? [...data.monitors,...practiceRows] : data.monitors;
+  function setDemoFields(local) {
+    const consent=$('consent');
+    consent.required=!local;
+    consent.closest('label').hidden=local;
+    text($('activation-title'),local?'Preview scheduled checks':'Enable periodic checks');
+    text($('form-note'),local?'Stored only in this tab until reload. No external requests.':'Changing settings or pausing starts a new measurement series. Your application is not changed.');
+    text($('empty-copy'),local?'Try an HTTPS rule using an example endpoint. This demo never contacts it.':'Choose a public HTTPS endpoint you control. See its responses, latency and measurement gaps in one place.');
+    text($('empty-note'),local?'Practice settings clear on reload.':'Nothing sends traffic until you explicitly enable checks.');
+    text($('empty-add'),local?'Try monitor setup':'Set up a monitor');
+    $('add').lastChild.textContent=local?' Add demo monitor':' Add monitor';
+  }
+  function savePractice(payload) {
+    if(!practice()||!active||busy||stale)return;
+    if (!payload.name) return formError('Give this monitor a name.');
+    let u;
+    try{u=new URL(payload.url);}catch(_){return formError('Enter a valid public HTTPS URL.');}
+    if (u.protocol!=='https:' || !u.hostname || u.port || u.username || u.password || /[?#\\\s]/.test(payload.url) || /[^\x21-\x7e]/.test(payload.url) || payload.url.split('/')[2]?.includes('@'))
+      return formError('Use HTTPS on port 443 without credentials, query parameters or fragments.');
+    const index=editing?practiceRows.findIndex(m=>m.id===editing.id):-1;
+    if(editing&&index<0)return formError('This example is no longer available.');
+    if(!editing&&snapshot.monitors.length>=snapshot.workspace_limit)return formError('Remove a practice monitor to make space.');
+    const row={...payload,practice:true,id:editing?.id||'practice-'+(++serial),revision:(editing?.revision||0)+1,
+      latest_state:'unknown',recent_checks:[],objective:{state:'warming_up'}};
+    if(editing)practiceRows[index]=row;else practiceRows.push(row);
+    closeEditor(false);render(responseData);
+    const current=[...$('cards').children].find(n=>n.dataset.monitor===row.id);
+    current?.querySelector('[data-action=edit]')?.focus();
+    notice('Demo monitor saved in this tab. No checks were sent.','info');
+  }
   function controls() {
-    const readOnly = busy || !snapshot || !!snapshot.demo_read_only || accessStopped || !canManage();
+    const local=practice();
+    const readOnly = busy || stale || !snapshot || ((demoPage || !!snapshot.demo_read_only) && !local) || accessStopped || window.ivWorkspace?.stale || !canManage();
+    setDemoFields(demoPage && snapshot?.demo_read_only===true);
     $('form').querySelectorAll('input, select, button').forEach(node => { node.disabled=readOnly; });
-    $('cards').querySelectorAll('button').forEach(node => { node.disabled=readOnly; });
+    $('cards').querySelectorAll('[data-action]').forEach(node => {
+      node.disabled=readOnly||(local&&!node.closest('[data-practice="true"]'));
+    });
     $('cancel').disabled=busy;
     const full = snapshot && snapshot.monitors.length >= snapshot.workspace_limit;
     $('add').disabled=readOnly || full || editorOpen;
     $('empty-add').disabled=readOnly || full || editorOpen;
     text($('add-reason'),accessStopped?'Workspace access changed. Restore access before changing monitors.':
       !snapshot?'Loading monitor settings before setup can begin.':
-      snapshot.demo_read_only?'This demo is read-only. Open a paid workspace to configure external checks.':
+      stale?'The latest settings are unavailable. Refresh to continue.':
+      snapshot.demo_read_only && !demoPage?'This demo is read-only. Open a paid workspace to configure external checks.':
       !canManage()?'Your role can view Reliability but cannot change monitors. Ask a workspace owner or admin to configure checks.':
       full?'This workspace has reached its monitor limit. Delete a monitor before adding another.':
       busy?'Saving a monitor change. Please wait.':
       editorOpen?'Finish or cancel the current monitor draft before adding another.':
+      local?'Practice setup in this tab. No DNS lookup, network traffic or real health data.':
       'Monitor setup is available for this workspace. A connected server is not required for hosted HTTPS checks.');
     for(const id of ['add','empty-add']) $(id).setAttribute('aria-expanded',String(editorOpen));
     $('empty').hidden = !snapshot || snapshot.monitors.length > 0 || editorOpen;
   }
   function activationNote() {
-    text($('activation-note'),$('enabled').checked ? 'The first check runs on the next scheduled slot after saving.' : 'Save paused; no requests will be sent.');
+    text($('activation-note'),practice()?'Preview only. No checks run in a demo workspace.':$('enabled').checked ? 'The first check runs on the next scheduled slot after saving.' : 'Save paused; no requests will be sent.');
   }
   function restoreFocus() {
     if(!active) return;
@@ -60,11 +101,12 @@ window.ivReliability = (() => {
     activationNote();controls();$('name').focus({preventScroll:true});$('editor').scrollIntoView({block:'nearest'});
   }
   function create(trigger) {
-    if(busy || !snapshot || snapshot.demo_read_only || accessStopped || !canManage()) return;
+    if(busy || stale || !snapshot || (snapshot.demo_read_only||demoPage)&&!practice() || accessStopped || !canManage() || snapshot.monitors.length>=snapshot.workspace_limit) return;
     if(editorOpen) { $('name').focus(); return; }
     editing=null;dirty=false;$('form').reset();formError();
-    text($('form-title'),'New monitor');text($('save'),'Save monitor');
-    text($('edit-note'),'Define a read-only endpoint and what a good response looks like.');
+    if(practice()){$('name').value='Starter API';$('url').value='https://api.example.com/health';}
+    text($('form-title'),practice()?'New demo monitor':'New monitor');text($('save'),practice()?'Save demo monitor':'Save monitor');
+    text($('edit-note'),practice()?'Practice only. You can change the sample address and rules. No traffic is sent.':'Define a read-only endpoint and what a good response looks like.');
     revealEditor(trigger);
   }
   function confirmAction(title,message,confirmText,danger=false) {
@@ -84,14 +126,14 @@ window.ivReliability = (() => {
     });
   }
   async function edit(monitor,trigger) {
-    if(busy || snapshot?.demo_read_only || accessStopped || !canManage()) return;
+    if(busy||stale||!canManage()||accessStopped||((snapshot?.demo_read_only||demoPage)&&!(practice()&&monitor.practice)))return;
     if(editorOpen && dirty && !(await confirmAction('Replace your unsaved draft?','Your current draft has not been saved. Open this monitor’s saved settings instead?','Open saved settings'))) return;
     if(!active) return;
     editing={id:monitor.id,revision:monitor.revision};dirty=false;
     for(const [id,key] of Object.entries({name:'name',url:'url',interval:'interval_seconds',status:'expected_status',latency:'latency_limit_ms',target:'target_percent'})) $(id).value=monitor[key];
     $('enabled').checked=monitor.enabled;$('consent').checked=false;formError();
-    text($('form-title'),'Edit monitor');text($('save'),'Save changes');
-    text($('edit-note'),'Saving starts a new measurement series. Existing application processes are untouched.');
+    text($('form-title'),practice()?'Edit demo monitor':'Edit monitor');text($('save'),practice()?'Save demo monitor':'Save changes');
+    text($('edit-note'),practice()?'These settings stay in this tab. No external request is made.':'Saving starts a new measurement series. Existing application processes are untouched.');
     revealEditor(trigger);
   }
   async function cancelEditor() {
@@ -100,7 +142,7 @@ window.ivReliability = (() => {
     closeEditor();
   }
   async function write(path,payload,title,onSuccess,successMessage) {
-    if(busy || snapshot?.demo_read_only || accessStopped || !canManage()) return;
+    if(busy || stale || demoPage || !snapshot || snapshot.demo_read_only || accessStopped || window.ivWorkspace?.stale || !canManage())return;
     showActionPrompt(title,async code => {
       busy=true;controls();formError();
       try {
@@ -121,11 +163,18 @@ window.ivReliability = (() => {
     const payload={name:$('name').value.trim(),url:$('url').value.trim(),enabled:$('enabled').checked,
       interval_seconds:Number($('interval').value),expected_status:Number($('status').value),latency_limit_ms:Number($('latency').value),
       target_percent:Number($('target').value),confirm_endpoint_ownership:$('consent').checked};
+    if(practice())return savePractice(payload);
     if(editing) payload.revision=editing.revision;
     write('/client/api/reliability/monitors'+(editing?'/'+encodeURIComponent(editing.id):''),payload,'Save HTTPS monitoring settings',
       ()=>closeEditor(false),payload.enabled?'Monitor saved. Its first check runs on the next scheduled slot.':'Monitor saved in a paused state.');
   }
   async function remove(monitor) {
+    if(monitor.practice && practice()){
+      if(!await confirmAction('Remove demo monitor?','Only this tab’s practice settings will be removed.','Remove monitor',true)||!active||!practice())return;
+      practiceRows=practiceRows.filter(row=>row.id!==monitor.id);
+      if(editing?.id===monitor.id)closeEditor(false);
+      render(responseData);restoreFocus();return;
+    }
     if(!(await confirmAction('Delete this monitor?','“'+monitor.name+'” and its stored check history will be removed. Your application will keep running.','Delete monitor',true)) || !active) return;
     write('/client/api/reliability/monitors/'+encodeURIComponent(monitor.id)+'/delete',{revision:monitor.revision},'Delete HTTPS monitor',
       ()=>{if(editing?.id===monitor.id) closeEditor(false);},'Monitor and check history removed. Your application was not changed.');
@@ -167,10 +216,12 @@ window.ivReliability = (() => {
   }
   function render(payload) {
     if(!payload || !Array.isArray(payload.monitors) || !finite(payload.generated_at) || payload.monitors.some(m=>!m || typeof m.id!=='string' || !m.objective || !Array.isArray(m.recent_checks))) throw new Error('The monitor response was incomplete. Retained readings may be stale.');
+    responseData=payload;
+    payload={...payload,monitors:displayRows(payload)};
     snapshot=payload;stale=false;root().dataset.freshness='current';
     const monitors=payload.monitors, enabled=monitors.filter(m=>m.enabled);
     text($('total'),monitors.length);text($('count'),monitors.length+' / '+(payload.workspace_limit||5));
-    text($('active-note'),enabled.length+' active · '+(monitors.length-enabled.length)+' paused');
+    text($('active-note'),practice()?practiceRows.length+' practice · No checks sent':enabled.length+' active · '+(monitors.length-enabled.length)+' paused');
     text($('passing'),enabled.filter(m=>m.latest_state==='good').length);
     text($('failing'),enabled.filter(m=>m.latest_state==='bad').length);
     text($('unknown'),enabled.filter(m=>!['good','bad'].includes(m.latest_state)).length);
@@ -197,6 +248,19 @@ window.ivReliability = (() => {
         counts:number(o.expected_checks)+' expected · '+number(o.good_checks)+' good · '+number(o.bad_checks)+' failed · '+number(o.unknown_checks)+' unknown.',
         burn:'Known budget use: '+(finite(o.known_burn_rate)?number(o.known_burn_rate)+'× allowance.':'Unknown.')+' Check-based and advisory; never a release-blocking rule.'};
       for(const [key,value] of Object.entries(values)) text(node.querySelector('[data-field="'+key+'"]'),value);
+      node.dataset.practice=String(!!monitor.practice);
+      if(monitor.practice) {
+        text(node.querySelector('[data-field=latest]'),'Demo only');
+        text(node.querySelector('[data-field=remaining]'),'No measurements');
+        text(node.querySelector('[data-field=last-check]'),'No traffic sent');
+        text(node.querySelector('[data-field=cadence]'),interval(monitor.interval_seconds)+' · HTTP '+monitor.expected_status+' · '+monitor.latency_limit_ms+' ms · '+monitor.target_percent+'% target');
+        text(node.querySelector('[data-field=objective]'),'Practice settings');
+        text(node.querySelector('[data-field=window]'),'No history is collected in a demo.');
+        text(node.querySelector('[data-field=counts]'),'');
+        text(node.querySelector('[data-field=burn]'),'');
+        text(node.querySelector('.iv-rel-history summary'),'Demo monitor details');
+        text(node.querySelector('.iv-rel-history .iv-rel-card-footer span'),'Stored until you reload');
+      }
       node.querySelector('[data-field=url]').title=monitor.url;
       node.querySelector('[data-field=dot]').dataset.state=current?latestState:monitor.enabled?'unknown':'paused';
       node.querySelector('[data-field=last-check]').title=latest?.checked_at?timestamp(latest.checked_at):'No completed check yet';
@@ -221,11 +285,11 @@ window.ivReliability = (() => {
     }
     if(editing){const saved=monitors.find(m=>m.id===editing.id);if(!saved || saved.revision!==editing.revision)formError('These settings changed elsewhere. Your draft is intact; cancel and reopen the monitor to use its current revision.');}
     text($('updated'),'Updated '+clockTime(payload.generated_at));$('updated').title=timestamp(payload.generated_at);
-    notice(payload.demo_read_only?'Demo workspace: monitoring is read-only and no external checks are sent.':payload.worker_enabled?'':'The monitoring worker is paused by the operator. Missing checks remain unknown.');
+    notice(practice()?'':payload.demo_read_only?'Demo workspace: monitoring is read-only and no external checks are sent.':payload.worker_enabled?'':'The monitoring worker is paused by the operator. Missing checks remain unknown.');
     controls();
   }
   function markStale(message) {
-    stale=true;root().dataset.freshness='stale';notice(message,'error');
+    stale=true;controls();root().dataset.freshness='stale';notice(message,'error');
     for(const id of ['passing','failing','unknown'])text($(id),'—');
     $('cards').querySelectorAll('[data-field=latest]').forEach(node=>text(node,'Stale view'));
     $('cards').querySelectorAll('[data-field=dot]').forEach(node=>node.dataset.state='unknown');
@@ -272,7 +336,9 @@ window.ivReliability = (() => {
   }
   window.addEventListener('infraveil:access-paused',()=>{accessStopped=true;clearTimeout(timer);inflight?.abort();controls();});
   window.addEventListener('infraveil:access-resumed',()=>{accessStopped=false;if(active){refresh();schedule();}});
-  window.addEventListener('infraveil:session-expired',()=>viewChanged(''));
+  function clearPractice(){practiceRows=[];if(demoPage){snapshot=null;responseData=null;accessStopped=true;closeEditor(false);$('cards').replaceChildren();}}
+  window.addEventListener('infraveil:workspace-stale',clearPractice);
+  window.addEventListener('infraveil:session-expired',()=>{clearPractice();viewChanged('');});
   window.addEventListener('pagehide',()=>viewChanged(''));
   queueMicrotask(()=>{if(typeof getCurrentViewId==='function' && getCurrentViewId()==='reliability')viewChanged('reliability');});
   return {viewChanged,refresh};

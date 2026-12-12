@@ -2,35 +2,18 @@
             id="view-internal-network"
             class="view-section hidden operator-log-page flex flex-col w-full px-6 xl:px-8"
           >
-            <div class="flex flex-col gap-4 mb-6">
-              <div
-                class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4"
-              >
-                <div class="flex items-center gap-4">
-                  <div>
-                    <div
-                      class="text-[10px] uppercase tracking-widest"
-                      style="color: var(--text-subtle)"
-                    >
-                      Internal
-                    </div>
-                    <div class="text-sm mt-1" style="color: var(--text-muted)">
-                      Calls between Infraveil's control plane and your launchers
-                      and agents — heartbeats, policy syncs, and commands.
-                      Use Entire fleet to find calls with no recorded server or workload.
-                    </div>
-                  </div>
-                  <input
-                    id="internal-network-search"
+            <div class="ns-log-tools">
+              <div class="ns-log-filters">
+                <div class="ns-find-request">
+                  <label class="ns-search"><i data-lucide="search" aria-hidden="true"></i><input id="internal-network-search" aria-label="Search control traffic" type="search"
                     placeholder="Search internal route, payload, call..."
                     class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-64"
                     oninput="renderInternalNetwork()"
-                  />
+                  /></label>
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
                   <select
-                    id="internal-network-method-filter"
-                    class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-32 appearance-none cursor-pointer"
+                    id="internal-network-method-filter" aria-label="HTTP method" class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-32 appearance-none cursor-pointer"
                     onchange="renderInternalNetwork()"
                   >
                     <option value="all">All Methods</option>
@@ -40,8 +23,7 @@
                     <option value="DELETE">DELETE</option>
                   </select>
                   <select
-                    id="internal-network-limit"
-                    class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-32 appearance-none cursor-pointer"
+                    id="internal-network-limit" aria-label="Maximum rows" class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-32 appearance-none cursor-pointer"
                     onchange="renderInternalNetwork()"
                   >
                     <option value="60">Latest 60</option>
@@ -69,8 +51,7 @@
                 </div>
               </div>
               <div
-                id="internal-network-summary-bar"
-                class="grid grid-cols-2 xl:grid-cols-5 gap-3"
+                id="internal-network-summary-bar" data-ns-log-counts class="ns-strip"
               ></div>
             </div>
             <div

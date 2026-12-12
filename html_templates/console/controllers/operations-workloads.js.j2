@@ -313,7 +313,8 @@
               offline: count("offline_services", t.agents.filter((agent) => !agent.operator_stopped && String(agent.status || "").toLowerCase() !== "online").length),
               security: activityAvailable ? count("security_events_15m", t.recentSecurityEvents.length) : "-",
             };
-          const renderSignature = JSON.stringify({
+          const contained=o?.dataset?.filter==="contained";
+          const renderSignature = JSON.stringify({ contained,
             incidents: e.map((item) => ({
               severity: item.severity,
               status: item.status,
@@ -330,51 +331,68 @@
           });
           if (renderSignature === lastIncidentRenderSignature) return;
           lastIncidentRenderSignature = renderSignature;
-          n &&
-            (n.innerHTML = [
-              renderOpsCard("Macro Incidents", summary.open, "runtime impact, degraded services, or broad pressure"),
-              renderOpsCard("Contained Noise", summary.contained, "blocked or limited without blast radius"),
-              renderOpsCard("Offline Agents", summary.offline, "workloads needing attention"),
-              renderOpsCard("Security Signals", summary.security, "micro detail retained in the event log"),
-            ].join(""));
-          if (!o) return;
-          if (!e.length) {
-            o.innerHTML =
-              `<div class="acrylic-panel rounded-2xl p-8 text-center"><div class="text-lg text-white">${!activityAvailable ? "Monitoring data unavailable." : healthUnknown ? "Runtime health unknown." : "No active incidents detected."}</div><div class="text-sm mt-2" style="color: var(--text-muted)">${!activityAvailable ? "Runtime, policy, and telemetry activity is currently unknown." : healthUnknown ? "Fresh workload health evidence is unavailable. Request and security metrics are shown where available." : "Runtime, policy, and telemetry signals are currently quiet."}</div></div>`;
-          } else {
-            o.innerHTML = e
-              .map(
-                (e) => {
-                  const t = incidentTone(e);
-                  return `<div class="acrylic-panel rounded-2xl p-6 border ${t.accent}">
-                  <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
-                    <div class="flex items-start gap-4 min-w-0">
-                      <div class="h-11 w-11 rounded-2xl border border-white/10 bg-black/25 flex items-center justify-center shrink-0">
-                        <i data-lucide="${t.icon}" class="w-5 h-5 text-white/80"></i>
-                      </div>
-                      <div class="min-w-0">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <span class="px-2.5 py-1 rounded-full border text-[10px] uppercase tracking-widest font-bold ${severityClass(e.severity)}">${escapeHtml(e.severity)}</span>
-                        <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">${escapeHtml(e.status)}</span>
-                        <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">${escapeHtml(e.owner)}</span>
-                        <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full border border-white/10 bg-black/20 text-[10px] uppercase tracking-widest" style="color: var(--text-muted)"><span class="h-1.5 w-1.5 rounded-full ${t.dot}"></span>${escapeHtml(t.label)}</span>
-                      </div>
-                      <h3 class="text-xl text-white mt-4">${escapeHtml(e.title)}</h3>
-                      <p class="text-sm mt-2" style="color: var(--text-muted)">${escapeHtml(e.detail)}</p>
-                      <p class="text-xs mt-3" style="color: var(--text-subtle)">${escapeHtml(e.impact)}</p>
-                      </div>
-                    </div>
-                    <button data-view="${escapeHtml(e.view)}" onclick="switchView(this.dataset.view)" class="btn-secondary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest shrink-0">Review Evidence</button>
-                  </div>
-                  <div class="grid md:grid-cols-3 gap-3 mt-5">
-                    ${e.actions.map((t) => `<div class="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-xs text-white flex items-center gap-2"><span class="h-1.5 w-1.5 rounded-full bg-white/35"></span>${escapeHtml(t)}</div>`).join("")}
-                  </div>
-                </div>`;
-                },
-              )
-              .join("");
+          const setCount=(id,num)=>{
+            const target=document.getElementById(id);
+            if(target)target.textContent=num==="-"?"":`(${num})`;
+          };
+          setCount("ns-open-total",summary.open);
+          setCount("ns-contained-total",summary.contained);
+          if(n)n.innerHTML=[
+            renderOpsCard("Offline agents",summary.offline,"Agents without a current connection"),
+            renderOpsCard("Security events · 15 min",summary.security,"Latest security activity"),
+          ].join("");
+          if(!o)return;
+          const visible=contained?s:r;
+          if(!visible.length){
+            const title=!activityAvailable ? "Monitoring data unavailable." : contained ?
+              "No contained events reported." : healthUnknown ? "Runtime health unknown." : "No active incidents reported.";
+            const description=!activityAvailable?"Recent activity is unavailable. Check the latest server and workload reports.":
+              contained?"This view shows observed or contained events without a confirmed wider impact.":
+              healthUnknown?"Fresh workload health evidence is unavailable. Check server connections before taking action.":
+              "The latest report lists no open incidents. Check the service catalog for individual health reports.";
+            o.innerHTML=`<div class="ns-panel ns-event-row"><span class="ns-glyph"><i data-lucide="${healthUnknown||!activityAvailable?"radio-tower":"activity"}"></i></span><div><h3>${title}</h3><p>${description}</p></div></div>`;
+            const link=healthUnknown?"launcher":"catalog";
+            if(window.ivWorkspace?.canView?.(link)){
+              const open=document.createElement("button");
+              open.className="ns-small";open.type="button";
+              open.textContent=healthUnknown?"Check servers":"Service catalog";
+              open.onclick=()=>switchView(link);
+              o.firstElementChild.append(open);
+            }
+          }else{
+            const stage=document.createElement("div");
+            for(const [index,entry] of visible.entries()){
+              const tone=incidentTone(entry);
+              const level=String(entry.severity||"").toUpperCase();
+              const color=level==="SEV1"?"bad":contained?"blue":"warn";
+              const row=document.createElement("article");
+              row.className="ns-panel ns-event-row";
+              row.dataset.ivRowKey=[contained,index,entry.title].join(":");
+              const steps=Array.isArray(entry.actions)?entry.actions:[];
+              row.innerHTML=`<span class="ns-glyph" data-tone="${color}"><i data-lucide="${tone.icon}"></i></span>
+                <div><h3>${escapeHtml(entry.title)}</h3><p>${escapeHtml(entry.detail)}</p>
+                <details class="ns-event-detail"><summary>Impact and next steps</summary><p>${escapeHtml([level,entry.owner,entry.status].filter(Boolean).join(" · "))}</p>
+                  <p>${escapeHtml(entry.impact||"Impact unconfirmed.")}</p>
+                  <ul>${steps.map(step=>`<li>${escapeHtml(step)}</li>`).join("")}</ul>
+                </details></div>
+                <span class="ns-state" data-tone="${color}">${tone.label}</span>`;
+              if(window.ivWorkspace?.canView?.(entry.view)){
+                const link=document.createElement("button");
+                link.type="button";link.className="ns-small";link.dataset.view=entry.view;
+                link.innerHTML='<i data-lucide="search"></i>Investigate';
+                row.append(link);
+              }
+              stage.append(row);
+            }
+            window.lucide?.createIcons({root:stage});
+            if(window.ivStableLogRows)window.ivStableLogRows(o,stage);
+            else o.replaceChildren(...stage.children);
+            o.onclick=event=>{
+              const target=event.target.closest("button[data-view]")?.dataset.view;
+              if(target&&window.ivWorkspace?.canView?.(target))switchView(target);
+            };
           }
-          window.lucide && lucide.createIcons();
+          window.lucide?.createIcons({root:o});
         }
         function renderStatusPage() {
           const e = buildIncidentRecords(),
@@ -481,12 +499,13 @@
               id: item.service_id || item.agent_id,
               name: item.name,
               status: item.status,
-              type: item.type,
+              type: item.type, mode:item.runtime_status?.manifest?.mode || item.runtime?.manifest?.mode || item.deployment_mode,
+              profile:item.runtime_profile, version:item.version || item.release_version || item.runtime_status?.payload_version,
               launcher: item.launcher_host_id,
               payload: item.payload_hash || item.runtime?.payload_hash,
               evidence: workloadRuntimeEvidence(item, e.hosts.find((host) => host.host_id === item.launcher_host_id)).detail,
             })),
-            hosts: e.hosts.map((item) => ({ id: item.host_id, status: item.status })),
+            hosts: e.hosts.map((item) => ({ id: item.host_id, name:item.name, status: item.status })),
           });
           if (renderSignature === lastServiceCatalogRenderSignature) return;
           lastServiceCatalogRenderSignature = renderSignature;
@@ -497,46 +516,41 @@
               renderOpsCard("Connected agents", e.agents.filter((e) => "online" === String(e.status || "").toLowerCase()).length, "agent heartbeats; not app health"),
               renderOpsCard("Policy Events", e.summary?.security_events_15m ?? e.securityEvents.length, e.serverBacked ? "last 15 minutes" : "recorded security activity"),
             ].join(""));
+          const totalNode = document.getElementById("ns-service-total");
+          if (totalNode) totalNode.textContent = String(e.summary?.services ?? e.agents.length);
           if (!n) return;
-          const o = e.agents.length
-            ? e.agents
-            : [{ name: "No workloads registered", status: "pending", type: "API workload" }];
-          n.innerHTML = o
-            .map((t) => {
-              const n = e.hosts.find((host) => host.host_id === t.launcher_host_id || (Array.isArray(host.assigned_agent_ids) && host.assigned_agent_ids.includes(t.agent_id || t.service_id))),
-                evidence = workloadRuntimeEvidence(t, n);
-              return `<div class="acrylic-panel rounded-2xl p-6">
-                <div class="flex items-start justify-between gap-4">
-                  <div class="min-w-0">
-                    <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Service</div>
-                    <h3 class="text-xl text-white mt-2 truncate">${escapeHtml(t.name || t.agent_id || "Unnamed workload")}</h3>
-                    <div class="text-xs mt-2 font-mono-cli" style="color: var(--text-muted)">${escapeHtml(t.agent_id || "not registered")}</div>
-                  </div>
-                  <span title="${escapeHtml(evidence.detail)}" class="px-2.5 py-1 rounded-full border text-[10px] uppercase tracking-widest text-${evidence.color}-300 border-${evidence.color}-500/30 bg-${evidence.color}-500/10">${escapeHtml(evidence.label)}</span>
-                </div>
-                <div class="text-xs mt-3" style="color: var(--text-muted)">${escapeHtml(evidence.explanation)}</div>
-                <div class="text-[10px] mt-1" style="color: var(--text-subtle)">${escapeHtml(evidence.ageText)}</div>
-                <div class="grid md:grid-cols-2 gap-3 mt-5">
-                  <div class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-                    <div class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">Runtime</div>
-                    <div class="text-sm text-white mt-1">${escapeHtml(t.runtime_profile || t.type || "Runtime contract")}</div>
-                  </div>
-                  <div class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-                    <div class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">Host</div>
-                    <div class="text-sm text-white mt-1">${escapeHtml(n?.name || t.launcher_host_id || "Unassigned")}</div>
-                  </div>
-                  <div class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-                    <div class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">Contract</div>
-                    <div class="text-sm text-white mt-1 font-mono-cli truncate">${escapeHtml(t.payload_hash || t.runtime?.payload_hash || "not attached")}</div>
-                  </div>
-                  <div class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-                    <div class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">Owner</div>
-                    <div class="text-sm text-white mt-1">Workspace operators</div>
-                  </div>
-                </div>
-              </div>`;
-            })
-            .join("");
+          const hosts = new Map(e.hosts.map(item=>[item.host_id,item]));
+          const rows = e.agents.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),undefined,{numeric:true})).map(item => {
+            const id = item.agent_id || item.service_id || "";
+            const host = hosts.get(item.launcher_host_id) || e.hosts.find(h=>h.assigned_agent_ids?.includes(id));
+            const evidence = workloadRuntimeEvidence(item, host);
+            const runtime = item.runtime_status || item.runtime || {};
+            const label = item.name || id || "Unnamed workload";
+            const kind = item.runtime_profile || item.type || runtime.manifest?.mode || "Not reported";
+            const mode = runtime.payload_mode || runtime.manifest?.mode || item.deployment_mode;
+            const version = item.version || item.release_version || runtime.payload_version || "";
+            const status = evidence.healthy && evidence.reports===3 ? "good" : !evidence.connected || evidence.stale || evidence.staleRuntime ? "idle" : evidence.color==="red" ? "bad" : "warn";
+            const name = host?.name || host?.label || (item.launcher_host_id ? "Assigned server" : "Unassigned");
+            return `<details class="ns-item" data-iv-row-key="catalog:${escapeHtml(id)}">
+              <summary class="ns-row" title="${escapeHtml(evidence.detail)}">
+                <span class="ns-object"><span class="ns-glyph"><i data-lucide="box"></i></span><span><strong>${escapeHtml(label)}</strong>${version?`<small>${escapeHtml(String(version))}</small>`:""}</span></span>
+                <span class="ns-cell" data-label="Runtime">${escapeHtml(String(kind))}</span>
+                <span class="ns-cell" data-label="Mode">${escapeHtml(mode ? String(mode).replaceAll("_"," ").replaceAll("-"," ") : "—")}</span>
+                <span class="ns-cell" data-label="Server">${escapeHtml(name)}</span>
+                <span class="ns-state" data-tone="${status}">${escapeHtml(evidence.label)}</span>
+                <span class="ns-disclose">Details</span>
+              </summary>
+              <div class="ns-reveal">
+                <p>${escapeHtml(evidence.explanation)} ${escapeHtml(evidence.ageText)}</p>
+                <dl class="ns-facts"><div><dt>Workload ID</dt><dd><code>${escapeHtml(id||"Not assigned")}</code></dd></div>
+                <div><dt>Runtime contract</dt><dd><code>${escapeHtml(item.payload_hash || runtime.payload_hash || "Not reported")}</code></dd></div>
+                <div><dt>Owner</dt><dd>Workspace operators</dd></div></dl>
+                ${id ? `<div class="ns-actions"><button type="button" class="ns-small" data-workload="${escapeHtml(id)}" onclick="openAgentLogs(this.dataset.workload)">Application output</button></div>` : ""}
+              </div></details>`;
+          });
+          const html = rows.join("") || '<p class="ns-empty">No workloads match this view. Clear the search or choose a different server.</p>';
+          if (window.ivStableLogRows) window.ivStableLogRows(n,html);
+          else n.innerHTML = html;
           window.lucide && lucide.createIcons();
         }
         async function fetchOperationsState(e = !0) {
@@ -721,7 +735,7 @@
                 status: e.status,
                 payload_hash: e.payload_hash || "",
                 evidence: evidence.detail,
-                reports: evidence.reports,
+                reports: evidence.reports, profile:e.runtime_profile, cpu:e.reported_usage?.cpu, memory:e.reported_usage?.memory,
               })),
             );
             e.agents.forEach((e) => {
@@ -736,7 +750,7 @@
                  (
                 0 === e.agents.length
                   ? (c.innerHTML =
-                      '<tr><td colspan="6">'+(fleetSurfaceViewState('deployments').query ? 'No workloads match your search. Clear the search to see all workloads.' : 'No workloads in this scope.')+'</td></tr>')
+                      '<tr><td colspan="8">'+(fleetSurfaceViewState('deployments').query ? 'No workloads match your search. Clear the search to see all workloads.' : 'No workloads match this view.')+'</td></tr>')
                   : (window.ivStableLogRows(c, rows.map(({ agent: e, host, evidence }) => {
                       const t = evidence.color,
                         n = escapeHtml(evidence.label),
@@ -756,22 +770,38 @@
                           can("workloads.control") ? button("rename", "Rename") + button("restart", "Restart") + button("stop", "Stop") : "",
                           can("deployments.write") ? button("delete", "Delete workload data") : "",
                         ].join("");
-                      return '<tr data-workload-row="' + id + '" data-host-id="' + escapeHtml(e.launcher_host_id || "") + '" data-label="' + name + '" data-kind="' + escapeHtml(o) + '">' +
-                        '<td data-col="Select"><input type="checkbox" class="infraveil-check" data-workload-select="' + id + '" aria-label="Select ' + name + '"' + (fleetSelectionState.selectedWorkloadIds.has(e.agent_id) ? ' checked' : '') + '></td>' +
-                        '<td data-col="Workload"><button class="desk-name" data-row-action="inspect">' + name + '</button><small>' + escapeHtml(o) + '</small></td>' +
-                        '<td data-col="Server">' + escapeHtml(hostLabel) + '</td>' +
-                        '<td data-col="Application health"><span>' + n + '</span>' +
-                        '<span class="ns-startup" data-stage="' + evidence.reports + '" role="img" aria-label="' +
-                        ['Awaiting current agent report','Agent connected','Application processes running','Application health confirmed'][evidence.reports] +
-                        '"><i></i><i></i><i></i></span>' +
-                        '<details><summary>Evidence</summary><p>From left to right, the bars show a current agent report, running application processes and confirmed health.</p><p>' + escapeHtml(evidence.explanation) + '</p><p>' + escapeHtml(evidence.ageText) + '</p></details></td>' +
-                        '<td data-col="Last report">' + escapeHtml(lastReport) + '</td>' +
-                        '<td data-col="Actions"><details class="desk-row-menu"><summary aria-label="Actions for ' + name + '">Actions</summary>' +
-                        '<div class="desk-row-action-list">' + button("logs", "Application output") + menu + '</div>' +
-                        '<dl class="desk-row-identifiers"><dt>Workload ID</dt><dd><code>' + id + '</code></dd>' +
-                        (r ? '<dt>Contract</dt><dd><code>' + escapeHtml(r) + '</code></dd>' : '') + '</dl></details></td></tr>';
+                      const observed = evidence.connected && !evidence.stale && evidence.reports>0;
+                      const sample = value => observed && Number.isFinite(value) && value>=0 && value<=100 ? Math.round(value) : null;
+                      const metric=(value,label)=>value==null?'<span class="ns-missing" aria-label="No current '+label+' sample">—</span>':
+                        `<span class="ns-load" title="Last recorded ${label} reported by the agent"><span class="ns-gauge" aria-hidden="true"><i style="width:${value}%"></i></span>${value}%</span>`;
+                      const tone=evidence.reports===3?"good":!observed?"idle":t==="red"?"bad":"warn";
+                      const state=evidence.reports===3?"Healthy":evidence.label==="App reported unhealthy"?"Unhealthy":evidence.label;
+                      const kind=e.runtime_profile || o;
+                      const icon=/worker|queue/i.test(kind)?"cpu":/web|front/i.test(kind)?"globe":/gateway/i.test(kind)?"network":"box";
+                      const steps=['Awaiting current agent report','Agent connected','Application processes running','Application health confirmed'];
+                      return `<tr data-workload-row="${id}" data-host-id="${escapeHtml(e.launcher_host_id||"")}" data-label="${name}" data-kind="${escapeHtml(o)}">
+                        <td data-col="Select"><input type="checkbox" class="infraveil-check" data-workload-select="${id}" aria-label="Select ${name}" ${fleetSelectionState.selectedWorkloadIds.has(e.agent_id)?"checked":""}></td>
+                        <td data-col="Workload"><button class="desk-name ns-object" data-row-action="inspect" title="${name}"><span class="ns-glyph"><i data-lucide="${icon}"></i></span><span><strong>${name}</strong><small>${escapeHtml(kind)}</small></span></button></td>
+                        <td data-col="Application health"><span class="ns-state" data-tone="${tone}" title="${escapeHtml(evidence.detail)}">${escapeHtml(state)}</span></td>
+                        <td data-col="Server"><span class="ns-server-cell"><i data-lucide="server"></i><span>${escapeHtml(hostLabel)}</span></span></td>
+                        <td data-col="CPU">${metric(sample(e.reported_usage?.cpu),"CPU")}</td><td data-col="Memory">${metric(sample(e.reported_usage?.memory),"memory")}</td>
+                        <td data-col="Health"><details class="ns-observation">
+                          <summary aria-label="Health evidence for ${name}" title="${escapeHtml(steps[evidence.reports])}">
+                            <span class="ns-startup" data-stage="${evidence.reports}" role="img" aria-label="${steps[evidence.reports]}"><i></i><i></i><i></i></span>
+                            <small>${escapeHtml(lastReport)}</small>
+                          </summary>
+                          <div class="ns-observation-body" popover="manual"><strong>${n}</strong><p>Each step needs a fresh report. Agent connection, running processes and application health are checked in order.</p><p>${escapeHtml(evidence.explanation)}</p><p>${escapeHtml(evidence.ageText)}</p></div>
+                        </details></td>
+                        <td data-col="Actions"><details class="desk-row-menu"><summary aria-label="Actions for ${name}"><i data-lucide="ellipsis"></i></summary>
+                          <div class="ns-action-sheet" popover="manual">
+                            <div class="desk-row-action-list">${button("logs","Application output")}${menu}</div>
+                            <dl class="desk-row-identifiers"><dt>Workload ID</dt><dd><code>${id}</code></dd>
+                            ${r?`<dt>Contract</dt><dd><code>${escapeHtml(r)}</code></dd>`:""}</dl>
+                          </div>
+                        </details></td></tr>`;
                     }).join("")),
                     lucide.createIcons()),
+                 window.ivWorkspacePresentation?.assignments?.(rows),
                  updateWorkloadBulkActions(),
                  (lastDeploymentsSignature = m));
           }

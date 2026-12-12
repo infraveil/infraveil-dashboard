@@ -807,6 +807,30 @@
           o && (o.innerHTML = evidenceChains(e).map((e) => evidenceCard(e[0], e[1], e[2])).join(""));
           s && (s.innerHTML = capabilityList(n.launcherCapabilities));
           a && (a.innerHTML = capabilityList(n.agentCapabilities));
+          const hosts=document.getElementById("ns-runtime-hosts");
+          if(hosts){
+            const agents=e?.agents||[];
+            const cards=(e?.launcher_hosts||[]).map(host=>{
+              const id=host.host_id||host.launcher_host_id||"";
+              const matched=agents.filter(agent=>agent.launcher_host_id===id || host.assigned_agent_ids?.includes(agent.agent_id));
+              const assigned=Array.isArray(host.assigned_agent_ids)?host.assigned_agent_ids.length:matched.length;
+              const reports=matched.filter(a=>a.runtime_status_at || a.runtime_heartbeat_at).length;
+              const label=host.name||host.label||"Server";
+              const runtime=host.runtime_status||{};
+              const version=runtime.launcher_version||runtime.version||host.launcher_version;
+              const online=host.status==="online";
+              return `<article class="ns-panel ns-host-card" data-iv-row-key="runtime:${escapeHtml(id)}">
+                <div class="ns-head"><h3 class="ns-object"><span class="ns-glyph"><i data-lucide="server"></i></span><span><strong>${escapeHtml(label)}</strong><small>${escapeHtml(host.region||"Linux server")}</small></span></h3>
+                  <span class="ns-state" data-tone="${online?"good":"idle"}">${online?"Online":"Awaiting sync"}</span></div>
+                <div class="ns-pad"><dl class="ns-pairs">
+                  <div><dt>Launcher</dt><dd>${escapeHtml(String(version||"Version unreported"))}</dd></div>
+                  <div><dt>Assigned workloads</dt><dd>${assigned}</dd></div>
+                  <div><dt>Agent reports in view</dt><dd>${reports} of ${matched.length}</dd></div>
+                </dl><button type="button" class="ns-link" data-host="${escapeHtml(id)}" data-host-name="${escapeHtml(label)}" onclick="window.ivDesk.openScope('launcher',this.dataset.host,this.dataset.hostName,this.dataset.host,'launcher')">Server controls <i data-lucide="arrow-right"></i></button></div>
+              </article>`;
+            });
+            window.ivStableLogRows(hosts,cards.join("")||'<p class="ns-empty">No servers in the selected scope.</p>');
+          }
           lucide.createIcons();
         }
         function runtimeSurfacePayload(view, payload) {
@@ -846,9 +870,9 @@
           }).sort((e, t) => {
             const n = e.runtime_status || {},
               r = t.runtime_status || {};
-            if ("name" === o) return String(e.name || e.agent_id || "").localeCompare(String(t.name || t.agent_id || ""));
+            if ("name" === o) return String(e.name || e.agent_id || "").localeCompare(String(t.name || t.agent_id || ""),undefined,{numeric:true});
             if ("versions" === o) return ((r.payload_cache?.cached_versions || []).length || 0) - ((n.payload_cache?.cached_versions || []).length || 0);
-            return (Number(r.event_queue_size || 0) + Number(r.event_drop_count || 0) * 100) - (Number(n.event_queue_size || 0) + Number(n.event_drop_count || 0) * 100);
+            return (Number(r.event_queue_size || 0) + Number(r.event_drop_count || 0) * 100) - (Number(n.event_queue_size || 0) + Number(n.event_drop_count || 0) * 100) || String(e.name||"").localeCompare(String(t.name||""),undefined,{numeric:true});
           }).map((e) => {
             const t = e.runtime_status || {},
               n = t.payload_cache || {},
@@ -859,29 +883,29 @@
               a = n.rollback_available === true ? "Rollback available" : n.known_good_available === true ? "Known-good cached" : n.cache_present || n.encrypted ? "Cache unverified" : "No cache reported",
               i = runtimeReportedCount(t.event_queue_size),
               c = runtimeReportedCount(t.event_drop_count);
-            return `<div class="iv-trust-card" data-iv-row-key="cache:${escapeHtml(e.agent_id || e.id || "")}">
-              <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
-                <div class="min-w-0">
-                  <div class="text-sm text-white font-semibold truncate">${escapeHtml(r)}</div>
-                  <div class="text-[11px] mt-1 font-mono-cli truncate" style="color: var(--text-subtle)">contract ${escapeHtml(String(s))}</div>
-                </div>
-                <div class="text-[10px] uppercase tracking-widest px-2 py-1 rounded-full border ${n.known_good_available === true ? "text-emerald-300 border-emerald-400/25 bg-emerald-500/10" : "text-amber-300 border-amber-400/25 bg-amber-500/10"}">${escapeHtml(a)}</div>
-              </div>
-              <div class="grid md:grid-cols-4 gap-3 mt-4 text-xs">
-                ${evidenceCard("Cached versions", runtimeReportedCount(n.version_count, n.cached_versions), "Stored copies; not all are known-good.")}
-                ${evidenceCard("Cached At", n.cached_at ? new Date(1e3 * Number(n.cached_at)).toLocaleString() : "-", "Last runtime cache write.")}
-                ${evidenceCard("Queue", i, "Events waiting to post.")}
-                ${evidenceCard("Dropped", c, "Events dropped under pressure.")}
-              </div>
-              ${recovery.phase ? `<div class="iv-assurance-item mt-3"><div><strong>${escapeHtml(recovery.phase === "blocked" ? "Automatic retries paused" : recovery.phase === "repairing" ? "Verifying recovery" : "Retrying runtime")} · ${Number(recovery.attempts || 0)}/${Number(recovery.limit || 3)} attempts</strong><span>${escapeHtml(recovery.cause || "Failure details not reported")}</span><span>${escapeHtml(recovery.repair?.detail || "")}</span><span>${escapeHtml(recovery.next_action || "Inspect Agent logs before retrying.")}</span></div></div>` : ""}
+            const id=e.agent_id || e.id || "";
+            const tone=n.known_good_available===true || n.rollback_available===true?"good":n.cache_present||n.encrypted?"warn":"idle";
+            return `<details class="ns-item" data-iv-row-key="cache:${escapeHtml(id)}">
+              <summary class="ns-row">
+                <span class="ns-object"><span class="ns-glyph"><i data-lucide="database"></i></span><span><strong>${escapeHtml(r)}</strong>
+                <small>${n.cached_at?"Cached "+escapeHtml(new Date(1000*Number(n.cached_at)).toLocaleString()):"No cache timestamp"}</small></span></span>
+                <span class="ns-state" data-tone="${tone}">${escapeHtml(a)}</span>
+                <span class="ns-cell" data-label="Versions">${runtimeReportedCount(n.version_count,n.cached_versions)}</span>
+                <span class="ns-cell" data-label="Queued reports">${i}</span>
+                <span class="ns-cell" data-label="Dropped" data-tone="${Number(c)>0?"warn":"idle"}">${c}</span>
+                <span class="ns-disclose">Inspect</span>
+              </summary>
+              <div class="ns-reveal">
+                <p>Runtime contract · <code>${escapeHtml(String(s))}</code></p>
+                ${recovery.phase ? `<div class="iv-assurance-item mt-3"><div><strong>${escapeHtml(recovery.phase === "blocked" ? "Automatic retries paused" : recovery.phase === "repairing" ? "Verifying recovery" : "Retrying runtime")} · ${Number(recovery.attempts || 0)}/${Number(recovery.limit || 3)} attempts</strong><span>${escapeHtml(recovery.cause || "Failure details not reported")}</span><span>${escapeHtml(recovery.repair?.detail || "")}</span><span>${escapeHtml(recovery.next_action || "Inspect Agent logs before retrying.")}</span></div></div>` : ""}
               ${allocation.ports ? `<div class="iv-detail-grid mt-3">${Object.entries(allocation.ports).map(([role, port]) => `<div><span>${escapeHtml(role === "gateway" ? "Gateway port" : role.replace("service:", "Service · "))}</span><code>${Number(port.assigned)}${port.changed ? ` · preferred ${Number(port.preferred)}` : ""}</code></div>`).join("")}</div>` : ""}
-              <div class="flex flex-wrap gap-2 mt-4">
-                <button data-workload="${escapeHtml(e.agent_id || e.id || "")}" onclick="sendSingleAgentCommand(this.dataset.workload, 'restart')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart</button>
-                <button data-workload="${escapeHtml(e.agent_id || e.id || "")}" onclick="sendSingleAgentCommand(this.dataset.workload, 'doctor')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Doctor</button>
-                <button data-workload="${escapeHtml(e.agent_id || e.id || "")}" onclick="openAgentLogs(this.dataset.workload)" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Logs</button>
-                <button data-runtime-copy="${runtimeEvidenceAttribute(String(s))}" data-runtime-copy-label="Runtime contract hash" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy Hash</button>
-              </div>
-            </div>`;
+                <div class="ns-actions">
+                  <button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'restart')" class="ns-small">Restart workload</button>
+                <button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'doctor')" class="ns-small">Diagnose</button>
+                <button type="button" data-workload="${escapeHtml(id)}" onclick="openAgentLogs(this.dataset.workload)" class="ns-small">Logs</button>
+                <button data-runtime-copy="${runtimeEvidenceAttribute(String(s))}" data-runtime-copy-label="Runtime contract hash" class="ns-small">Copy Hash</button>
+                </div>
+              </div></details>`;
           });
         }
         function renderCacheQueue(e) {
@@ -963,49 +987,58 @@
               const o = n.name || "service",
                 r = n.display_state || (n.alive ? "Alive" : "Stopped"),
                 s = n.source === "manifest";
-              return `<div class="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
-                  <div>
-                    <div class="text-sm text-white font-semibold">${escapeHtml(o)}</div>
-                    <div class="text-[11px] mt-1" style="color: var(--text-muted)">${escapeHtml(e.name || e.agent_id || "workload")} · ${s ? "manifest declared" : "runtime reported"}</div>
+              const id=e.agent_id || e.service_id || e.id || "";
+              const tone=!n.observation_current?"idle":!n.alive||n.healthy===false?"bad":n.healthy===true?"good":"warn";
+              return `<details class="ns-item" data-iv-row-key="proc:${escapeHtml(JSON.stringify([id,o]))}">
+                <summary class="ns-row">
+                  <span class="ns-object"><span class="ns-glyph"><i data-lucide="activity"></i></span><span><strong>${escapeHtml(e.name||id||"Workload")}</strong><small>${escapeHtml(o)} · ${escapeHtml(n.runtime_mode||n.runtime||t.manifest?.mode||"Unspecified")}</small></span></span>
+                  <span class="ns-state" data-tone="${tone}">${escapeHtml(r)}</span>
+                  <span class="ns-cell" data-label="Process ID">${escapeHtml(String(n.pid||"—"))}</span>
+                  <span class="ns-cell" data-label="Restarts">${s?"—":runtimeReportedCount(n.restart_count)}</span>
+                  <span class="ns-cell" data-label="Failed checks">${s?"—":runtimeReportedCount(n.health_failures)}</span>
+                  <span class="ns-disclose">Details</span>
+                </summary>
+                <div class="ns-reveal">
+                  ${s?'<p>Declared in the runtime contract. The agent has not confirmed a live process.</p>':""}
+                  ${n.report_note?`<p>${escapeHtml(n.report_note)}${n.last_reported_pid?` Last reported PID ${escapeHtml(String(n.last_reported_pid))}`:""}</p>`:""}
+                  <div class="ns-actions">
+                    ${!s && t.app_restart_protocol === 1 && n.manager === "agent" && n.alive === true && /^[0-9a-f]{32}$/.test(n.instance || "") && !APP_STATE.demo_mode && window.ivWorkspace?.allowed?.("workloads.control") ? `<button type="button" data-agent="${escapeHtml(e.agent_id || e.service_id || e.id || "")}" data-host="${escapeHtml(t.app_restart_host || "")}" data-label="${escapeHtml(e.name || "")}" data-service="${escapeHtml(o)}" data-instance="${escapeHtml(n.instance)}" onclick="window.ivDesk.reviewServiceRestart(this.dataset.agent,this.dataset.service,this.dataset.instance,this.dataset.host,this.dataset.label)" class="iv-button">Restart application</button>` : ""}
+                  <button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'restart')" class="ns-small">Restart Workload</button>
+                  <button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'doctor')" class="ns-small">Diagnose</button>
+                  <button type="button" data-workload="${escapeHtml(id)}" onclick="openAgentLogs(this.dataset.workload)" class="ns-small">Logs</button>
                   </div>
-                  <div class="text-[10px] uppercase tracking-widest px-2 py-1 rounded-full border ${n.alive && n.healthy !== false ? "text-emerald-300 border-emerald-400/25 bg-emerald-500/10" : n.observation_current === false || s ? "text-amber-300 border-amber-400/25 bg-amber-500/10" : "text-red-300 border-red-400/25 bg-red-500/10"}">${escapeHtml(r)}</div>
-                </div>
-                <div class="grid md:grid-cols-4 gap-3 mt-4 text-xs">
-                  ${evidenceCard("PID", n.pid || "-", "Service process id.")}
-                  ${evidenceCard("Restarts", n.restart_count || 0, "Restart count from supervisor.")}
-                  ${evidenceCard("Health Failures", n.health_failures || 0, "Failed health checks.")}
-                  ${evidenceCard("Runtime", n.runtime_mode || n.runtime || t.manifest?.mode || "-", "Runtime or manifest mode.")}
-                </div>
-                ${s ? '<div class="mt-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-[11px]" style="color: var(--text-muted)">Runtime has not emitted per-service PID/health rows yet, so this row is rendered from the manifest the agent loaded.</div>' : ""}
-                ${n.report_note ? `<p class="mt-3 text-xs" style="color:var(--text-muted)">${escapeHtml(n.report_note)}${n.last_reported_pid ? ` Last reported PID: ${escapeHtml(n.last_reported_pid)}.` : ""}</p>` : ""}
-                <div class="flex flex-wrap gap-2 mt-4">
-                  ${!s && t.app_restart_protocol === 1 && n.manager === "agent" && n.alive === true && /^[0-9a-f]{32}$/.test(n.instance || "") && !APP_STATE.demo_mode && window.ivWorkspace?.allowed?.("workloads.control") ? `<button type="button" data-agent="${escapeHtml(e.agent_id || e.service_id || e.id || "")}" data-host="${escapeHtml(t.app_restart_host || "")}" data-label="${escapeHtml(e.name || "")}" data-service="${escapeHtml(o)}" data-instance="${escapeHtml(n.instance)}" onclick="window.ivDesk.reviewServiceRestart(this.dataset.agent,this.dataset.service,this.dataset.instance,this.dataset.host,this.dataset.label)" class="iv-button">Restart application</button>` : ""}
-                  <button data-workload="${escapeHtml(e.agent_id || e.id || "")}" onclick="sendSingleAgentCommand(this.dataset.workload, 'restart')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart Workload</button>
-                  <button data-workload="${escapeHtml(e.agent_id || e.id || "")}" onclick="sendSingleAgentCommand(this.dataset.workload, 'doctor')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Doctor</button>
-                  <button data-workload="${escapeHtml(e.agent_id || e.id || "")}" onclick="openAgentLogs(this.dataset.workload)" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Logs</button>
-                </div>
-              </div>`;
+                </div></details>`;
             });
         }
         function manifestRows(e) {
-          return (e?.agents || []).map((e) => {
-            const t = agentRuntimeState(e),
-              n = t.manifest || {},
-              reportedServices = n.services ?? t.services,
-              serviceRows = Array.isArray(reportedServices) ? reportedServices : reportedServices && typeof reportedServices === "object" ? Object.values(reportedServices) : undefined;
-            return `<div class="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-              <div class="text-sm text-white font-semibold">${escapeHtml(e.name || e.agent_id || "workload")}</div>
-              <div class="grid md:grid-cols-2 gap-3 mt-4 text-xs">
-                ${evidenceCard("Mode", n.mode || "-", "Manifest execution mode.")}
-                ${evidenceCard("Services", runtimeReportedCount(n.service_count ?? t.service_count, serviceRows), "Services declared or running.")}
-                ${evidenceCard("Routes", runtimeReportedCount(n.route_count, n.routes), "Gateway routes declared.")}
-                ${evidenceCard("Gateway", n.gateway_listen || "-", "Gateway listen port.")}
-                ${evidenceCard("Persistent Paths", runtimeReportedCount(n.persistent_path_count), "Persistent paths mounted.")}
-                ${evidenceCard("Volumes", runtimeReportedCount(n.volume_count), "Volumes mounted.")}
+          return (e?.agents || []).slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),undefined,{numeric:true})).map(agent => {
+            const t=agentRuntimeState(agent), n=t.manifest || {}, id=agent.agent_id || agent.id || "";
+            const reported=n.services??t.services;
+            const list=Array.isArray(reported)?reported:reported&&typeof reported==="object"?Object.values(reported):null;
+            const services=runtimeReportedCount(n.service_count??t.service_count,list);
+            const routes=runtimeReportedCount(n.route_count,n.routes);
+            const paths=runtimeReportedCount(n.persistent_path_count,n.persistent_paths);
+            const volumes=runtimeReportedCount(n.volume_count,n.volumes);
+            const report=!!(n.mode || n.gateway_listen || services!=="-" || routes!=="-" || paths!=="-" || volumes!=="-");
+            const label=agent.name || id || "Workload";
+            return `<details class="ns-item" data-iv-row-key="manifest:${escapeHtml(id)}">
+              <summary class="ns-row">
+                <span class="ns-object"><span class="ns-glyph"><i data-lucide="file-code"></i></span><span><strong>${escapeHtml(label)}</strong><small>${report?"Manifest received":"Waiting for report"}</small></span></span>
+                ${report?`<span class="ns-cell" data-label="Mode">${escapeHtml(n.mode || "—")}</span>
+                <span class="ns-cell" data-label="Services">${services}</span>
+                <span class="ns-cell" data-label="Routes">${routes}</span>
+                <span class="ns-cell" data-label="Gateway">${escapeHtml(String(n.gateway_listen||"—"))}</span>`:
+                '<span class="ns-state ns-waiting">No manifest reported</span>'}
+                <span class="ns-disclose">Details</span>
+              </summary>
+              <div class="ns-reveal">
+                ${report?`<dl class="ns-facts">
+                  <div><dt>Persistent paths</dt><dd>${paths}</dd></div><div><dt>Volumes</dt><dd>${volumes}</dd></div>
+                  <div><dt>Background process</dt><dd>${t.payload_detached_ok===true?"Detached":t.payload_detached_ok===false?"Not detached":"Not reported"}</dd></div>
+                </dl>`:'<p>Connect the server and wait for the first workload report to see services, ports and storage.</p>'}
+                <div class="ns-actions"><button type="button" data-workload="${escapeHtml(id)}" onclick="openAgentLogs(this.dataset.workload)" class="ns-small">Application output</button></div>
               </div>
-              <div class="mt-3 text-[11px] leading-relaxed" style="color: var(--text-muted)">Detached/background state: ${escapeHtml(t.payload_detached_ok ? t.payload_detached_note || "active" : "not marked detached")}</div>
-            </div>`;
+            </details>`;
           });
         }
         function renderProcessSupervisor(e) {
@@ -1031,8 +1064,29 @@
             ["Mounts", Number(inventory.persistent_mounts ?? a).toLocaleString(), "Persistent paths and volumes declared."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
           const rows = processSupervisorRows(e);
-          i && (i.innerHTML = rows.join("") || `<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-4 py-4 text-xs" style="color: var(--text-muted)">${o.length ? "No received service rows match the current filters." : "No per-service runtime or manifest rows have been received for this scope."}</div>`);
-          c && (c.innerHTML = manifestRows(e).join("") || '<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-4 py-4 text-xs" style="color: var(--text-muted)">No manifest summaries are reporting yet.</div>');
+          const manifests=manifestRows(e);
+          const servicePanel=document.querySelector("#process-supervisor-grid [data-ns-process-list=services]");
+          const manifestPanel=document.querySelector("#process-supervisor-grid [data-ns-process-list=manifests]");
+          const tabGroup=document.getElementById("process-supervisor-grid");
+          const serviceFilter=document.getElementById("process-supervisor-filter")?.value || "all";
+          const emptyMessage=serviceFilter!=="all"?"No services match this filter. Try all services.":
+            "No process reports yet. The manifest view lists workloads waiting for an agent.";
+          if (i) window.ivStableLogRows(i,rows.join("")||`<p class="ns-empty" role="status">${emptyMessage}</p>`);
+          if (c) window.ivStableLogRows(c,manifests.join("")||'<p class="ns-empty" role="status">No matching workloads.</p>');
+          if(tabGroup && servicePanel && manifestPanel){
+            const buttons=[...tabGroup.querySelectorAll("[data-ns-process]")];
+            const show=key=>{
+              servicePanel.hidden=key!=="services";
+              manifestPanel.hidden=key!=="manifests";
+              document.getElementById("ns-process-filters").hidden=key!=="services";
+              for(const b of buttons)b.setAttribute("aria-pressed",String(b.dataset.nsProcess===key));
+            };
+            for(const b of buttons){
+              b.textContent=b.dataset.nsProcess==="services"?`Services · ${rows.length}`:`Runtime manifests · ${manifests.length}`;
+              b.onclick=()=>{tabGroup.dataset.choice=b.dataset.nsProcess;show(tabGroup.dataset.choice);};
+            }
+            show(tabGroup.dataset.choice || (o.length||!n.length?"services":"manifests"));
+          }
           lucide.createIcons();
         }
         function renderGatewayRoutes(e) {

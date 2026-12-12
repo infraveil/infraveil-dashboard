@@ -2,34 +2,18 @@
             id="view-network"
             class="view-section hidden operator-log-page flex flex-col w-full px-6 xl:px-8"
           >
-            <div class="flex flex-col gap-4 mb-6">
-              <div
-                class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4"
-              >
-                <div class="flex items-center gap-4">
-                  <div>
-                    <div
-                      class="text-[10px] uppercase tracking-widest"
-                      style="color: var(--text-subtle)"
-                    >
-                      Live Traffic
-                    </div>
-                    <div class="text-sm mt-1" style="color: var(--text-muted)">
-                      Every inbound request, the security decision (allow,
-                      block, or deceive), and the response sent back.
-                    </div>
-                  </div>
-                  <input
-                    id="network-search"
+            <div class="ns-log-tools">
+              <div class="ns-log-filters">
+                <div class="ns-find-request">
+                  <label class="ns-search"><i data-lucide="search" aria-hidden="true"></i><input id="network-search" aria-label="Search gateway requests" type="search"
                     placeholder="Search path, IP, method, stack..."
                     class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-64"
                     oninput="renderNetwork()"
-                  />
+                  /></label>
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
                   <select
-                    id="network-focus-filter"
-                    class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-40 appearance-none cursor-pointer"
+                    id="network-focus-filter" aria-label="Filter requests" class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-40 appearance-none cursor-pointer"
                     onchange="renderNetwork()"
                   >
                     <option value="all">All Traffic</option>
@@ -38,8 +22,7 @@
                     <option value="stacked">Policy Matches</option>
                   </select>
                   <select
-                    id="network-limit"
-                    class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-32 appearance-none cursor-pointer"
+                    id="network-limit" aria-label="Maximum rows" class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-32 appearance-none cursor-pointer"
                     onchange="renderNetwork()"
                   >
                     <option value="60">Latest 60</option>
@@ -67,8 +50,7 @@
                 </div>
               </div>
               <div
-                id="network-summary-bar"
-                class="grid grid-cols-2 xl:grid-cols-5 gap-3"
+                id="network-summary-bar" data-ns-log-counts class="ns-strip"
               ></div>
             </div>
             <div

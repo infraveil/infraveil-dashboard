@@ -231,6 +231,13 @@ window.ivWorkspaceTour = (() => {
   function synchronize(){
     const step=current();if(!step || panel.hidden)return;
     const view=$("#view-"+step.view),onPage=visible(view);
+    if(onPage&&step.target==="#iv-fleet-search"&&$("#operations-fleet-navigator")?.hidden){
+      window.dispatchEvent(new Event("iv:show-map"));
+    }
+    if(onPage&&step.target.includes("data-eval-view")){
+      const path=view.querySelector(".ns-starter-details");
+      if(path&&!path.open)path.open=true;
+    }
     const preferred=step.prefer && [...view.querySelectorAll(step.prefer)].find(el=>visible(el)&&!el.disabled);
     let found=onPage && (preferred || [...view.querySelectorAll(step.target)].find(el=>visible(el)&&!el.disabled));
     if(step.event==="workload" && found){

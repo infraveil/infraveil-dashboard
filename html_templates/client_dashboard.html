@@ -465,7 +465,11 @@
           <div class="flex items-center gap-4"></div>
         </header>
         <div id="dashboard-page-scroll" class="iv-dashboard-page-scroll flex-1 min-h-0 overflow-y-auto custom-scroll p-10 pt-4">
-          {% if app_config.workspace_context.synthetic %}<aside class="teams-notice" aria-label="Demo boundary"><strong>{{ 'Teams' if app_config.workspace_context.experience == 'teams' else 'Normal' }} demo preview</strong><p>Demo ID: <code>{{ app_config.workspace_context.workspace_id }}</code>. This is synthetic interface state. It does not send invitations, take payments or operate customer applications. <a href="/client/demos">Choose a different demo</a></p></aside>{% endif %}
+          {% if app_config.workspace_context.synthetic %}<aside class="teams-notice ns-demo-banner" aria-label="Demo boundary">
+            <span><strong>{{ 'Teams' if app_config.workspace_context.experience == 'teams' else 'Normal' }} demo preview</strong> · Sample data. No invitations, payments or live actions.</span>
+            <details><summary>Demo ID</summary><code>{{ app_config.workspace_context.workspace_id }}</code></details>
+            <a href="/client/demos">Choose a different demo</a>
+          </aside>{% endif %}
           <div id="workspace-scope-alert" class="teams-notice" role="alert" hidden><span></span> <a href="/client/workspaces" class="teams-button">Choose workspace</a> <button class="teams-button" onclick="location.reload()">Refresh this page</button></div>
           {% include "console/views/teams.html" %}
           {% block home %}{% include "console/views/overview.html" %}{% endblock %}

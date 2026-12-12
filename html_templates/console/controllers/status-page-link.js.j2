@@ -1,76 +1,160 @@
 
       (function () {
-        var statusLinkGeneration = 0, statusLinkChangePending = false;
-        function applyStatusLink(d) {
-          var row = document.getElementById("status-link-row");
-          var enable = document.getElementById("status-link-enable");
-          var input = document.getElementById("status-link-input");
-          var open = document.getElementById("status-link-open");
-          if (!row || !enable) return;
-          if (d && d.enabled && d.url) {
-            row.classList.remove("hidden");
-            row.style.display = "flex";
-            if (input) input.value = d.url;
-            if (open) open.href = d.url;
-            enable.textContent = "Enabled";
-            enable.disabled = true;
-            enable.style.opacity = "0.6";
-            enable.style.cursor = "default";
-          } else {
-            row.classList.add("hidden");
-            row.style.display = "none";
-            enable.textContent = "Generate link";
-            enable.disabled = false;
-            enable.style.opacity = "1";
-            enable.style.cursor = "pointer";
-          }
+        const $=id=>document.getElementById(id);
+        let revision=0, saving=false, enabled=false, draft=false, loaded=false;
+        const demo=()=>window.APP_CONFIG?.demo_mode===true;
+        const permitted=()=>!window.ivWorkspace?.stale&&!window.ivDashboardAccess?.paused&&window.ivWorkspace?.allowed('security.manage')===true;
+        const canShare=()=>!demo()&&permitted()&&loaded&&!saving;
+        const states={operational:"Operational",down:"Unavailable",unknown:"Health unknown"};
+        const tone=s=>s==="down"?"bad":s==="operational"?"good":"idle";
+        function make(tag,cls,content){
+          const el=document.createElement(tag);el.className=cls;
+          if(content!=null)el.textContent=content;
+          return el;
         }
-        window.loadStatusLink = function () {
-          if (statusLinkChangePending) return Promise.resolve(null);
-          var generation = ++statusLinkGeneration;
-          return fetch("/client/api/status-page", { credentials: "same-origin", headers: { Accept: "application/json" } })
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (d && generation === statusLinkGeneration) applyStatusLink(d); })
-            .catch(function () {});
-        };
-        function rotate(disable) {
-          if (statusLinkChangePending) {
-            if (window.showToast) showToast("A status-link change is still pending.", "info");
-            return Promise.resolve({ pending: true });
-          }
-          statusLinkChangePending = true;
-          statusLinkGeneration += 1;
-          return fetch("/client/api/status-page/rotate", {
-            method: "POST", credentials: "same-origin",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({ disable: !!disable }),
-          }).then(function (r) { return r.ok ? r.json() : null; })
-            .catch(function () { return null; })
-            .finally(function () { statusLinkChangePending = false; });
+        function hint(message){$('ns-share-hint').textContent=message;}
+        function controls(){
+          const locked=!canShare();
+          $('status-link-enable').hidden=enabled||demo()||!permitted();
+          $('status-link-enable').disabled=enabled||locked;
+          for(const id of ['ns-status-rotate','ns-status-disable'])$(id).hidden=!enabled||demo()||!permitted();
+          for(const id of ['ns-status-rotate','ns-status-disable'])$(id).disabled=locked;
+          $('ns-share-title').disabled=!loaded||saving||!permitted();
+          for (const input of $('ns-share-components').querySelectorAll('input'))input.disabled=saving||!permitted();
         }
-        window.generateStatusLink = function () {
-          return rotate(false).then(function (d) {
-            if (d && d.pending) return;
-            if (d && d.success) { applyStatusLink(d); if (window.showToast) showToast("Public status link generated.", "success"); }
-            else if (window.showToast) showToast("Couldn't generate link.", "error");
-          });
+        function renderPreview(){
+          const entries=[...$('ns-share-components').children].filter(n=>n.querySelector('input[type=checkbox]')?.checked);
+          const counts={operational:0,down:0,unknown:0};
+          const preview=$('ns-share-preview'),list=make("div","ns-scroll ns-public-list");
+          list.tabIndex=0;list.setAttribute("role","region");list.setAttribute("aria-label","Public service list");
+          for(const row of entries){
+            const state=Object.hasOwn(states,row.dataset.status)?row.dataset.status:'unknown';
+            counts[state]++;
+            const name=row.querySelector('input[type=text]').value.trim()||'Choose a public label';
+            const item=make("div","ns-public-row"),status=make("span","ns-state",states[state]);
+            status.dataset.tone=tone(state);item.append(make("strong","",name),status);list.appendChild(item);
+          }
+          const title=make("h3","",$('ns-share-title').value.trim()||"Service status");
+          const text=!entries.length?"Choose services to preview":counts.down?`${counts.down} ${counts.down===1?"service":"services"} unavailable`:counts.unknown?"Service health unconfirmed":"All services operational";
+          const head=make("div","ns-status-head"),state=make("span","ns-state",text);
+          state.dataset.tone=!entries.length?"idle":counts.down?"bad":counts.unknown?"warn":"good";
+          head.append(title,state);
+          const metrics=make("div","ns-public-summary");
+          for(const [k,v] of Object.entries(counts))metrics.append(make("span","",v+" "+states[k].toLowerCase()));
+          const y=preview.querySelector('.ns-public-list')?.scrollTop||0;
+          preview.replaceChildren(head,metrics,list);
+          list.scrollTop=y;
+          $('ns-share-count').textContent=entries.length+" / "+$('ns-share-components').querySelectorAll('input[type=checkbox]').length;
+        }
+        function changed(){
+          draft=true;
+          renderPreview();
+          hint(demo()?"Preview only. This demo never creates a public link.":enabled?"Unpublished changes. Save and rotate the link to replace the current page.":"Your selections stay private until you generate a link.");
+        }
+        function apply(data){
+          if(!Array.isArray(data?.services)||!data.preview)throw Error("The service list is unavailable.");
+          loaded=true;
+          enabled=!!(data.enabled&&data.url);
+          const row=$("status-link-row"),label=$("ns-sharing-status");
+          row.hidden=!enabled;row.classList.toggle("hidden",!enabled);
+          $('status-link-input').value=enabled?data.url:"";
+          if(enabled)$("status-link-open").href=data.url;
+          else $("status-link-open").removeAttribute("href");
+          label.dataset.tone=enabled?"good":"idle";
+          label.textContent=enabled?"Link active":demo()?"Preview only":"Private";
+          if(!draft){
+            $('ns-share-title').value=data.preview.name||"Service status";
+            const components=$('ns-share-components'),nodes=document.createDocumentFragment();
+            for(const service of data.services){
+              const container=make("div","ns-public-choice");
+              container.dataset.service=service.id;
+              container.dataset.status=service.status;
+              const label=make("label",""),choose=make("input","infraveil-check");
+              choose.type="checkbox";choose.checked=service.included===true;
+              label.append(choose,make("span","",service.workload));
+              const field=make("input","");field.type="text";field.maxLength=64;field.autocomplete="off";
+              field.setAttribute('aria-label','Public name for '+service.workload);
+              field.value=service.label;
+              container.append(label,field);nodes.append(container);
+            }
+            if(!data.services.length)nodes.append(make("p","ns-empty","No registered workloads yet."));
+            components.replaceChildren(nodes);
+          }else{
+            const byId=new Map(data.services.map(s=>[s.id,s.status]));
+            for(const row of $('ns-share-components').children)row.dataset.status=byId.get(row.dataset.service)||'unknown';
+          }
+          controls();renderPreview();
+          if(!draft)hint(demo()?"Demo preview only. No public link is created.":!permitted()?"Only members with sharing permission can publish changes.":enabled?"Anyone with this link can view the selected services.":"The page stays private until you generate a link.");
+        }
+        function settings(){
+          const labels=Object.create(null),seen=new Set();
+          const name=$('ns-share-title').value.trim();
+          const clean=v=>/^[\p{L}\p{N} +&()'-]{1,64}$/u.test(v)&&!/[0-9a-f]{16,}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i.test(v);
+          if(!clean(name))throw Error("Use a short page title without addresses, IDs or punctuation such as dots and slashes.");
+          for(const row of $('ns-share-components').children){
+            if(!row.querySelector('input[type=checkbox]')?.checked)continue;
+            const value=row.querySelector('input[type=text]').value.trim();
+            if(!clean(value)||seen.has(value.toLowerCase()))throw Error("Use a unique, plain public name for each included service.");
+            seen.add(value.toLowerCase());labels[row.dataset.service]=value;
+          }
+          if(!seen.size)throw Error("Include at least one service before publishing.");
+          return {name,labels};
+        }
+        window.loadStatusLink=async function(){
+          if(saving)return;
+          const current=++revision;
+          try{
+            const r=await fetch("/client/api/status-page",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+            if(!r.ok)throw Error();
+            const data=await r.json();
+            if(current===revision&&!window.ivWorkspace?.stale)apply(data);
+          }catch(_){
+            if(current!==revision)return;
+            loaded=false;controls();hint("Unable to verify link status. Reopen Status page to refresh.");
+            $('ns-sharing-status').textContent="Unavailable";
+          }
         };
-        window.rotateStatusLink = async function () {
-          if (!(await ivConfirm("Revoke the current link and generate a new one? The old link will stop working immediately.", { confirmText: "Revoke & regenerate", danger: true }))) return;
-          return rotate(false).then(function (d) {
-            if (d && d.pending) return;
-            if (d && d.success) { applyStatusLink(d); if (window.showToast) showToast("Old link revoked — new link is live.", "success"); }
-            else if (window.showToast) showToast("Couldn't regenerate link.", "error");
-          });
-        };
-        window.disableStatusLink = async function () {
-          if (!(await ivConfirm("Disable the public status page? The link will stop working until you generate a new one.", { confirmText: "Disable", danger: true }))) return;
-          return rotate(true).then(function (d) {
-            if (d && d.pending) return;
-            if (d && d.success) { applyStatusLink(d); if (window.showToast) showToast("Public status page disabled.", "success"); }
-            else if (window.showToast) showToast("Couldn't disable link.", "error");
-          });
-        };
+        async function publish(mode){
+          const disable=mode==="disable", replace=mode==="rotate";
+          if(!canShare()||enabled!==(disable||replace))return;
+          let presentation;
+          try{if(!disable)presentation=settings();}catch(e){hint(e.message);return;}
+          const question=disable?"Disable this public status page? Its link will stop working.":replace?
+            "Publish these labels and replace the public link? The current link will stop working immediately.":
+            "Share the displayed names and health with anyone who has the link?";
+          const current=++revision;
+          saving=true;controls();
+          let refresh=false,submitted=false;
+          try{
+            if(!await ivConfirm(question,{confirmText:disable?"Disable page":replace?"Save and rotate":"Generate link",danger:disable||replace}))return;
+            if(current!==revision||!permitted()||demo()||!loaded)return;
+            submitted=true;
+            const res=await fetch("/client/api/status-page/rotate",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({disable,presentation})});
+            const data=await res.json();
+            if(!res.ok||!data.success){
+              if(res.status===400){hint(data.error||"Review your public names.");return;}
+              throw Error();
+            }
+            if(current!==revision||window.ivWorkspace?.stale)return;
+            draft=false;refresh=true;
+            if(disable){$('status-link-input').value="";$('status-link-open').removeAttribute("href");$('status-link-row').hidden=true;}
+            window.showToast?.(disable?"Public link disabled.":replace?"Public link replaced.":"Public link generated.","success");
+          }catch(_){
+            if(submitted){loaded=false;hint("The change could not be confirmed. Reopen Status page before trying again.");}
+          }finally{saving=false;controls();if(refresh)window.loadStatusLink();}
+        }
+        window.generateStatusLink=()=>publish("create");
+        window.rotateStatusLink=()=>publish("rotate");
+        window.disableStatusLink=()=>publish("disable");
+        $('ns-share-title')?.addEventListener('input',changed);
+        $('ns-share-components')?.addEventListener('input',changed);
+        for(const event of ['infraveil:workspace-stale','infraveil:access-paused','infraveil:session-expired'])window.addEventListener(event,()=>{
+          if(!$('ns-share-components'))return;
+          ++revision;loaded=false;draft=false;enabled=false;
+          $('ns-share-components').replaceChildren();$('ns-share-title').value="";$('ns-share-preview').replaceChildren();
+          $('status-link-input').value="";$('status-link-open').removeAttribute('href');$('status-link-row').hidden=true;
+          controls();
+        });
         window.copyStatusLink = function () {
           var input = document.getElementById("status-link-input");
           if (!input || !input.value) return;

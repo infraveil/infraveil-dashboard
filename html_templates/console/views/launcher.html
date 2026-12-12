@@ -2,85 +2,51 @@
             id="view-launcher"
             class="view-section hidden max-w-7xl mx-auto space-y-6"
           >
-            <div class="operator-page-header mb-4">
-              <div>
-                <div class="text-[10px] uppercase tracking-[0.24em] font-bold" style="color: var(--text-subtle)">Runtime Fleet</div>
-                <h2 class="text-2xl font-semibold mt-2" style="color: var(--text-main)">
-                  Servers
-                </h2>
-                <p class="text-sm mt-2 max-w-3xl" style="color: var(--text-muted)">
-                  Install and manage the Infraveil launcher on each server.
-                  Use Placement for workload assignment, backup candidates, and startup order.
-                </p>
-              </div>
-              <div class="operator-toolbar">
-                <div
-                  id="launcher-bulk-actions"
-                  class="hidden items-center gap-3 rounded-xl border px-3 py-2"
-                  style="border-color: var(--table-border); background: rgba(0,0,0,0.18)"
-                >
-                  <span id="launcher-selected-count" class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">0 selected</span>
-                  <button onclick="sendSelectedLauncherCommand('restart')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart</button>
-                  <button onclick="sendSelectedLauncherCommand('restart-agents')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart APIs</button>
-                  <button onclick="sendSelectedLauncherCommand('stop-agents')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Kill APIs</button>
-                  <button onclick="sendSelectedLauncherCommand('capacity-diagnostic')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Diagnose</button>
-                  <button onclick="sendSelectedLauncherCommand('clear-workspace')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Clear</button>
-                  <button onclick="sendSelectedLauncherCommand('stop')" class="btn-danger px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Kill</button>
-                  <button onclick="deleteSelectedLauncherHosts()" class="btn-danger px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Delete</button>
+            <section class="ns-servers">
+              <div class="ns-actions ns-server-head">
+                <h3 class="ns-title">Server inventory <span class="ns-count" id="launcher-fleet-count">—</span></h3>
+                <div class="ns-actions ns-server-actions">
+                  <button data-capability="fleet.manage" id="ns-new-server" aria-expanded="false" aria-controls="ns-register" class="btn-primary" type="button"><i data-lucide="plus"></i> Add server</button>
+                  <button data-capability="release.manage" class="ns-btn" type="button" onclick="switchView('trust-receipts')"><i data-lucide="plug"></i> Connect server</button>
                 </div>
+              </div>
+              <div id="ns-register" class="ns-register ns-panel" hidden>
+                {% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('fleet-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
+<label class="ns-host-name" data-capability="fleet.manage">Server name
+<input id="launcher-host-name" type="text" maxlength="80" placeholder="e.g. prod-us-01" autocomplete="off" />
+</label>
+<button data-capability="fleet.manage"
+onclick="createLauncherHost()"
+class="btn-primary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
+>
+Add Server
+</button>
+              </div>
+              <div
+id="launcher-bulk-actions"
+class="hidden items-center gap-3 rounded-xl border px-3 py-2"
+style="border-color: var(--table-border); background: rgba(0,0,0,0.18)"
+>
+<span id="launcher-selected-count" class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">0 selected</span>
+<button onclick="sendSelectedLauncherCommand('restart')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart</button>
+<button onclick="sendSelectedLauncherCommand('restart-agents')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart APIs</button>
+<button onclick="sendSelectedLauncherCommand('stop-agents')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Kill APIs</button>
+<button onclick="sendSelectedLauncherCommand('capacity-diagnostic')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Diagnose</button>
+<button onclick="sendSelectedLauncherCommand('clear-workspace')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Clear</button>
+<button onclick="sendSelectedLauncherCommand('stop')" class="btn-danger px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Kill</button>
+<button onclick="deleteSelectedLauncherHosts()" class="btn-danger px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Delete</button>
+</div>
+              <div id="launcher-host-grid" class="iv-server-inventory ns-scroll" tabindex="0" role="region" aria-label="Server inventory">
+                <div class="ns-empty">Waiting for the server inventory…</div>
+              </div>
+              <details class="ns-server-maintenance" data-capability="fleet.manage"><summary>Fleet maintenance</summary>
                 <button onclick="clearAllLaunchers()" class="btn-secondary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">
-                  Clear All Launchers
-                </button>
-                <div
-                  id="launcher-fleet-count"
-                  class="text-[10px] uppercase tracking-widest px-3 py-1 rounded-full border"
-                  style="
-                    border-color: var(--table-border);
-                    color: var(--text-subtle);
-                  "
-                >
-                  0 Hosts
-                </div>
-{% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('fleet-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
-                <label class="ns-host-name" data-capability="fleet.manage">Server name
-                  <input id="launcher-host-name" type="text" maxlength="80" placeholder="e.g. prod-us-01" autocomplete="off" />
-                </label>
-                <button data-capability="fleet.manage"
-                  onclick="createLauncherHost()"
-                  class="btn-primary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
-                >
-                  Add Server
-                </button>
-              </div>
-            </div>
+Clear All Launchers
+</button>
+              </details>
+            </section>
             <div class="space-y-6">
               <div class="space-y-6">
-                <div class="acrylic-panel rounded-2xl overflow-hidden">
-                  <div
-                    class="operator-panel-header"
-                  >
-                    <div
-                      class="text-[10px] uppercase tracking-widest font-bold"
-                      style="color: var(--text-subtle)"
-                    >
-                      Host List
-                    </div>
-                    <div class="text-sm mt-1" style="color: var(--text-muted)">
-                      Each row is one machine running the Infraveil launcher.
-                    </div>
-                  </div>
-                  <div class="p-6">
-                  <div id="launcher-host-grid" class="iv-server-inventory">
-                      <div
-                        class="rounded-2xl border border-white/10 bg-black/20 p-4 text-sm"
-                        style="color: var(--text-muted)"
-                      >
-                        No servers added yet. Click "Add Server" (top right) to
-                        connect your first machine.
-                      </div>
-                    </div>
-                  </div>
-                </div>
                 <div
                   class="acrylic-panel rounded-2xl overflow-hidden"
                   id="daemon-status-section"

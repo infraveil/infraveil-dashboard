@@ -993,6 +993,14 @@
     panel.className = "iv-settings-panel";
 
     const appearance = buildAppearanceSettingsSection();
+    if(danger){
+      const actions=document.createElement("details");
+      actions.className="ns-account-close";
+      const title=document.createElement("summary");
+      title.textContent="Account closure";
+      actions.append(title,...danger.childNodes);
+      danger.append(actions);
+    }
     const sections = [
       { key: "account", label: "Account", icon: "building-2", nodes: [expiry, profile, danger] },
       { key: "authentication", label: "Authentication", icon: "key-round", nodes: [auth] },
@@ -1033,6 +1041,7 @@
     });
     layout.append(nav, panel);
     host.appendChild(layout);
+    window.ivWorkspacePresentation?.settingsReady();
     refreshIcons();
   }
 
@@ -1043,6 +1052,7 @@
     document.querySelectorAll("[data-settings-key]").forEach((button) => {
       button.classList.toggle("active", button.dataset.settingsKey === key);
     });
+    window.ivWorkspacePresentation?.selectAccountTab(key);
   }
 
   const localSections = window.InfraveilUI.localSections.createController({ document, icon });
@@ -1117,37 +1127,31 @@
   }
 
   function buildTrustNavigation() {
-    const view = document.getElementById("view-trust-receipts");
-    if (!view || view.dataset.ivTrustStructured) return;
-    const approval = document.getElementById("release-approval-panel");
-    const summary = document.getElementById("trust-receipts-summary");
-    const evidenceGrid = document.getElementById("trust-receipts-grid");
-    const exportActions = document.getElementById("trust-export-actions");
-    if (!approval || !summary || !evidenceGrid) return;
-    view.dataset.ivTrustStructured = "true";
-
-    const configure = document.createElement("section");
-    configure.className = "iv-trust-configure space-y-5";
-    configure.appendChild(approval);
-
-    const evidence = document.createElement("section");
-    evidence.className = "iv-trust-evidence space-y-6";
-    const evidenceToolbar = document.createElement("div");
-    evidenceToolbar.className = "iv-trust-evidence-toolbar";
-    evidenceToolbar.innerHTML = `
-      <div>
-        <div class="iv-eyebrow">Workspace evidence</div>
-        <h3>Review identities, continuity, and recorded actions</h3>
-        <p>Start with readable assurance states, then open exact hashes and fingerprints only when you need them.</p>
-      </div>`;
-    if (exportActions) evidenceToolbar.appendChild(exportActions);
-    evidence.append(evidenceToolbar, summary, evidenceGrid);
-
-    const layout = createLocalLayout("Trust and receipt sections", [
-      { key: "configure", label: "Connect & review", icon: "server", content: configure },
-      { key: "evidence", label: "Reports & history", icon: "receipt-text", content: evidence },
-    ], "iv-trust-layout");
-    view.appendChild(layout);
+    const view=document.getElementById("view-trust-receipts");
+    if(!view||view.dataset.ivTrustStructured)return;
+    const pending=view.querySelector("#ns-review-pending"),history=view.querySelector("#ns-review-history");
+    if(!pending||!history)return;
+    view.dataset.ivTrustStructured="true";
+    const tabs=[...view.querySelectorAll("[data-iv-local-key]")];
+    for(const button of tabs)button.addEventListener("click",()=>{
+      const showHistory=button.dataset.ivLocalKey==="evidence";
+      pending.hidden=showHistory;
+      history.hidden=!showHistory;
+      for(const tab of tabs)tab.setAttribute("aria-pressed",String(tab===button));
+      window.ivWorkspacePresentation?.arrive(showHistory?history:pending);
+    });
+    view.querySelector("#ns-review-guide").addEventListener("click",()=>{
+      const label=view.querySelector("#ns-approve-here");
+      label.focus({preventScroll:true});
+      label.scrollIntoView({block:"center"});
+    });
+    const setup=view.querySelector("#ns-server-setup");
+    setup.open=false;
+    setup.addEventListener("toggle",()=>{
+      view.classList.toggle("ns-connected-setup",setup.open);
+      if(setup.open)window.ivWorkspacePresentation?.arrive(setup.querySelector(".ns-setup-body"));
+    });
+    if(window.ivWorkspace?.context?.synthetic)setup.classList.add("ns-sample-setup");
   }
 
   function buildBillingNavigation() {
@@ -1203,7 +1207,7 @@
     document.querySelectorAll(".dashboard-main .view-section").forEach((view) => {
       view.classList.add("iv-structured-view");
       const header = [...view.children].find((child) => child.matches(".operator-page-header") || child.querySelector(":scope h2"));
-      if (header) header.classList.add("iv-page-header");
+      if (header && !view.classList.contains("ns-workspace")) header.classList.add("iv-page-header");
     });
   }
 
@@ -1461,6 +1465,11 @@
     const label = !available ? "Fleet observations unavailable" : count ? count+" "+noun : "No "+noun;
     const text = button.querySelector(".iv-issue-label"), badge = button.querySelector(".iv-issue-count");
     if (text && text.textContent !== label) text.textContent = label;
+    const railBadge = document.getElementById("ns-fault-count");
+    if(railBadge && (paused || !faults)){
+      railBadge.hidden=!available||!count;
+      railBadge.textContent=count>999?"999+":String(count||0);
+    }
     if (badge) badge.textContent = !available ? "?" : count > 999 ? "999+" : String(count);
     button.dataset.state = !available ? "unknown" : count ? "attention" : "healthy";
     button.setAttribute("aria-label", paused ? `${label}. Background refresh is paused.` : `${label}. Show recommended next steps.`);
@@ -2410,9 +2419,9 @@
   let scopedProcessReport = null;
   let quickStatus = null;
   function statusSnapshot(status) {
-    if (!reviewOverview || viewName !== "overview" || !status?.overview) return;
+    if (!reviewOverview || !status?.overview) return;
     quickStatus = lastStatus = status;
-    updateHome();
+    if(viewName==="overview")updateHome();
   }
   let reportedIssues = [];
   const adviceNotice = byId("operator-advice-notice");
@@ -2619,6 +2628,7 @@
     if(!available(name))return;
     viewName=name;window.ivWorkspaceTour?.viewChanged(name);window.ivGatewayAssessment?.viewChanged(name);
     window.ivWorkspacePresentation?.selectView(name);
+    readSection();
     updateOutputShortcut();
     if(name==="editor"){
       const view=byId("view-editor");view.dataset.deskEditor="summary";
@@ -2682,7 +2692,7 @@
       const status = ["stopping","stopped"].includes(service.status) ? "stopped" : disconnected ? "offline" : service.health;
       return [{id, name:String(service.name || service.label || id), hostId:service.launcher_host_id ?? service.host_id ?? "", hostName:service.host_name,
         health:reviewHealthOrder.includes(status) ? status : "unknown",
-        report:service.runtime_status_at}];
+        report:service.runtime_status_at,usage:service.reported_usage||{}}];
     });
     workloads.sort((a,b) => reviewHealthOrder.indexOf(a.health) - reviewHealthOrder.indexOf(b.health)
       || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
@@ -2715,7 +2725,10 @@
       button.type = "button";
       button.dataset.reviewWorkload = workload.id;
       button.dataset.reviewHost = workload.hostId;
-      name.append(button);
+      const object=text("span",null,"ns-object");
+      const symbol=text("span",null,"ns-glyph");
+      symbol.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>';
+      object.append(symbol,button);name.append(object);
       const status = document.createElement("td");
       const health = text("span", reviewHealthLabel[workload.health], "review-health");
       health.dataset.health = workload.health;
@@ -2726,14 +2739,30 @@
         reportedAt.dateTime = workload.report;
         lastReport.append(reportedAt);
       }
-      row.append(name, text("td", workload.server), status, lastReport);
+      const metric=(key,label)=>{
+        const cell=document.createElement("td"),value=workload.usage[key];
+        cell.className="ns-home-stat";cell.dataset.label=label;
+        if(Number.isFinite(value)&&value>=0&&value<=100){
+          const group=text("span","","ns-load"),track=text("span","","ns-gauge");
+          const fill=document.createElement("i");
+          fill.style.width=value+"%";track.append(fill);
+          group.title="Last recorded "+label+" reported by the agent";
+          group.append(track,document.createTextNode(Math.round(value)+"%"));cell.append(group);
+        }else{
+          cell.append(text("span","—","ns-missing"));
+          cell.setAttribute("aria-label","No current "+label+" sample");
+        }
+        return cell;
+      };
+      const server=text("td",workload.server,"ns-overview-server");
+      row.append(name,server,status,metric("cpu","CPU"),metric("memory","Memory"),lastReport);
       staging.append(row);
     }
     if (!preview.length) {
       const row = document.createElement("tr");
       row.dataset.ivRowKey = "review-empty";
       const cell = text("td", empty);
-      cell.colSpan = 4;
+      cell.colSpan = 6;
       row.append(cell);
       staging.append(row);
     }
@@ -2786,6 +2815,12 @@
     lastAttention=signature;
     const nodes=rows.map(row=>{
       const div=document.createElement("div");div.className="desk-observation";
+      const symbol=text("span",null,"ns-glyph");
+      const marker=document.createElement("i");
+      marker.dataset.lucide=row[3]?.kind==="launcher"?"server":row[2]==="trust-receipts"?"shield-check":row[3]?"triangle-alert":"activity";
+      symbol.dataset.tone=row[3]?"warn":"blue";
+      symbol.setAttribute("aria-hidden","true");
+      symbol.append(marker);div.append(symbol);
       div.append(text("strong",row[0]),text("span",row[1]));
       if(row[2]&&available(row[2])) {
         const target = row[3];
@@ -2796,6 +2831,9 @@
       return div;
     });
     list.replaceChildren(...nodes);
+    const count=byId("ns-attention-count");
+    if(count)count.textContent=rows.some(row=>row[3])?String(rows.length):"";
+    window.lucide?.createIcons({root:list});
   }
   function updateHome() {
     const title = byId("desk-focus-title");
@@ -2856,6 +2894,133 @@
     if(!response.ok)throw Error("Inventory unavailable");
     return (await response.json()).resources||{};
   }
+  // Only fetch the visible section. Scope changes invalidate both the request and its rows.
+  let readController=null;
+  function resetSectionReads(){
+    readController?.abort();readController=null;
+    const recent=byId("ns-incident-activity");
+    if(recent)recent.hidden=true;
+    for(const id of ["ns-release-list","ns-incident-log","ns-release-meta"]){
+      const panel=byId(id);if(panel)panel.replaceChildren();
+    }
+    window.ivWorkspacePresentation?.requested(null);
+  }
+  async function readSection(){
+    resetSectionReads();
+    const incident=viewName==="incidents",apps=viewName==="updates"&&!byId("ns-release-apps")?.hidden;
+    const list=byId(incident?"ns-incident-log":"ns-release-list");
+    if(!list||(!apps&&!incident)||window.ivWorkspace?.stale||window.ivDashboardAccess?.paused)return;
+    if(!available(viewName)||!available(incident?"overview":"deployments"))return;
+    const selected=focus(),scope=JSON.stringify(selected),here=viewName;
+    const signal=(readController=new AbortController()).signal;
+    const stillHere=()=>!signal.aborted&&viewName===here&&JSON.stringify(focus())===scope&&
+      !window.ivWorkspace?.stale&&!window.ivDashboardAccess?.paused&&available(here)&&available(incident?"overview":"deployments");
+    if(incident)byId("ns-incident-activity").hidden=false;
+    else if(selected.kind==="fleet"&&available("trust-receipts")&&window.ivWorkspace.allowed("release.manage"))window.ivApproval?.refresh();
+    list.append(text("p","Reading the latest report…","ns-empty"));
+    try {
+      const data=await resources(incident?"receipts":"agents,hosts",selected,"",incident?8:50,signal);
+      if(!stillHere())return;
+      const rows=incident?data.receipts?.items:data.agents?.items;
+      if(!Array.isArray(rows))throw Error("No report");
+      const stage=document.createDocumentFragment();
+      if(incident){
+        for(const row of rows){
+          const at=epoch(row.completed_at||row.acknowledged_at||row.updated_at||row.issued_at||row.created_at);
+          const item=text("div","","ns-activity-row");
+          const icon=document.createElement("i");icon.dataset.lucide="activity";
+          const label=String(row.command||"Operator request").replace(/[-_]/g," ");
+          item.append(icon,text("strong",label.charAt(0).toUpperCase()+label.slice(1)),text("span",row.status||row.state||"Outcome unconfirmed"),text("time",at?time(at):"Time unavailable"));
+          stage.append(item);
+        }
+      }else{
+        const hosts=new Map((data.hosts?.items||[]).map(h=>[h.host_id,h.name]));
+        const head=text("div","","ns-row-head");
+        for(const title of ["Application","Reported release","Server","Health",""])head.append(text("span",title));
+        if(rows.length)stage.append(head);
+        for(const row of rows){
+          const hostId=row.launcher_host_id||"",ident=row.agent_id;
+          const host=hosts.get(hostId)||row.host_label||row.host_name||(hostId?"Assigned server":"Unassigned");
+          const observed=window.ivWorkloadRuntimeEvidence?.(row,(data.hosts?.items||[]).find(h=>h.host_id===hostId));
+          const runtime=row.runtime_status||{},version=runtime.payload_version;
+          const title=row.name||"Unnamed application";
+          const item=text("div","","ns-row"),object=text("div","","ns-object");
+          const symbol=text("span","","ns-glyph"),icon=document.createElement("i");icon.dataset.lucide="box";
+          symbol.append(icon);object.append(symbol,text("strong",title));
+          const status=text("span",observed?.healthy?"Healthy":observed?.label||"Unconfirmed","ns-state");
+          status.dataset.tone=observed?.healthy?"good":observed?.label==="App reported unhealthy"?"bad":"idle";
+          const value=version?String(version):runtime.payload_hash?String(runtime.payload_hash).slice(0,12):"No report";
+          const revision=text("span",value,"ns-revision");
+          revision.title=runtime.payload_hash||"Last reported application version";
+          item.append(object,revision,text("span",host,"ns-release-host"),status);
+          if(ident&&available("overview")){
+            const inspect=action("Inspect",()=>openScope("agent",ident,title,hostId));
+            inspect.className="ns-small";inspect.setAttribute("aria-label","Inspect "+title);
+            item.append(inspect);
+          }
+          stage.append(item);
+        }
+        const total=data.agents?.page?.total_items;
+        byId("ns-release-meta").textContent=[selected.label||"Current scope",Number.isSafeInteger(total)?`${rows.length} of ${total}`:`${rows.length} listed`,"Last reported version"].join(" · ");
+      }
+      if(!rows.length)stage.append(text("p",incident?"No recorded actions for this scope.":"No applications in this scope.","ns-empty"));
+      list.replaceChildren(stage);
+      window.lucide?.createIcons({root:list});
+      window.ivWorkspacePresentation?.arrive(list);
+    }catch(error){
+      if(stillHere())list.replaceChildren(text("p",incident?"Recent activity is unavailable.":"Application reports are unavailable. Refresh to retry.","ns-empty"));
+    }
+  }
+  function setupSections(){
+    const get=byId;
+    const activity=get("ns-incident-activity"),appPanel=get("ns-release-apps");
+    if(activity){
+      const badge=get("ns-status-link");
+      badge.hidden=!available("status-page");
+      const receipts=get("ns-receipts");
+      receipts.hidden=!available("trust-receipts");
+      receipts.onclick=()=>{
+        if(!available("trust-receipts"))return;
+        navigate("trust-receipts");
+        document.querySelector('#view-trust-receipts [data-iv-local-key="evidence"]')?.click();
+      };
+      const filters=[...document.querySelectorAll("[data-ns-incident]")];
+      for(const option of filters)option.onclick=()=>{
+        for(const tab of filters)tab.setAttribute("aria-pressed",String(tab===option));
+        const panel=get("incident-list");
+        panel.dataset.filter=option.dataset.nsIncident;
+        window.renderIncidentCommand?.();
+        window.ivWorkspacePresentation?.arrive(panel);
+      };
+    }
+    if(appPanel){
+      const approvals=get("ns-open-approvals");
+      approvals.hidden=!available("trust-receipts");
+      const controls=[...document.querySelectorAll("[data-ns-release]")];
+      controls[0].hidden=!available("deployments");
+      const show=chosen=>{
+        if(chosen.hidden)return;
+        for(const control of controls){
+          get(control.getAttribute("aria-controls")).hidden=control!==chosen;
+          control.setAttribute("aria-pressed",String(chosen===control));
+        }
+        if(viewName==="updates"){
+          readSection();
+          window.ivWorkspacePresentation?.arrive(get(chosen.getAttribute("aria-controls")));
+        }
+      };
+      for(const tab of controls)tab.onclick=()=>show(tab);
+      if(!controls[0].hidden)show(controls[0]);
+      get("ns-release-refresh").onclick=readSection;
+    }
+    for(const event of ["infraveil:access-paused","infraveil:workspace-stale","infraveil:session-expired"]){
+      window.addEventListener(event,resetSectionReads);
+    }
+    window.addEventListener("infraveil:access-resumed",readSection);
+    if(["incidents","updates"].includes(viewName))readSection();
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",setupSections,{once:true});
+  else setupSections();
   async function loadScopedTraffic(selected,generation,signal) {
     try {
       if(selected.kind!=="fleet"){
@@ -2950,6 +3115,12 @@
   let historyAt=0;
   function observations(status,ops) {
     lastStatus=status;lastOperations=ops;
+    const incidentCount=ops?.summary?.open_incidents;
+    const badge=byId("ns-fault-count");
+    if(badge){
+      badge.hidden=!!window.ivDashboardAccess?.paused||!Number.isSafeInteger(incidentCount)||incidentCount<1;
+      badge.textContent=incidentCount>999?"999+":String(incidentCount||0);
+    }
     updateHome();
     if(viewName==="overview" && Date.now()-historyAt>20000){historyAt=Date.now();loadHistory();}
   }
@@ -3033,7 +3204,7 @@
       if(scope.hostId)url.searchParams.set("host",scope.hostId);else url.searchParams.delete("host");
     }else for(const key of ["focus","target","host"])url.searchParams.delete(key);
     history.replaceState({...history.state,deskScope:scope},"",url);if(bounds && !logBounds()){bounds=null;byId("desk-log-filter").hidden=true;}
-    updateHome();loadHistory();
+    updateHome();loadHistory();readSection();
   });
   const sourcePages=new Map();
   function sourceParams(view){
@@ -3293,6 +3464,12 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
       control.setAttribute("aria-label",caption);
       control.replaceChildren(glyph(icon), node("span","ns-name",caption));
       if (updateDot) control.append(updateDot);
+      if(target==="incidents"||target==="trust-receipts"){
+        const count=node("span","ns-nav-count");
+        count.id=target==="incidents"?"ns-fault-count":"ns-review-count";
+        count.hidden=true;
+        control.append(count);
+      }
       groups.append(control);
       for (const view of views) entries.set(view, {control,views,name});
     }
@@ -3314,9 +3491,11 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     if (masthead) masthead.append(get("iv-sidebar-toggle"));
     const originalTitle = get("page-title");
     const workspace = node("a","ns-workspace");
+    workspace.title=window.APP_CONFIG?.business_name || "Choose workspace";
     workspace.href = window.APP_CONFIG?.workspace_context?.synthetic ? "/client/demos" : "/client/workspaces";
     workspace.setAttribute("aria-label","Choose workspace");
-    workspace.append(glyph("layers"),node("span", "", window.APP_CONFIG?.business_name || "Workspace"),glyph("chevrons-up-down"));
+    const caption=window.APP_CONFIG?.demo_mode ? window.ivWorkspace?.context?.synthetic ? (window.ivWorkspace.context.experience==="teams"?"Teams preview":"Normal preview") : "Evaluation" : window.APP_CONFIG?.business_name;
+    workspace.append(glyph("layers"),node("span", "", caption || "Workspace"),glyph("chevrons-up-down"));
     originalTitle?.before(workspace);
     const scope = get("iv-global-fleet-scope");
     if (scope && canRead("overview")) {
@@ -3331,6 +3510,43 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     }
     const search=query(".iv-command-button span");
     if (search) search.textContent="Search or jump to…";
+    const accountButton=get("user-profile-btn");
+    const actions=query(".dashboard-main>header .iv-header-actions");
+    if(accountButton&&actions){
+      const footer=accountButton.parentElement;
+      const pill=node("a","ns-workspace-info");
+      const demo=window.APP_CONFIG?.demo_mode===true;
+      const preview=window.ivWorkspace?.context?.synthetic;
+      const role=window.ivWorkspace?.context?.role;
+      pill.href=demo?"/client/demos":"/client/workspaces";
+      const caption=preview?"Demo preview":demo?"Evaluation":"Workspace";
+      const info=node("span");
+      info.append(node("strong",null,caption),node("small",null,preview?"Sample data":demo?"Connect a server":role||"Switch workspace"));
+      pill.append(glyph(demo?"flask-conical":"layers"),info,glyph("chevrons-up-down"));
+      pill.title=demo?"Choose a demo":"Switch workspace";
+      footer.append(pill);
+      const initials=accountButton.querySelector("span>span");
+      if(initials)initials.textContent=(window.APP_CONFIG?.business_name||"IV").slice(0,1).toUpperCase();
+      accountButton.classList.add("ns-avatar");
+      actions.append(accountButton);
+      const menu=get("user-menu");
+      if(menu){
+        document.body.append(menu);
+        const placeUser=()=>{
+          if(menu.hidden)return;
+          const box=accountButton.getBoundingClientRect();
+          menu.style.setProperty("--menu-anchor",Math.ceil(box.bottom+10)+"px");
+          menu.style.setProperty("--menu-right",Math.max(12,innerWidth-box.right)+"px");
+        };
+        new MutationObserver(placeUser).observe(menu,{attributes:true,attributeFilter:["hidden"]});
+        window.addEventListener("resize",placeUser);
+        accountButton.addEventListener("keydown",event=>{
+          if(event.key!=="ArrowDown")return;
+          event.preventDefault();if(menu.hidden)accountButton.click();
+          menu.querySelector(".menu-item:not([hidden]):not([disabled])")?.focus();
+        });
+      }
+    }
     const strip=node("div","ns-page-heading");
     tabs=node("nav","ns-tabs");
     tabs.setAttribute("aria-label","Section views");
@@ -3340,10 +3556,40 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
   }
   function openMap(){
     go("overview");
+    window.dispatchEvent(new Event("iv:show-map"));
     requestAnimationFrame(()=>{
       get("operations-fleet-navigator")?.scrollIntoView({block:"start"});
       get("iv-fleet-search")?.focus({preventScroll:true});
     });
+  }
+  function selectAccountTab(key){
+    if(activeView!=="auth-settings"||!tabs)return;
+    for(const tab of tabs.children){
+      if(tab.dataset.account===key)tab.setAttribute("aria-current","page");
+      else tab.removeAttribute("aria-current");
+    }
+    const panel=query('#view-auth-settings [data-iv-settings-section].active:not(.hidden)');
+    if(panel)arrive(panel);
+  }
+  const accountLabels={account:"General",authentication:"Access & security",appearance:"Appearance",trust:"Runtime reports"};
+  function accountTabs(){
+    const old=get("auth-settings-content")?.querySelector(".iv-settings-nav");
+    if(!old || !old.querySelector("[data-settings-key]"))return [];
+    const options=Object.entries(accountLabels).map(([key,title])=>{
+      const original=old.querySelector(`[data-settings-key="${key}"]`);
+      if(!original)return null;
+      const item=button(title,"ns-tab",()=>{
+        if(!canRead("auth-settings")||window.ivWorkspace.stale)return;
+        if(activeView!=="auth-settings")go("auth-settings");
+        original.click();
+        if(activeView==="auth-settings")page.scrollTop=0;
+      });
+      item.dataset.destination="auth-settings";
+      item.dataset.account=key;
+      return item;
+    }).filter(Boolean);
+    if(options.length)old.hidden=true;
+    return options;
   }
   function selectView(view) {
     if(!navigation || !canRead(view))return;
@@ -3361,18 +3607,21 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
       else item.removeAttribute("aria-current");
     }
     const list=section.views.filter(id=>labels[id] && canRead(id) && (id!=="editor"||id===view));
-    const identity=list.join(",");
+    const account=list.includes("auth-settings")&&query('#auth-settings-content [data-settings-key]');
+    const identity=list.join(",")+(account?":account":"");
     if(identity!==currentSection){
       currentSection=identity;
-      tabs.replaceChildren(...list.map(id=>{
+      tabs.replaceChildren(...list.flatMap(id=>{
+        if(id==="auth-settings"&&account)return accountTabs();
         const item=button(labels[id],"ns-tab",()=>go(id));
         item.dataset.destination=id;
         return item;
       }));
     }
-    tabs.hidden=list.length<2;
+    tabs.hidden=tabs.children.length<2;
+    const selectedAccount=account&&query('#auth-settings-content [data-settings-key].active')?.dataset.settingsKey||"account";
     for(const item of tabs.children){
-      if(item.dataset.destination===view){
+      if(item.dataset.destination===view&&(!item.dataset.account||item.dataset.account===selectedAccount)){
         item.setAttribute("aria-current","page");
         if(tabs.scrollWidth>tabs.clientWidth)tabs.scrollLeft=Math.max(0,item.offsetLeft-12);
       } else item.removeAttribute("aria-current");
@@ -3380,13 +3629,330 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     if(!changed)return;
     const sectionNode=get("view-"+view);
     if (view==="trust-receipts") {
+      const setup=get("ns-server-setup");
+      if(setup){
+        const viaApproval=document.activeElement?.closest('#nav-trust-receipts,#ns-open-approvals,#ns-release-pending,#ns-receipts');
+        setup.open=!viaApproval&&!window.ivWorkspace?.context?.synthetic;
+        sectionNode.classList.toggle("ns-connected-setup",setup.open);
+        if(setup.open)requestAnimationFrame(()=>{
+          if(setup.open&&activeView===view)setup.scrollIntoView({block:"nearest"});
+        });
+      }
       const configure=sectionNode.querySelector('[data-iv-local-key="configure"]');
-      if(configure && configure.getAttribute("aria-selected")!=="true") configure.click();
+      if(configure && configure.getAttribute("aria-pressed")!=="true") configure.click();
     }
-    if(!reduce() && sectionNode.animate) {
-      sectionNode.animate([{opacity:.55,transform:"translateY(5px)"},{opacity:1,transform:"none"}],
-        {duration:190,easing:"cubic-bezier(.2,.65,.3,1)"});
+    closeSheet();
+    requestAnimationFrame(()=>{if(activeView===view){enter(sectionNode);fitLists();}});
+  }
+  // The lab's entrance is tied to navigation. Polls update existing rows in place.
+  function arrive(element,delay=0){
+    if(!element||!element.animate||reduce()||!element.getClientRects().length)return;
+    element.animate([{opacity:.42,transform:"translateY(6px)"},{opacity:1,transform:"none"}],
+      {duration:230,easing:"cubic-bezier(.2,.7,.2,1)",delay,fill:"backwards"});
+  }
+  function enter(section){
+    if(!section||reduce())return;
+    const shown=[...section.children].filter(n=>n.offsetHeight).slice(0,7);
+    if(!shown.length)arrive(section);
+    shown.forEach((child,index)=>arrive(child,Math.min(index,4)*30));
+    for(const meter of section.querySelectorAll(".ns-ratio,.ns-gauge,.ns-plot svg,.ns-startup,.iv-rel-distribution")){
+      if(meter.getClientRects().length&&meter.animate)meter.animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0)"}],{duration:520,easing:"ease-out"});
     }
+  }
+  const scrollHosts={
+    "app-log-feed":"Application output","console-feed":"Agent logs","network-feed":"Gateway requests","internal-network-feed":"Control traffic",
+    "pipeline-log-feed":"Pipeline events","launcher-host-grid":"Server inventory","upd-changelog":"Release history",
+    "order-steps":"Startup order","rollout-api-list":"Application assignments","rollout-launcher-list":"Server priority",
+    "teams-members":"Team members","teams-invitations":"Pending team invitations","pw-workloads":"Protected workloads",
+    "sec-top-threats":"Most frequent threats","sec-attack-patterns":"Observed gateway events","sec-event-list":"Gateway event log",
+    "pipeline-builder-content":"Pipeline settings","pipeline-visualization-workbench":"Traffic and decision charts",
+    "incident-list":"Incident list","gateway-route-list":"Gateway routes","console-priority-feed":"Priority events",
+    "trust-identity-list":"Server and workload identity","trust-receipt-list":"Action receipts",
+    "capacity-audit-list":"Capacity details","pipeline-logs-feed":"Pipeline events","network-log-feed":"Gateway requests"
+  };
+  let fitFrame=0;
+  function fitLists(){
+    if(fitFrame)return;
+    fitFrame=requestAnimationFrame(()=>{
+      fitFrame=0;
+      const view=query("#dashboard-page-scroll>.view-section.active");
+      if(!view)return;
+      const rect=page.getBoundingClientRect();
+      const room=rect.bottom-page.scrollTop;
+      const bottomSpace=(innerWidth<680?42:48)+(view.querySelector('.ns-log-pager')?.offsetHeight||0);
+      const targets=view.querySelectorAll(".ns-frame,.ns-inventory-panel>.desk-inventory,#ns-topology,.operator-log-feed,#launcher-host-grid,#upd-changelog,#incident-list,#gateway-route-list,#ns-share-components,.ns-public-list,#reliability-cards");
+      for(const list of targets){
+        if(!list.getClientRects().length)continue;
+        const footer=list.closest(".ns-panel")?.querySelector(":scope > .ns-foot");
+        const foot=footer?.offsetHeight||0;
+        const max=Math.max(innerWidth<680?280:220,Math.min(960,Math.floor(room-list.getBoundingClientRect().top-foot-bottomSpace)));
+        if(list.style.getPropertyValue("--ns-limit")!==max+"px")list.style.setProperty("--ns-limit",max+"px");
+      }
+    });
+  }
+  function watchLayouts(){
+    const resizer=new ResizeObserver(fitLists);
+    for(const n of page.querySelectorAll(".ns-page-heading,.view-section,.iv-inventory-toolbar,.operator-log-shell,.ns-head,.ns-foot,.ns-tools,.ns-strip,.ns-demo-banner"))resizer.observe(n);
+    resizer.observe(page);window.addEventListener("resize",fitLists);
+    page.addEventListener("toggle",event=>{
+      const el=event.target;
+      if(el.open&&el.classList.contains("ns-item")){
+        const panel=el.querySelector(".ns-reveal");if(panel)arrive(panel);
+      }
+      fitLists();
+    },true);
+    page.addEventListener("click",event=>{
+      if(event.target.closest(".ns-segment,.ns-tools"))fitLists();
+    });
+    fitLists();
+  }
+  function placementTabs(){
+    const tabs=[...page.querySelectorAll("[data-ns-placement]")];
+    for(const tab of tabs)tab.onclick=()=>{
+      for(const item of tabs){
+        const section=get(item.getAttribute("aria-controls"));
+        item.setAttribute("aria-pressed",String(item===tab));
+        section.hidden=item!==tab;
+        if(!section.hidden)arrive(section);
+      }
+      fitLists();
+    };
+  }
+  function frameLists(){
+    const riskPage=get("sec-panel-overview");
+    if(riskPage)riskPage.tabIndex=0;
+    for(const [id,label] of Object.entries(scrollHosts)){
+      const area=get(id);
+      if(!area)continue;
+      area.classList.add("ns-scroll");
+      if(!area.hasAttribute("tabindex"))area.tabIndex=0;
+      if(!area.hasAttribute("aria-label"))area.setAttribute("aria-label",label);
+      if(!area.hasAttribute("role")&&area.tagName!=="UL")area.setAttribute("role","region");
+    }
+  }
+  let currentSheet=null;
+  function closeSheet(restore=false){
+    if(!currentSheet)return;
+    const {details,body,trigger}=currentSheet;
+    currentSheet=null;
+    if(body.matches(":popover-open"))body.hidePopover();
+    details.open=false;
+    if(restore&&trigger.isConnected)trigger.focus({preventScroll:true});
+  }
+  function positionSheet(){
+    if(!currentSheet)return;
+    const {trigger,body,details}=currentSheet;
+    const rect=trigger.getBoundingClientRect(),frame=details.closest(".ns-scroll")?.getBoundingClientRect();
+    if(!trigger.isConnected||!rect.height||!details.open||rect.bottom<Math.max(0,frame?.top||0)||rect.top>Math.min(innerHeight,frame?.bottom||innerHeight)){
+      closeSheet();return;
+    }
+    const top=rect.top-20,bottom=innerHeight-rect.bottom-20;
+    const above=top>bottom&&bottom<Math.min(380,body.scrollHeight);
+    body.style.maxHeight=Math.max(40,above?top:bottom)+"px";
+    body.style.left=Math.max(12,Math.min(innerWidth-body.offsetWidth-12,rect.right-body.offsetWidth))+"px";
+    body.style.top=(above?rect.top-8-body.offsetHeight:rect.bottom+8)+"px";
+  }
+  function overviewInteractions(){
+    const map=get("operations-fleet-navigator"),home=get("ns-home-list"),tools=get("ns-home-tools");
+    if(!map||!home||!tools)return;
+    const controls=[...tools.querySelectorAll("button[data-ns-fleet]")];
+    const setLayout=(mapped,scroll=false)=>{
+      home.hidden=mapped;
+      for(const tab of controls)tab.setAttribute("aria-pressed",String(tab.dataset.nsFleet===(mapped?"map":"list")));
+      map.hidden=!mapped;
+      if(mapped){
+        window.dispatchEvent(new Event("resize"));
+        if(scroll)requestAnimationFrame(()=>{
+          map.scrollIntoView({block:"nearest"});
+          get("iv-fleet-search")?.focus({preventScroll:true});
+        });
+      }
+      const target=mapped?map:home;
+      if(!reduce()&&target.animate)target.animate([{opacity:.35,transform:"translateY(4px)"},{opacity:1,transform:"none"}],{duration:180});
+    };
+    for(const tab of controls)tab.onclick=()=>setLayout(tab.dataset.nsFleet==="map",true);
+    const launch=get("ns-open-map");
+    if(launch)launch.onclick=event=>{event.preventDefault();openMap();};
+    const view=get("view-overview"),container=home.closest(".review-workloads");
+    const marker=document.createComment("Scoped fleet map");
+    map.before(marker);
+    const update=()=>{
+      const fleet=(window.getFleetScope?.()?.kind||"fleet")==="fleet";
+      if(fleet){
+        container.append(map);
+        tools.hidden=!canRead("deployments");
+        home.hidden=false;
+        map.hidden=true;
+        for(const tab of controls)tab.setAttribute("aria-pressed",String(tab.dataset.nsFleet==="list"));
+        if(location.hash==="#operations-fleet-navigator")setLayout(true,true);
+      }else{
+        marker.after(map);
+        map.hidden=false;
+      }
+    };
+    if(view){
+      update();
+      window.addEventListener("iv:fleet-scope-change",update);
+      window.addEventListener("iv:show-map",()=>setLayout(true,false));
+    }
+    const find=get("ns-find-workload");
+    const submit=filter=>{
+      if(!canRead("deployments")||window.ivWorkspace.stale||window.ivDashboardAccess?.paused)return;
+      const value=find.value.trim();
+      go("deployments");
+      const field=ensureFleetSurfaceToolbar("deployments")?.querySelector("input");
+      if(!field)return;
+      query('[data-ns-layout="list"]')?.click();
+      field.value=value;
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+      if(filter){
+        if(get("ns-filters").hidden)get("ns-filter-button").click();
+        get("ns-filter-state").focus();
+      }else field.focus();
+    };
+    find.onkeydown=event=>{
+      if(event.key==="Enter"){event.preventDefault();submit(false);}
+      if(event.key==="Escape")find.value="";
+    };
+    find.placeholder="Search workloads";
+    find.title="Press Enter to search the entire inventory";
+    get("ns-filter-jump").onclick=()=>submit(true);
+  }
+  function inventoryInteractions(){
+    const frame=query("#view-deployments .desk-inventory");
+    if(!frame)return;
+    if(typeof HTMLElement.prototype.showPopover==="function"){
+      frame.addEventListener("toggle",ev=>{
+        const d=ev.target;
+        if(!d.matches("details.desk-row-menu,details.ns-observation"))return;
+        if(!d.open){
+          if(currentSheet?.details===d)closeSheet();
+          return;
+        }
+        closeSheet();
+        const body=d.querySelector(".ns-action-sheet,.ns-observation-body");
+        const trigger=d.querySelector("summary");
+        if(!body||!body.isConnected)return;
+        body.setAttribute("popover","manual");
+        body.showPopover();currentSheet={details:d,body,trigger};positionSheet();
+        if(!reduce())body.animate([{opacity:0,transform:"translateY(-3px)"},{opacity:1,transform:"none"}],{duration:145,easing:"ease-out"});
+      },true);
+      document.addEventListener("click",ev=>{if(currentSheet&&!currentSheet.details.contains(ev.target))closeSheet();},true);
+      document.addEventListener("keydown",ev=>{
+        if(currentSheet&&ev.key==="Escape"){ev.preventDefault();ev.stopPropagation();closeSheet(true);}
+      },true);
+      document.addEventListener("focusin",ev=>{if(currentSheet&&!currentSheet.details.contains(ev.target))closeSheet();},true);
+      for(const target of [frame,page,window])target.addEventListener("scroll",positionSheet,{passive:true});
+      window.addEventListener("resize",positionSheet);
+    }
+    const btn=get("ns-filter-button"),filters=get("ns-filters");
+    btn.onclick=()=>{
+      const was=filters.hidden;
+      filters.hidden=!was;btn.setAttribute("aria-expanded",String(was));
+      if(was)arrive(filters);
+    };
+    const apply=()=>{
+      const state=fleetSurfaceViewState("deployments");
+      state.status=get("ns-filter-state").value;
+      state.runtime=get("ns-filter-runtime").value;
+      state.sort=get("ns-workload-sort").value;
+      btn.classList.toggle("ns-filtered",state.status!=="all"||state.runtime!=="all"||state.sort!=="state");
+      ivQueueFleetInventoryQuery("deployments",state.query);
+    };
+    filters.addEventListener("change",apply);
+    get("ns-filter-reset").onclick=()=>{
+      get("ns-filter-state").value="all";get("ns-filter-runtime").value="all";get("ns-workload-sort").value="state";apply();
+    };
+    for(const mode of page.querySelectorAll("[data-ns-layout]")){
+      mode.onclick=()=>{
+        closeSheet();
+        const mapping=mode.dataset.nsLayout==="map";
+        const topo=get("ns-topology");
+        for(const other of page.querySelectorAll("[data-ns-layout]"))other.setAttribute("aria-pressed",String(other===mode));
+        frame.hidden=mapping;topo.hidden=!mapping;
+        if(mapping)drawAssignments();
+        arrive(mapping?topo:frame);
+      };
+    }
+  }
+  let visibleWorkloads=[];
+  function assignments(rows){
+    visibleWorkloads=rows;
+    if(!get("ns-topology")?.hidden)drawAssignments();
+    if(currentSheet)positionSheet();
+  }
+  function drawAssignments(){
+    const area=get("ns-topology");if(!area)return;
+    const groups=new Map();
+    for(const row of visibleWorkloads){
+      const key=row.agent.launcher_host_id||"";
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(row);
+    }
+    const stage=node("div");
+    for(const [id,items] of groups){
+      const card=node("section","ns-map-server");
+      const head=node("h3","ns-title");
+      head.append(glyph("server"),node("span",null,items[0].host?.name||(id?"Assigned server":"Unassigned")),node("span","ns-count",String(items.length)));
+      card.append(head);
+      for(const item of items){
+        const e=item.agent;
+        const entry=node("button","ns-map-workload");entry.type="button";
+        entry.dataset.target=e.agent_id;entry.dataset.host=id;entry.dataset.name=e.name||e.agent_id;
+        const state=node("span","ns-state",item.evidence.label);state.dataset.tone=item.evidence.reports===3?"good":item.evidence.connected?"warn":"idle";
+        entry.append(glyph("box"),node("span",null,entry.dataset.name),state,glyph("chevron-right"));card.append(entry);
+      }
+      card.dataset.ivRowKey="host-"+id;stage.append(card);
+    }
+    if(!groups.size)stage.append(node("p","ns-empty","No assignments in this view."));
+    window.lucide?.createIcons({root:stage});
+    window.ivStableLogRows(area,stage);
+    area.onclick=event=>{
+      const row=event.target.closest(".ns-map-workload");
+      if(row)window.ivDesk.openScope("agent",row.dataset.target,row.dataset.name,row.dataset.host);
+    };
+  }
+  function inventory(state,total){
+    const label=get("ns-workload-total");
+    if(label)label.textContent=String(total);
+    const options=state.payloads?.agents?.facets;
+    for(const [id,rows,title,selected] of [
+      ["ns-filter-state",options?.statuses,"All states",state.status],
+      ["ns-filter-runtime",options?.runtimes,"All runtimes",state.runtime]
+    ]){
+      const sel=get(id);if(!sel||document.activeElement===sel||!Array.isArray(rows))continue;
+      const keys=[...new Set(rows.map(item=>item.key).filter(k=>k&&k!=="all"))];
+      if(selected!=="all"&&!keys.includes(selected))keys.push(selected);
+      const signature=JSON.stringify(keys);
+      if(sel.dataset.values!==signature){
+        sel.replaceChildren(new Option(title,"all"),...keys.map(k=>new Option(k,k)));
+        sel.dataset.values=signature;
+      }
+      sel.value=selected;
+    }
+  }
+  function requested(changes){
+    const panel=get("ns-release-pending"),list=get("ns-release-request-list");
+    if(!panel||!list)return;
+    list.replaceChildren();
+    const show=activeView==="updates"&&!get("ns-release-apps").hidden&&Array.isArray(changes)&&
+      (window.getFleetScope?.()?.kind||"fleet")==="fleet"&&allowed("release.manage")&&canRead("trust-receipts")&&!window.ivWorkspace?.stale&&!window.ivDashboardAccess?.paused;
+    panel.hidden=!show;
+    if(!show)return;
+    get("ns-release-count").textContent=String(changes.length);
+    if(!changes.length)list.append(node("p","ns-empty","No changes waiting for review."));
+    for(const change of changes){
+      const row=node("div","ns-request-row");
+      const obj=node("span","ns-object"),icon=node("span","ns-glyph"),label=node("span");
+      icon.append(glyph(change.kind==="Server update"?"server":"box"));
+      label.append(node("strong","",change.name||"Review change"),node("small","",change.kind||"Check release identity"));
+      obj.append(icon,label);
+      const state=node("span","ns-state","Pending");state.dataset.tone="warn";
+      row.append(obj,node("span","ns-request-version",[change.from,change.to].filter(Boolean).join(" → ")),node("span","",change.server||"—"),state);
+      list.append(row);
+    }
+    window.lucide?.createIcons({root:list});
+    fitLists();
   }
   function closeAdd(restore){
     if(!addMenu||addMenu.hidden)return;
@@ -3444,6 +4010,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     }
     const focusDestination=(view,selector)=>{
       go(view);
+      if(view==="launcher"&&get("ns-register")?.hidden)get("ns-new-server")?.click();
       requestAnimationFrame(()=>{
         const control=get("view-"+view)?.querySelector(selector);
         control?.scrollIntoView({block:"center"});
@@ -3502,6 +4069,11 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     ["review-healthy","review-unhealthy","review-unknown"].forEach((id,i)=>ratioMeter(id,values[i],total));
     const connected=count(summary.hosts)&&count(summary.offline_hosts)?summary.hosts-summary.offline_hosts:null;
     ratioMeter("review-servers",connected,summary.hosts);
+    const healthNote=get('ns-health-note'),hostNote=get('ns-host-note');
+    if(healthNote)healthNote.textContent=count(total)?total.toLocaleString()+' registered':'Awaiting reports';
+    const health=get("review-healthy");
+    if(health)health.dataset.total=count(total)&&count(values[0])?"/ "+total.toLocaleString():"";
+    if(hostNote)hostNote.textContent=connected==null?'Waiting for sync':!summary.hosts?'No servers':summary.offline_hosts?summary.offline_hosts.toLocaleString()+' offline':'All connected';
     const countLabel=get("ns-total");
     if(countLabel)countLabel.textContent=count(total)?total.toLocaleString():"";
   }
@@ -3530,7 +4102,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
       if(changed || cell.dataset.step!==state) {
         cell.dataset.step=state;
         if(reported&&!changed&&!reduce()&&cell.firstElementChild.animate){
-          cell.firstElementChild.animate([{transform:"scaleX(0)"},{transform:"scaleX(1)"}],{duration:320,easing:"ease-out"});
+          cell.firstElementChild.animate([{transform:"scaleX(0)"},{transform:"scaleX(1)"}],{duration:380,easing:"cubic-bezier(.2,.65,.28,1)"});
         }
       }
     }
@@ -3612,7 +4184,11 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     const d=points.map(([x,y],i)=>(i?"L":"M")+x+" "+y).join(" ");
     plot.append(svg("path",{d:d+" L660 160 H0Z",fill:"url(#"+gradientId+")"}),
       svg("path",{d,fill:"none",stroke:"currentColor","stroke-width":2.3,"vector-effect":"non-scaling-stroke","stroke-linejoin":"round"}));
-    figure.append(plot);
+    const last=points.at(-1);
+    const endpoint=node("span","ns-end-dot");endpoint.setAttribute("aria-hidden","true");
+    endpoint.style.top=(Number(last[1])/1.6)+"%";
+    figure.append(plot,endpoint);
+    if(initial&&!reduce()&&endpoint.animate)endpoint.animate([{opacity:0},{opacity:1}],{duration:160,delay:460,fill:"backwards"});
     const caption="Gateway traffic, "+values.length+" intervals. Peak "+peak.toLocaleString()+" requests. Use the arrow keys to inspect each interval.";
     figure.setAttribute("role","group");
     figure.tabIndex=0;
@@ -3642,7 +4218,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
       if(Object.hasOwn(positions,event.key)){event.preventDefault();inspect(positions[event.key]);}
       if(event.key==="Escape")label.hidden=true;
     };
-    if(initial&&!reduce()&&plot.animate)plot.animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0)"}],{duration:440,easing:"ease-out"});
+    if(initial&&!reduce()&&plot.animate)plot.animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0)"}],{duration:610,easing:"cubic-bezier(.25,.6,.25,1)"});
   }
   function registered(id,name,kind="agent"){
     if(!id || !name || !canRead("overview") || window.ivWorkspace.stale)return;
@@ -3671,11 +4247,22 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
       workloadTitle.append(total);
     }
     installAddMenu();
+    const newServer=get("ns-new-server"),register=get("ns-register");
+    if(newServer&&register)newServer.onclick=()=>{
+      register.hidden=!register.hidden;newServer.setAttribute("aria-expanded",String(!register.hidden));
+      if(!register.hidden){arrive(register);get("launcher-host-name")?.focus();}
+      fitLists();
+    };
+    frameLists();
+    placementTabs();
+    inventoryInteractions();
+    overviewInteractions();
+    watchLayouts();
     densityPreview();
     const initial=query(".view-section.active")||query(".view-section:not(.hidden)");
     if(initial)selectView(initial.id.replace(/^view-/,""));
     const guide=query(".review-tour");
-    if(guide)guide.textContent="Tour";
+    if(guide)guide.setAttribute("aria-label","Workspace tour");
     window.lucide?.createIcons();
   }
   for(const event of ["infraveil:access-paused","infraveil:workspace-stale","infraveil:session-expired"]){
@@ -3687,7 +4274,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     });
   }
   addEventListener("infraveil:access-resumed",()=>{if(addButton)addButton.disabled=!mayChange();});
-  window.ivWorkspacePresentation=Object.freeze({selectView,snapshot,restart,evaluation,densityPreview,displayTraffic,registered});
+  window.ivWorkspacePresentation=Object.freeze({selectView,snapshot,restart,evaluation,densityPreview,displayTraffic,registered,inventory,assignments,arrive,requested,selectAccountTab,settingsReady(){if(activeView)selectView(activeView);}});
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",install,{once:true});
   else install();
 })();

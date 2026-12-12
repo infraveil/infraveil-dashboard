@@ -2,18 +2,9 @@
             id="view-app-logs"
             class="view-section hidden operator-log-page flex flex-col w-full px-6 xl:px-8"
           ><div id="desk-log-filter" class="desk-mode-note" hidden><span id="desk-log-range"></span><button type="button" class="btn-secondary" id="desk-log-all">Show all times</button></div>
-            <div class="flex flex-col gap-4 mb-4 shrink-0">
-              <div class="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4">
-                <div>
-                  <div class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">
-                    Application Output
-                  </div>
-                  <h2 class="text-xl font-semibold mt-1" style="color: var(--text-main)">Application output</h2>
-                  <button id="app-log-workload-controls" type="button" class="desk-link" hidden>Workload details and controls</button>
-                  <div class="text-sm mt-1 max-w-3xl" style="color: var(--text-muted)">
-                    Stdout, stderr, framework output and tracebacks from your apps. Process lifecycle and agent activity are in Agent logs.
-                  </div>
-                </div>
+            <div class="ns-log-tools">
+              <div class="ns-log-filters">
+                <button id="app-log-workload-controls" type="button" class="desk-link" hidden>Workload controls</button>
                 <div class="flex flex-wrap items-center gap-3">
                   <select
                     aria-label="Service" id="app-log-service-filter"
@@ -53,19 +44,14 @@
                     <option value="1000">Latest 1000</option>
                     <option value="2000">Latest 2000</option>
                   </select>
-                  <input
-                    id="app-log-search"
+                  <label class="ns-search"><i data-lucide="search" aria-hidden="true"></i><input id="app-log-search" aria-label="Search application output" type="search"
                     placeholder="Search service, output, phase..."
                     class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-64"
                     oninput="queryAppLogs(true)"
-                  />
-                  <span class="operator-quiet-status px-3 py-2 rounded-lg text-[10px] font-bold flex items-center gap-2 uppercase tracking-widest">
-                    <span class="operator-status-dot bg-emerald-400"></span> Live
-                  </span>
+                  /></label>
                 </div>
               </div>
-              <div class="flex flex-wrap items-center gap-3 text-xs"><button id="app-log-previous" class="btn-secondary px-3 py-2 rounded-lg" onclick="pageAppLogs(-1)" disabled>Newer matches</button><button id="app-log-next" class="btn-secondary px-3 py-2 rounded-lg" onclick="pageAppLogs(1)" disabled>Older matches</button><span id="app-log-retention" style="color: var(--text-muted)"></span></div>
-              <div id="app-log-summary-bar" class="grid grid-cols-2 xl:grid-cols-5 gap-3"></div>
+              <div id="app-log-summary-bar" data-ns-log-counts class="ns-strip"></div>
               <div
                 id="app-log-scope-notice"
                 class="hidden rounded-xl border px-5 py-4 text-sm"
@@ -90,4 +76,5 @@
                 </div>
               </div>
             </div>
+              <div class="ns-log-pager"><button id="app-log-previous" class="btn-secondary px-3 py-2 rounded-lg" onclick="pageAppLogs(-1)" disabled>Newer matches</button><button id="app-log-next" class="btn-secondary px-3 py-2 rounded-lg" onclick="pageAppLogs(1)" disabled>Older matches</button><span id="app-log-retention" style="color: var(--text-muted)"></span></div>
           </div>

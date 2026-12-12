@@ -38,34 +38,35 @@
             s = Object.entries(INTEGRATION_META).filter(([e]) => integrationSecretConfigured(e, o[e] || {})).length;
           n &&
             (n.innerHTML = `
-              ${evidenceCard("Enabled", r, "Outbound bridges currently active.")}
-              ${evidenceCard("Configured", s, "Bridges with stored credentials or endpoints.")}
-              ${evidenceCard("Mode", "Outbound", "Evidence leaves Infraveil; runtime control stays here.")}
-              ${evidenceCard("Last Test", _latestIntegrations.last_test?.message || "-", _latestIntegrations.last_test?.tested_at || "No test recorded yet.")}
+              ${evidenceCard("Enabled", r, "Active destinations")}
+              ${evidenceCard("Configured", s, "Stored credentials or endpoints")}
+              ${evidenceCard("Last test", _latestIntegrations.last_test?.message || "No result", _latestIntegrations.last_test?.tested_at || "No test recorded yet.")}
             `);
+          if(t.contains(document.activeElement))return;
+          const expanded=new Set([...t.querySelectorAll("details[open]")].map(item=>item.dataset.integrationCard));
           t.innerHTML = Object.entries(INTEGRATION_META)
             .map(([e, n]) => {
               const r = o[e] || {},
                 s = integrationSecretConfigured(e, r),
                 a = (r.events || []).reduce((e, t) => ((e[t] = !0), e), {});
-              return `<div class="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-4" data-integration-card="${e}">
-                <div class="flex items-start justify-between gap-4">
-                  <div>
-                    <div class="flex items-center gap-2">
-                      <div class="text-sm text-white font-semibold">${escapeHtml(n.label)}</div>
-                      <span class="text-[9px] uppercase tracking-widest px-2 py-1 rounded-full border ${s ? "border-emerald-400/25 text-emerald-300 bg-emerald-500/10" : "border-white/10 text-slate-400 bg-white/[0.03]"}">${s ? "Configured" : "Not configured"}</span>
-                    </div>
-                    <p class="text-xs mt-2 leading-relaxed" style="color: var(--text-muted)">${escapeHtml(n.detail)}</p>
-                  </div>
-                  <label class="rem-check shrink-0 mt-1"><input type="checkbox" data-integration-field="${e}.enabled" ${r.enabled ? "checked" : ""} /><span class="rem-check-box"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></span></label>
-                </div>
-                ${n.secret ? `<input class="ink-input w-full rounded-xl px-4 py-3 text-xs" data-integration-field="${e}.${n.secret}" placeholder="${s ? "Leave blank to keep existing secret" : "Paste " + n.secret.replaceAll("_", " ")}" type="${"url" === n.secret || "webhook_url" === n.secret ? "url" : "password"}" />` : ""}
+              const icon=({slack:"hash",teams:"users",incident_io:"triangle-alert",github:"git-branch",generic_webhook:"webhook",opentelemetry:"activity"})[e]||"plug";
+              return `<details class="ns-item" data-integration-card="${e}" ${expanded.has(e)?"open":""}>
+                <summary class="ns-row">
+                  <span class="ns-object"><span class="ns-glyph"><i data-lucide="${icon}"></i></span><span><strong>${escapeHtml(n.label)}</strong>
+                    <small>${s?"Configured":"Not configured"}</small></span></span>
+                  <span class="ns-state" data-tone="${s&&r.enabled?"good":"idle"}">${r.enabled?(s?"Enabled":"Setup needed"):"Off"}</span>
+                  <span class="ns-disclose">Settings</span>
+                </summary>
+                <div class="ns-reveal ns-destination-settings">
+                  <p>${escapeHtml(n.detail)}</p>
+                  <label class="ns-actions"><input type="checkbox" class="infraveil-check" data-integration-field="${e}.enabled" ${r.enabled ? "checked" : ""} />Enable ${escapeHtml(n.label)}</label>
+                ${n.secret ? `<input class="ink-input w-full rounded-xl px-4 py-3 text-xs" data-integration-field="${e}.${n.secret}" aria-label="${escapeHtml(n.label)} ${escapeHtml(n.secret.replaceAll('_',' '))}" placeholder="${s ? "Leave blank to keep existing secret" : "Paste " + n.secret.replaceAll("_", " ")}" type="${"url" === n.secret || "webhook_url" === n.secret ? "url" : "password"}" />` : ""}
                 ${n.fields.map((t) => `<label class="block"><span class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">${escapeHtml(t.label)}</span><input class="ink-input w-full rounded-xl px-4 py-3 text-xs mt-2" data-integration-field="${e}.${t.key}" value="${escapeHtml(r[t.key] || "")}" placeholder="${escapeHtml(t.placeholder || "")}" /></label>`).join("")}
                 <div class="grid grid-cols-2 gap-2 text-[11px]">
                   ${INTEGRATION_EVENTS.map(([t, n]) => `<label class="flex items-center gap-2 rounded-xl border border-white/10 bg-black/10 px-3 py-2"><span class="rem-check"><input type="checkbox" data-integration-event="${e}.${t}" ${a[t] ? "checked" : ""} /><span class="rem-check-box"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></span></span><span style="color: var(--text-muted)">${n}</span></label>`).join("")}
                 </div>
-                <button onclick="testIntegration('${e}')" class="btn-secondary w-full px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Test Bridge</button>
-              </div>`;
+                <button type="button" onclick="testIntegration('${e}')" class="btn-secondary">Test destination</button>
+              </div></details>`;
             })
             .join("");
           t.querySelectorAll("[data-integration-field], [data-integration-event]").forEach((e) => {

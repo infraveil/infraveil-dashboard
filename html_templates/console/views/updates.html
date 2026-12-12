@@ -1,17 +1,26 @@
-<div
-            id="view-updates"
-            class="view-section hidden max-w-5xl mx-auto space-y-6 pb-8"
-          >
-            <div>
-              <h2 class="text-xl font-light" style="color: var(--text-main)">
-                Updates
-              </h2>
-              <p class="text-sm mt-1" style="color: var(--text-muted)">
-                Your runtime version, what each release changed, and whether new
-                releases roll out automatically.
-              </p>
-            </div>
-
+<section id="view-updates" class="view-section hidden ns-workspace">
+    <div class="ns-spread">
+      <div class="ns-segment" role="group" aria-label="Release sections">
+        <button type="button" data-ns-release="apps" aria-controls="ns-release-apps" aria-pressed="false" hidden>App releases</button>
+        <button type="button" data-ns-release="runtime" aria-controls="ns-release-runtime" aria-pressed="true">Runtime updates</button>
+        <button type="button" data-ns-release="history" aria-controls="ns-release-history" aria-pressed="false">History</button>
+      </div>
+      <button type="button" id="ns-open-approvals" class="ns-btn" hidden onclick="switchView('trust-receipts')"><i data-lucide="shield-check"></i>Open approvals</button>
+    </div>
+    <div id="ns-release-apps" class="ns-stack" hidden>
+      <section id="ns-release-pending" class="ns-panel" hidden>
+        <header class="ns-head"><h3 class="ns-title">Requested changes <span id="ns-release-count" class="ns-count">—</span></h3>
+        <button type="button" class="ns-link" onclick="switchView('trust-receipts')">Review changes <i data-lucide="arrow-right"></i></button></header>
+        <div id="ns-release-request-list" class="ns-scroll" tabindex="0" role="region" aria-label="Latest requested changes"></div>
+      </section>
+      <section class="ns-panel">
+        <header class="ns-head"><h3>Application releases</h3>
+          <button type="button" id="ns-release-refresh" class="ns-small"><i data-lucide="refresh-cw"></i>Refresh</button></header>
+        <div id="ns-release-list" class="ns-frame ns-scroll" tabindex="0" role="region" aria-label="Reported application releases"></div>
+        <div class="ns-foot"><span id="ns-release-meta" role="status"></span><button type="button" class="ns-link" onclick="switchView('deployments')">All workloads <i data-lucide="arrow-right"></i></button></div>
+      </section>
+    </div>
+    <div id="ns-release-runtime" class="ns-stack">
             <div
               class="rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center gap-5"
               style="background: var(--panel-bg); border: 1px solid var(--panel-border)"
@@ -110,14 +119,9 @@
                 <div id="upd-rollout-details" class="iv-detail-grid"></div>
               </details>
             </div>
-
-            <div>
-              <div
-                class="text-[10px] uppercase tracking-widest font-bold mb-3 px-1"
-                style="color: var(--text-subtle)"
-              >
-                Release history
-              </div>
-              <div id="upd-changelog" class="space-y-4"></div>
-            </div>
-          </div>
+    </div>
+    <section id="ns-release-history" class="ns-panel" hidden>
+      <header class="ns-head"><h3>Release history</h3></header>
+      <div id="upd-changelog"></div>
+    </section>
+  </section>

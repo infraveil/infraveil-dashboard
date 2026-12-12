@@ -26,7 +26,23 @@
                 </button>
               </div>
             </div>
-            <div class="acrylic-panel rounded-2xl workload-table-shell desk-inventory">
+            <section class="ns-panel ns-inventory-panel">
+              <header class="ns-head"><h2 class="ns-title">Workloads <span class="ns-count" id="ns-workload-total">—</span></h2>
+                <div class="ns-actions ns-inventory-actions">
+                  <button type="button" class="ns-small" aria-expanded="false" id="ns-filter-button" aria-controls="ns-filters"><i data-lucide="list-filter"></i>Filter</button>
+                  <div class="ns-segment" role="group" aria-label="Workload layout">
+                    <button type="button" data-ns-layout="list" title="List view" aria-label="List view" aria-pressed="true"><i data-lucide="list"></i></button>
+                    <button type="button" data-ns-layout="map" title="Topology view" aria-label="Topology view" aria-pressed="false"><i data-lucide="network"></i></button>
+                  </div>
+                </div>
+              </header>
+              <div id="ns-filters" class="ns-tools" hidden>
+                <label>Agent connection<select id="ns-filter-state" class="ink-input"><option value="all">All states</option></select></label>
+                <label>Runtime<select id="ns-filter-runtime" class="ink-input"><option value="all">All runtimes</option></select></label>
+                <label>Order<select id="ns-workload-sort" class="ink-input"><option value="state">Connection status</option><option value="name">Name</option><option value="recent">Recent reports</option></select></label>
+                <button type="button" class="ns-link" id="ns-filter-reset">Reset filters</button>
+              </div>
+              <div class="workload-table-shell desk-inventory ns-scroll" tabindex="0" role="region" aria-label="Workloads">
               <table aria-label="Workload inventory" class="w-full text-left workload-table">
                 <thead>
                   <tr
@@ -39,11 +55,8 @@
                     <th class="px-6 py-5 font-bold w-10">
                       <input id="workload-select-all" type="checkbox" class="infraveil-check" onclick="toggleAllWorkloads(this.checked)" aria-label="Select all workloads" />
                     </th>
-                    <th class="px-8 py-5 font-bold w-1/3">Workload</th>
-                    <th class="px-8 py-5 font-bold w-1/4">Server</th>
-                    <th class="px-8 py-5 font-bold">Application health</th>
-                    <th class="px-8 py-5 font-bold">Last report</th>
-                    <th class="px-8 py-5 font-bold text-right">Actions</th>
+                    <th>Workload</th><th>Status</th><th>Server</th><th>CPU</th><th>Memory</th><th>Health</th>
+                    <th><span class="iv-rel-sr">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody
@@ -52,7 +65,7 @@
                 >
                   <tr>
                     <td
-                      colspan="6"
+                      colspan="8"
                       class="px-8 py-5 text-center text-xs"
                       style="color: var(--text-muted)"
                     >
@@ -62,4 +75,7 @@
                 </tbody>
               </table>
             </div>
+              <div id="ns-topology" role="region" aria-label="Workload assignments" class="ns-scroll" tabindex="0" hidden></div>
+              <div id="ns-inventory-foot" class="ns-foot"></div>
+            </section>
           </div>

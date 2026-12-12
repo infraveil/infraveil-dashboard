@@ -1,77 +1,27 @@
 <div
             id="view-rollout"
-            class="view-section hidden max-w-7xl mx-auto space-y-6"
+            class="view-section hidden ns-workspace"
           >
-            <div class="flex justify-between items-end gap-4 mb-4">
-              <div>
-                <h2 class="text-xl font-light" style="color: var(--text-main)">
-                  Placement
-                </h2>
-                <p class="text-sm mt-1" style="color: var(--text-muted)">
-                  Choose the default host behavior, set server priority, and pin
-                  APIs only when the default is not enough.
-                </p>
+            <header class="ns-spread">
+              <span>Choose default placement or assign apps to specific servers.</span>
+              <div class="ns-actions">
+                <button type="button" onclick="savePlacementPolicy()" class="ns-btn">Save defaults</button>
+                <button type="button" onclick="saveRolloutPlan()" class="btn-primary">Save placement</button>
               </div>
-              <div class="flex gap-3">
-                <button
-                  onclick="savePlacementPolicy()"
-                  class="btn-secondary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
-                >
-                  Save Defaults
-                </button>
-                <button
-                  onclick="saveRolloutPlan()"
-                  class="btn-primary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
-                >
-                  Save Placement
-                </button>
-              </div>
-            </div>
+            </header>
 <section class="desk-panel" id="order-board"><header><h2>Startup sequence</h2><button type="button" id="order-load" class="btn-secondary">Load current sequence</button></header>
 <label>Sequence <select id="order-lane"><option value="launcher_order">Servers</option><option value="api_order">Workloads</option></select></label>
 <ol id="order-steps" aria-label="Startup order"></ol><p id="order-state" role="status">Load the saved order to adjust startup positions and delays.</p>
 <button type="button" class="btn-primary" id="order-save" disabled>Review and save sequence</button></section>
-            <div class="acrylic-panel rounded-2xl overflow-hidden">
-              <div class="px-8 py-5">
-                <div class="flex items-center justify-between">
-                  <div class="flex items-center gap-3">
-                    <div class="rollout-step active flex items-center gap-2">
-                      <div
-                        class="w-8 h-8 rounded-full bg-blue-500 text-white flex items-center justify-center text-xs font-bold"
-                      >
-                        1
-                      </div>
-                      <span class="text-xs">Defaults</span>
-                    </div>
-                    <div class="w-8 h-px bg-white/10"></div>
-                    <div class="rollout-step flex items-center gap-2">
-                      <div
-                        class="w-8 h-8 rounded-full bg-white/10 text-white/50 flex items-center justify-center text-xs font-bold"
-                      >
-                        2
-                      </div>
-                      <span class="text-xs">Server Priority</span>
-                    </div>
-                    <div class="w-8 h-px bg-white/10"></div>
-                    <div class="rollout-step flex items-center gap-2">
-                      <div
-                        class="w-8 h-8 rounded-full bg-white/10 text-white/50 flex items-center justify-center text-xs font-bold"
-                      >
-                        3
-                      </div>
-                      <span class="text-xs">API Assignment</span>
-                    </div>
-                  </div>
-                  <button
-                    onclick="toggleRolloutAdvanced()"
-                    class="text-[10px] uppercase tracking-widest font-bold"
-                    style="color: var(--text-subtle)"
-                  >
-                    <span id="rollout-advanced-label">Show Advanced</span>
-                  </button>
-                </div>
+            <div class="ns-spread">
+              <div class="ns-segment" role="group" aria-label="Placement settings">
+                <button type="button" aria-pressed="true" data-ns-placement="1" aria-controls="rollout-step-1">Defaults</button>
+                <button type="button" aria-pressed="false" data-ns-placement="2" aria-controls="rollout-step-2">Server priority</button>
+                <button type="button" aria-pressed="false" data-ns-placement="3" aria-controls="rollout-step-3">App assignment</button>
               </div>
+              <button type="button" onclick="toggleRolloutAdvanced()" class="ns-link" aria-controls="rollout-advanced-settings"><span id="rollout-advanced-label">Show advanced</span></button>
             </div>
+            <details class="ns-panel ns-more ns-placement-test"><summary>How placement works and how to test it</summary>
             <div class="grid xl:grid-cols-[1fr_0.85fr] gap-6">
               <div class="acrylic-panel rounded-2xl p-6">
                 <div
@@ -192,14 +142,15 @@
                 </button>
               </div>
             </div>
-            <div class="acrylic-panel rounded-2xl overflow-hidden">
+            </details>
+            <div class="ns-panel ns-placements" id="ns-placement-choices">
               <div id="rollout-step-1" class="p-8 space-y-6 rollout-step-content">
                 <div>
                   <div
                     class="text-[10px] uppercase tracking-widest font-bold"
                     style="color: var(--text-subtle)"
                   >
-                    1. Default Placement
+                    Default placement
                   </div>
                   <div class="text-sm mt-1" style="color: var(--text-muted)">
                     These defaults decide where new APIs go when you do not pin
@@ -289,13 +240,13 @@
                   </button>
                 </div>
               </div>
-              <div id="rollout-step-2" class="p-8 space-y-6 border-t border-white/10 rollout-step-content">
+              <div id="rollout-step-2" hidden class="p-8 space-y-6 border-t border-white/10 rollout-step-content">
                 <div>
                   <div
                     class="text-[10px] uppercase tracking-widest font-bold"
                     style="color: var(--text-subtle)"
                   >
-                    2. Server Priority
+                    Server priority
                   </div>
                   <div class="text-sm mt-1" style="color: var(--text-muted)">
                     Decide which servers receive work first and which are in
@@ -314,13 +265,13 @@
                   <div id="rollout-launcher-list" class="space-y-3"></div>
                 </div>
               </div>
-              <div id="rollout-step-3" class="p-8 space-y-6 border-t border-white/10 rollout-step-content">
+              <div id="rollout-step-3" hidden class="p-8 space-y-6 border-t border-white/10 rollout-step-content">
                 <div>
                   <div
                     class="text-[10px] uppercase tracking-widest font-bold"
                     style="color: var(--text-subtle)"
                   >
-                    3. API Assignment
+                    App assignment
                   </div>
                   <div class="text-sm mt-1" style="color: var(--text-muted)">
                     Only use this when a specific API must run on a specific
