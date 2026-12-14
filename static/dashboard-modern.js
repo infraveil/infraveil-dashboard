@@ -249,6 +249,8 @@
     activeThemeConfig = config;
     const root = document.documentElement;
     root.dataset.theme = config.mode;
+    if (root.toggleAttribute) root.toggleAttribute("data-northstar-black",
+      config.preset==="dark" && config.tokens.page==="#000000" && config.mode==="dark");
     root.dataset.density = config.density;
     root.dataset.reducedMotion = config.reduceMotion ? "true" : "false";
     root.style.setProperty("--radius-sm", `${Math.max(4, config.radius - 2)}px`);
@@ -719,7 +721,7 @@
     const libraryGroups = ["light", "dark"];
     section.innerHTML = `
       <div class="iv-appearance-heading">
-        <div><span class="iv-eyebrow">Dashboard theme</span><h3>Appearance</h3></div>
+        <div><span class="iv-eyebrow">Personalization</span><h3>Appearance</h3></div>
         <div class="iv-theme-scope" role="group" aria-label="Theme scope">
           <button type="button" data-theme-scope="personal">Personal</button>
           <button type="button" data-theme-scope="workspace">Workspace</button>
@@ -2642,6 +2644,7 @@
       history[history.state?.desk?"pushState":"replaceState"]({desk:true,deskScope:focus()},"",url);
     }
     document.querySelectorAll(".nav-item[id^=nav-]").forEach(link=>{
+      if(link.classList.contains("ns-destination"))return;
       if(link.id==="nav-"+name)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");
     });
     if(name==="overview") { updateHome(); loadHistory(); }
@@ -2671,6 +2674,7 @@
     const button = event.target.closest("tr")?.querySelector("button[data-review-workload]");
     if (!button || focus().kind !== "fleet" || !available("overview")) return;
     lastReviewWorkload = button.dataset.reviewWorkload;
+    if(window.ivWorkspacePresentation?.inspect?.("agent",lastReviewWorkload,button.textContent,button.dataset.reviewHost,button))return;
     openScope("agent", lastReviewWorkload, button.textContent, button.dataset.reviewHost);
     if (viewName === "overview") focusReviewTitle();
   });
@@ -2838,7 +2842,8 @@
   function updateHome() {
     const title = byId("desk-focus-title");
     if(!title)return;
-    const selected=focus(), inventory=lastStatus?.inventory||{};
+    const selected=focus(), inventory=quickStatus?.inventory || (lastOperations?.summary ?
+      {hosts:lastOperations.summary.hosts,agents:lastOperations.summary.services} : lastStatus?.inventory)||{};
     const scoped=selected.kind!=="fleet";
     updateReviewText(title, reviewOverview && !scoped ? "Fleet overview" : selected.label || "Entire fleet");
     byId("desk-focus-description").textContent=selected.kind==="fleet"
@@ -3066,7 +3071,15 @@
         const server=plans.hosts?.items?.find(h=>h.host_id===selected.id);
         renderAttention([[server?.name||selected.label,server ? "Last launcher sync: "+time(server.last_sync)+" · "+(plans.agents?.page?.total??plans.agents?.items?.length??0)+" assigned workloads" : "No current host observation.","capacity-audit"]]);
       }
-      const rows=(plans.receipts?.items||[]).map(r=>({at:epoch(r.completed_at||r.acknowledged_at||r.updated_at||r.issued_at||r.created_at),title:r.command||"Operator request",detail:r.status||r.state||"Outcome unconfirmed"}));
+      const rows=(plans.receipts?.items||[]).map(r=>{
+        const at=epoch(r.completed_at||r.failed_at||r.acked_at||r.acknowledged_at||r.updated_at||r.issued_at||r.created_at);
+        const status=r.status||r.state||"Outcome unconfirmed";
+        const prepared=r.issued_by==="demo-placement" && r.command==="restart" && !r.acked_at && !r.completed_at;
+        if(prepared&&["queued","expired","failed"].includes(status)){
+          return {at,title:"Demo setup",detail:status==="queued"?"Waiting for the server to acknowledge setup.":"No server acknowledgment. Startup unconfirmed.",group:status};
+        }
+        return {at,title:r.command||"Operator request",detail:status};
+      });
       if(selected.kind==="agent"){
         const agent=plans.agents?.items?.find(a=>a.agent_id===selected.id);
         const host=plans.hosts?.items?.find(h=>h.host_id===agent?.launcher_host_id);
@@ -3105,8 +3118,14 @@
       rows.sort((a,b)=>(b.at||0)-(a.at||0));
       const signature=JSON.stringify([selected.kind,selected.id,rows]);
       if(signature===lastHistory)return;
-      lastHistory=signature;byId("desk-history").replaceChildren(...(rows.length?rows.slice(0,12).map(r=>{
-        const row=document.createElement("li");row.append(text("time",time(r.at)),text("strong",r.title),text("span",r.detail));
+      const grouped=[];
+      for(const row of rows){
+        const previous=grouped.at(-1);
+        if(row.group&&row.group===previous?.group)previous.repeats=(previous.repeats||1)+1;
+        else grouped.push(row);
+      }
+      lastHistory=signature;byId("desk-history").replaceChildren(...(grouped.length?grouped.slice(0,12).map(r=>{
+        const row=document.createElement("li");row.append(text("time",time(r.at)),text("strong",r.repeats?r.title+" × "+r.repeats:r.title),text("span",r.detail));
         if(selected.kind==="agent" && r.at)row.append(action("Output at this time",()=>logWindow(r.at,selected)));
         return row;
       }):[text("li","No retained operations in this scope.")]));
@@ -3161,13 +3180,17 @@
     if (openMenu && !openMenu.contains(event.target)) openMenu.open = false;
     if(!event.target.closest(".iv-fleet-navigator-actions")&&byId("desk-matches")&&!byId("desk-matches").hidden)search("");
     const jump=event.target.closest("[data-desk-view]");if(jump)navigate(jump.dataset.deskView);
-    const target=event.target.closest("[data-row-action]"),row=target?.closest("[data-workload-row]");
+    const row=event.target.closest("[data-workload-row]");
+    const target=event.target.closest("[data-row-action]") || (row&&!event.target.closest("button,details,input,select,a,label,[data-col=Select]")&&row.querySelector('[data-row-action="inspect"]'));
+    if(!target)return;
     if(!row)return;
     const id=row.dataset.workloadRow, label=row.dataset.label, host=row.dataset.hostId;
     const menu=target.closest("details");
     if(menu){menu.open=false;menu.querySelector("summary")?.focus({preventScroll:true});}
     switch(target.dataset.rowAction){
-      case "inspect":openScope("agent",id,label,host);break;
+      case "inspect":
+        if(!window.ivWorkspacePresentation?.inspect?.("agent",id,label,host,row.querySelector(".desk-name")||target))openScope("agent",id,label,host);
+        break;
       case "logs":openScope("agent",id,label,host,"app-logs");break;
       case "contract":requestEditorAccess(id);break;
       case "rename":triggerNodeEdit(id,label,row.dataset.kind);break;
@@ -3597,6 +3620,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     if(!section)return;
     closeAdd(false);
     const changed=activeView!==view;
+    if(changed){endInspection(false);closeSheet();}
     activeView=view;
     const home=view==="overview";
     const heading=tabs.parentElement;
@@ -3627,6 +3651,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
       } else item.removeAttribute("aria-current");
     }
     if(!changed)return;
+    closeBulk();
     const sectionNode=get("view-"+view);
     if (view==="trust-receipts") {
       const setup=get("ns-server-setup");
@@ -3756,7 +3781,9 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     const map=get("operations-fleet-navigator"),home=get("ns-home-list"),tools=get("ns-home-tools");
     if(!map||!home||!tools)return;
     const controls=[...tools.querySelectorAll("button[data-ns-fleet]")];
+    let keepMap=false;
     const setLayout=(mapped,scroll=false)=>{
+      keepMap=mapped;
       home.hidden=mapped;
       for(const tab of controls)tab.setAttribute("aria-pressed",String(tab.dataset.nsFleet===(mapped?"map":"list")));
       map.hidden=!mapped;
@@ -3784,7 +3811,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
         home.hidden=false;
         map.hidden=true;
         for(const tab of controls)tab.setAttribute("aria-pressed",String(tab.dataset.nsFleet==="list"));
-        if(location.hash==="#operations-fleet-navigator")setLayout(true,true);
+        if(keepMap||location.hash==="#operations-fleet-navigator")setLayout(true,false);
       }else{
         marker.after(map);
         map.hidden=false;
@@ -3817,6 +3844,205 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     find.placeholder="Search workloads";
     find.title="Press Enter to search the entire inventory";
     get("ns-filter-jump").onclick=()=>submit(true);
+  }
+  // Inspecting an inventory row must leave navigation, selection and filters alone.
+  // Only explicit destinations change the shared fleet scope.
+  let inspection=null;
+  function endInspection(restore=true) {
+    const session=inspection;
+    if(!session)return;
+    inspection=null;
+    session.pending?.abort();
+    session.dialog.close();
+    session.dialog.remove();
+    if(restore){
+      const el=session.trigger.isConnected ? session.trigger :
+        [...document.querySelectorAll(session.selector)].find(e=>e.closest(session.row)?.getAttribute(session.key)===session.id);
+      el?.focus({preventScroll:true});
+    }
+  }
+  function inspect(kind,id,label,hostId,trigger) {
+    const app=kind==="agent", route=app?"deployments":"launcher";
+    const permitted=()=>canRead(route)&&allowed("workspace.read")&&!window.ivWorkspace?.stale&&!window.ivDashboardAccess?.paused;
+    if(!id||!permitted())return true;
+    if(app&&window.ivWorkspaceTour?.choosingWorkload?.())return false;
+    endInspection(false);closeSheet();closeAdd(false);window.ivCloseUserMenu?.();
+    const dialog=node("dialog","ns-inspector"), head=node("header"),title=node("div"),nav=node("nav"),body=node("section"),foot=node("footer");
+    const key=app?"data-workload-row":"data-launcher-host-id";
+    const state=inspection={dialog,trigger,id,key,row:"["+key+"]",selector:app?'[data-row-action="inspect"]':'[data-launcher-host-id]'};
+    const heading=node("h2","",label);
+    heading.id="ns-detail-name";
+    title.append(node("span","ns-eyebrow",app?"Workload":"Server"),heading);
+    const close=button("","ns-close",()=>endInspection());
+    close.setAttribute("aria-label","Close details");close.append(glyph("x"));
+    head.append(title,close);
+    nav.setAttribute("aria-label",app?"Workload details":"Server details");
+    dialog.setAttribute("aria-labelledby",heading.id);
+    body.setAttribute("tabindex","0");
+    dialog.append(head,nav,body,foot);document.body.append(dialog);
+    dialog.oncancel=e=>{e.preventDefault();endInspection();};
+    dialog.onclick=e=>{if(e.target===dialog && e.clientX<dialog.getBoundingClientRect().left)endInspection();};
+    const destination=(name,view,primary=false)=>{
+      if(!canRead(view))return;
+      foot.append(button(name,"iv-button"+(primary?" primary":""),()=>{
+        if(!permitted()||!canRead(view))return;
+        endInspection(false);
+        if(!app)selectLauncherHost(id);
+        window.ivDesk.openScope(kind,id,heading.textContent,hostId,view);
+      }));
+    };
+    const fact=(list,name,value)=>{
+      const pair=node("div");pair.append(node("dt","",name),node("dd","",value||"—"));list.append(pair);
+    };
+    const facts=(name,pairs)=>{
+      const list=node("dl","ns-detail-facts");
+      for(const [key,value] of pairs)fact(list,key,value);
+      body.append(node("h3","",name),list);
+    };
+    const section=(label,value,tone="idle")=>{
+      const group=node("div","ns-detail-status"),badge=node("strong","ns-state",label);
+      badge.dataset.tone=tone;
+      group.append(badge,node("p","",value));body.append(group);
+    };
+    const reportTime=stamp=>stamp?formatDashboardReportTime(stamp):"No report";
+    const tabs=app?["Overview",...(canRead("app-logs")?["Logs"]:[]),...(canRead("updates")?["Releases"]:[])]:["Overview","Workloads"];
+    let currentTab;
+    async function show(tab){
+      if(!permitted()||inspection!==state)return;
+      state.pending?.abort();
+      const pending=state.pending=new AbortController();
+      const valid=()=>inspection===state&&!pending.signal.aborted&&permitted();
+      currentTab=tab;
+      for(const el of nav.children)el.setAttribute("aria-pressed",String(el.textContent===tab));
+      body.scrollTop=0;
+      const message=node("p","ns-detail-note","Reading the latest report…");
+      message.setAttribute("role","status");body.replaceChildren(message);
+      const params=new URLSearchParams({scope_kind:kind,scope_id:id,scope_host_id:hostId||"",page:"1",limit:"50",kinds:"agents,hosts"});
+      const logs=tab==="Logs";
+      if(logs)params.set("limit","12");
+      try{
+        const response=await fetch((logs?"/client/api/app_logs?":"/client/api/fleet/resources?")+params,{cache:"no-store",signal:pending.signal});
+        if(!response.ok)throw Error();
+        const data=await response.json();
+        if(!valid())return;
+        body.replaceChildren();
+        if(logs){
+          if(!Array.isArray(data.logs))throw Error();
+          const rows=data.logs.filter(r=>r.agent_id===id);
+          body.append(node("h3","","Recent application output"));
+          if(!rows.length)body.append(node("p","","No application output reported for this workload."));
+          for(const row of rows){
+            const el=node("div","ns-detail-log");
+            el.append(node("small","",[row.timestamp,row.service,row.stream].filter(Boolean).join(" · ")),node("pre","",row.message));body.append(el);
+          }
+          return;
+        }
+        const agents=data.resources?.agents?.items||[],hosts=data.resources?.hosts?.items||[];
+        const target=app?agents.find(r=>r.agent_id===id):hosts.find(h=>h.host_id===id);
+        if(!target || (app&&(target.launcher_host_id||"")!==(hostId||""))){
+          for (const el of foot.children)el.disabled=true;
+          body.append(node("p","","This item has changed. Close details and refresh the inventory."));return;
+        }
+        for (const el of foot.children)el.disabled=false;
+        heading.textContent=target.name||label;
+        const runtime=target.runtime_status||{};
+        const host=app?hosts.find(h=>h.host_id===hostId):target;
+        if(tab==="Workloads"){
+          const rows=agents.filter(a=>a.launcher_host_id===id);
+          body.append(node("h3","","Assigned workloads"));
+          if(!rows.length)body.append(node("p","","No assignments reported on this page."));
+          for(const row of rows){
+            const item=button(row.name||row.agent_id,"ns-assignment",()=>inspect("agent",row.agent_id,row.name||row.agent_id,id,trigger));
+            item.append(node("small","",window.ivWorkloadRuntimeEvidence(row,host).label));body.append(item);
+          }
+          if(data.resources.agents?.page?.total_items>rows.length)body.append(node("p","","Open Workloads to see all assignments."));
+          return;
+        }
+        if(!app){
+          const online=target.status==="online";
+          section(online?"Online":"Offline","Last sync · "+reportTime(target.last_sync),online?"good":"idle");
+          facts("Server details",[["Region",target.region],["Platform",runtime.platform?.system],["Assigned workloads",String(target.assigned_agent_ids?.length??"—")],["Capacity",String(target.max_apis??"—")],["Rollout order",String(target.rollout_order??"—")]]);
+          facts("Identity",[["Server ID",id]]);return;
+        }
+        if(tab==="Releases"){
+          const equal=runtime.payload_hash&&target.payload_hash===runtime.payload_hash;
+          section(equal?"Last report matches":"Release unconfirmed",equal?"The reported package matches the assigned package.":"Check the assigned and last reported versions before acting.",equal?"good":"warn");
+          facts("Package details",[["Assigned hash",target.payload_hash],["Reported hash",runtime.payload_hash],["Reported at",reportTime(target.runtime_status_at)]]);
+          if(canRead("updates"))body.append(button("Open releases","iv-button",()=>{if(valid()){endInspection(false);window.ivDesk.openScope("agent",id,label,hostId,"updates");}}));
+          return;
+        }
+        const evidence=window.ivWorkloadRuntimeEvidence(target,host);
+        const recovery=runtime.recovery;
+        const summary=recovery?.cause && !evidence.stale && !evidence.staleRuntime && evidence.connected
+          ? [recovery.cause,recovery.next_action].filter(Boolean).join(" · ")
+          : evidence.explanation;
+        section(evidence.label,summary,evidence.reports===3?"good":evidence.connected?"warn":"idle");
+        const usage=target.reported_usage;
+        const pct=k=>evidence.reports&&Number.isFinite(usage?.[k])?Math.round(usage[k])+"%":"—";
+        const stats=node("div","ns-detail-stats");
+        for(const [name,value] of [["CPU",pct("cpu")],["Memory",pct("memory")],["Version",runtime.payload_version||target.release_version||"—"]]){
+          const tile=node("div");tile.append(node("small","",name),node("strong","",value));stats.append(tile);
+        }
+        body.append(stats);
+        const stages=node("ol","ns-detail-steps");
+        ["Agent connected","Processes running","Application healthy"].forEach((label,i)=>{
+          const row=node("li","",label),ok=evidence.reports>i;
+          row.append(node("span","",ok?"Confirmed":"Unconfirmed"));row.dataset.ok=String(ok);stages.append(row);
+        });
+        body.append(node("h3","","Startup"),stages);
+        facts("Runtime details",[["Server",host?.name||target.host_label||(hostId?"Assigned server":"Unassigned")],["Runtime",target.runtime_profile||target.type],["Last report",reportTime(target.runtime_status_at)]]);
+        const ids=node("details","ns-detail-identifiers");ids.append(node("summary","","Technical details"),node("code","","Workload ID · "+id));
+        if(target.payload_hash)ids.append(node("code","","Contract · "+target.payload_hash));
+        body.append(ids);
+      }catch(err){
+        if(valid())body.replaceChildren(node("p","","Couldn’t load these details. The last report may be out of date."),button("Try again","iv-button",()=>show(tab)));
+      }
+    }
+    for(const tab of tabs)nav.append(button(tab,"",()=>show(tab)));
+    const refresh=button("","ns-close ns-detail-refresh",()=>show(currentTab));
+    refresh.append(glyph("refresh-cw"));refresh.setAttribute("aria-label","Refresh details");head.insertBefore(refresh,close);
+    destination(app?"View logs":"Workloads",app?"app-logs":"deployments");
+    destination(app?"Open workload":"Open server",app?"overview":"launcher",true);
+    window.lucide?.createIcons({root:dialog});
+    body.setAttribute("aria-live","polite");dialog.showModal();close.focus({preventScroll:true});show(tabs[0]);
+    return true;
+  }
+  for(const evt of ["iv:fleet-scope-change","infraveil:workspace-stale","infraveil:session-expired","infraveil:access-paused","pagehide","popstate"]){
+    window.addEventListener(evt,()=>endInspection(false));
+  }
+
+  function closeBulk(restore=false){
+    for(const toggle of document.querySelectorAll(".ns-bulk-toggle[aria-expanded=true]")){
+      toggle.setAttribute("aria-expanded","false");
+      if(restore)toggle.focus({preventScroll:true});
+    }
+  }
+  function compactBulk(){
+    for(const id of ["workload","launcher"]){
+      const bar=get(id+"-bulk-actions");
+      if(!bar)continue;
+      const toggle=button("Actions","ns-small ns-bulk-toggle",()=>{
+        const next=toggle.getAttribute("aria-expanded")!=="true";
+        closeBulk();closeSheet();closeAdd(false);
+        toggle.setAttribute("aria-expanded",String(next));
+      });
+      toggle.append(glyph("chevron-down"));
+      toggle.setAttribute("aria-expanded","false");
+      toggle.setAttribute("aria-label",id==="launcher"?"Selected server actions":"Selected workload actions");
+      get(id+"-selected-count").after(toggle);
+      bar.addEventListener("click",event=>{
+        const action=event.target.closest("button");
+        if(action&&action!==toggle)closeBulk();
+      });
+      new MutationObserver(()=>{if(bar.classList.contains("hidden"))toggle.setAttribute("aria-expanded","false");})
+        .observe(bar,{attributes:true,attributeFilter:["class"]});
+    }
+    document.addEventListener("click",event=>{if(!event.target.closest("#workload-bulk-actions,#launcher-bulk-actions"))closeBulk();});
+    document.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&query(".ns-bulk-toggle[aria-expanded=true]")){
+        event.preventDefault();event.stopPropagation();closeBulk(true);
+      }
+    },true);
   }
   function inventoryInteractions(){
     const frame=query("#view-deployments .desk-inventory");
@@ -3877,6 +4103,8 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
   }
   let visibleWorkloads=[];
   function assignments(rows){
+    if(inspection && activeView==="deployments" && inspection.key==="data-workload-row" &&
+        !rows.some(row=>row.agent.agent_id===inspection.id))endInspection(false);
     visibleWorkloads=rows;
     if(!get("ns-topology")?.hidden)drawAssignments();
     if(currentSheet)positionSheet();
@@ -3909,7 +4137,8 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     window.ivStableLogRows(area,stage);
     area.onclick=event=>{
       const row=event.target.closest(".ns-map-workload");
-      if(row)window.ivDesk.openScope("agent",row.dataset.target,row.dataset.name,row.dataset.host);
+      if(row&&!inspect("agent",row.dataset.target,row.dataset.name,row.dataset.host,row))
+        window.ivDesk.openScope("agent",row.dataset.target,row.dataset.name,row.dataset.host);
     };
   }
   function inventory(state,total){
@@ -4255,6 +4484,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     };
     frameLists();
     placementTabs();
+    compactBulk();
     inventoryInteractions();
     overviewInteractions();
     watchLayouts();
@@ -4274,7 +4504,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     });
   }
   addEventListener("infraveil:access-resumed",()=>{if(addButton)addButton.disabled=!mayChange();});
-  window.ivWorkspacePresentation=Object.freeze({selectView,snapshot,restart,evaluation,densityPreview,displayTraffic,registered,inventory,assignments,arrive,requested,selectAccountTab,settingsReady(){if(activeView)selectView(activeView);}});
+  window.ivWorkspacePresentation=Object.freeze({inspect,selectView,snapshot,restart,evaluation,densityPreview,displayTraffic,registered,inventory,assignments,arrive,requested,selectAccountTab,settingsReady(){if(activeView)selectView(activeView);}});
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",install,{once:true});
   else install();
 })();

@@ -16,7 +16,7 @@
           </div>
           <div id="ra-list-message" role="status" class="ns-review-notice" hidden></div>
           <div id="ra-pending" class="ns-scroll" tabindex="0" role="region" aria-labelledby="ra-approve-all-title"><p class="ns-empty">Loading pending changes…</p></div>
-          <div class="ns-foot"><span id="ra-review-total">Review each change on your signing machine.</span>
+          <div class="ns-foot"><span id="ra-review-total">Review each change in Trust Console on the computer with your release key.</span>
             <button type="button" class="ns-link" id="ns-review-guide">How approval works <i data-lucide="arrow-down"></i></button>
           </div>
         </div>
@@ -47,7 +47,7 @@
         <header class="ns-head"><h3 id="ns-approve-here" tabindex="-1">Where to approve</h3></header>
         <div class="ns-pad ns-steps">
           <div><i data-lucide="monitor"></i><div><h4>Check the target here</h4><p>Open a pending change. Match the app, version and server before signing. Opening a change never approves it.</p></div></div>
-          <div><i data-lucide="key-round"></i><div><h4>Review in Trust Console</h4><p>On the machine that holds your key, choose manual review. Sign the matching release or leave it pending. The private key stays there.</p></div></div>
+          <div><i data-lucide="key-round"></i><div><h4>Review in Trust Console</h4><p>Open Trust Console on the computer where you registered your release key. Choose manual review and sign only if the app, version and server match. Your dashboard passkey is separate.</p></div></div>
           <div><i data-lucide="activity"></i><div><h4>Wait for the server report</h4><p>Check the reported version and application health separately. The previous approved release can keep running while you review.</p></div></div>
         </div>
         <details id="ra-advanced-details" class="iv-technical-details">
@@ -65,7 +65,7 @@
     </div>
     <aside class="ns-stack ns-review-side">
       <section class="ns-panel">
-        <header class="ns-head"><h3>Signing machine</h3><span id="ra-enforcement" role="status" class="ns-state">Checking</span></header>
+        <header class="ns-head"><h3>Release key</h3><span id="ra-enforcement" role="status" class="ns-state">Checking</span></header>
         <div class="ns-pad">
           <div class="ns-object"><span class="ns-glyph"><i data-lucide="laptop"></i></span>
             <span><strong id="ra-machine-name">Trust Console</strong><small>Local release signing</small></span></div>

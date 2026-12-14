@@ -755,15 +755,12 @@
                       const t = evidence.color,
                         n = escapeHtml(evidence.label),
                         o = e.type || "Infrastructure Node",
-                        r = e.payload_hash,
-                        s = r
-                          ? r.substring(0, 8) + "..." + r.substring(56)
-                          : null,
                         hostLabel = host?.name || host?.label || e.launcher_host_id || "Unassigned",
                         id = escapeHtml(e.agent_id),
                         name = escapeHtml(e.name || e.agent_id),
                         lastReport = formatDashboardReportTime(e.last_heartbeat),
-                        button = (action, label) => '<button type="button" data-row-action="' + action + '">' + label + '</button>',
+                        icons = {inspect:"panel-right",logs:"square-terminal",contract:"file-code",rename:"pencil",restart:"rotate-cw",stop:"square",delete:"trash-2"},
+                        button = (action, label) => '<button type="button" data-row-action="' + action + '"><i data-lucide="' + icons[action] + '"></i>' + label + '</button>',
                         can = cap => window.ivWorkspace?.allowed(cap),
                         menu = [
                           can("source.read") ? button("contract", "Runtime contract") : "",
@@ -794,9 +791,7 @@
                         </details></td>
                         <td data-col="Actions"><details class="desk-row-menu"><summary aria-label="Actions for ${name}"><i data-lucide="ellipsis"></i></summary>
                           <div class="ns-action-sheet" popover="manual">
-                            <div class="desk-row-action-list">${button("logs","Application output")}${menu}</div>
-                            <dl class="desk-row-identifiers"><dt>Workload ID</dt><dd><code>${id}</code></dd>
-                            ${r?`<dt>Contract</dt><dd><code>${escapeHtml(r)}</code></dd>`:""}</dl>
+                            <div class="desk-row-action-list">${button("inspect","Workload details")}${button("logs","Application output")}${menu}</div>
                           </div>
                         </details></td></tr>`;
                     }).join("")),

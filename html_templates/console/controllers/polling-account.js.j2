@@ -352,18 +352,12 @@
                 V = e.telemetry_summary || {};
               syncPasskeyEnrollmentAvailability(!APP_STATE.demo_mode, e.username);
               if (y) {
-                const t = Number(
-                    (e.billing || {}).billable_launcher_addons || 0,
-                  ),
-                  n = Number((e.billing || {}).billable_api_addons || 0);
-                y.innerText =
-                  t > 0 || n > 0
-                    ? `Professional active • ${t} launcher add-on${1 === t ? "" : "s"} • ${n} API add-on${1 === n ? "" : "s"}`
-                    : ["paid", "trialing", "past_due", "canceled"].includes(
-                          String(e.payment_status || "").toLowerCase(),
-                        )
-                      ? "Service tier is active"
-                      : "Service tier is staged";
+                const included = e.billing?.included_launcher_hosts;
+                const extra = Number(e.billing?.billable_launcher_addons ?? 0);
+                y.innerText = Number.isSafeInteger(included) && included >= 0
+                  ? 'Includes ' + included + (included === 1 ? ' server' : ' servers') +
+                    (extra > 0 ? ' · ' + extra + ' additional' : '')
+                  : APP_STATE.demo_mode ? 'Sample plan · No charges' : 'Plan allowance unavailable';
               }
               if (
                 (f &&

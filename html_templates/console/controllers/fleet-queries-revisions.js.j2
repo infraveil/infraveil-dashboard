@@ -549,6 +549,7 @@
         }
         async function pollDashboardRevision() {
           if (dashboardAccess.paused) return;
+          if (dashboardAccess.switchingPreview) return scheduleDashboardRevisionPoll(DASHBOARD_REVISION_ACTIVE_MS);
           if (dashboardRevisionPollInFlight || dashboardRevisionApplyInFlight || dashboardRefreshInFlight)
             return scheduleDashboardRevisionPoll(DASHBOARD_REVISION_ACTIVE_MS);
           dashboardRevisionPollInFlight = !0;

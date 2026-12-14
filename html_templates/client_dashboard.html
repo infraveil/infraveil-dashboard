@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/static/enterprise/brand/favicon.svg?v={{ app_config.asset_version }}">
     <title>{% block console_title %}Infraveil Console{% endblock %}</title>
     <link rel="preload" href="/static/enterprise/fonts/SourceSans3VF-Upright.ttf.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/static/console/ui/workspace-utilities.css?v={{ app_config.asset_version }}" />
@@ -468,9 +469,17 @@
           {% if app_config.workspace_context.synthetic %}<aside class="teams-notice ns-demo-banner" aria-label="Demo boundary">
             <span><strong>{{ 'Teams' if app_config.workspace_context.experience == 'teams' else 'Normal' }} demo preview</strong> · Sample data. No invitations, payments or live actions.</span>
             <details><summary>Demo ID</summary><code>{{ app_config.workspace_context.workspace_id }}</code></details>
+            <time id="ns-demo-time"></time>
             <a href="/client/demos">Choose a different demo</a>
           </aside>{% endif %}
-          <div id="workspace-scope-alert" class="teams-notice" role="alert" hidden><span></span> <a href="/client/workspaces" class="teams-button">Choose workspace</a> <button class="teams-button" onclick="location.reload()">Refresh this page</button></div>
+          <div id="workspace-scope-alert" class="teams-notice" role="alert" hidden><span></span>
+            {% if app_config.workspace_context.synthetic %}
+            <a href="/client/demos" class="teams-button primary">Start a new demo</a>
+            {% else %}
+            <a href="/client/workspaces" class="teams-button">Choose workspace</a>
+            <button class="teams-button" onclick="location.reload()">Refresh this page</button>
+            {% endif %}
+          </div>
           {% include "console/views/teams.html" %}
           {% block home %}{% include "console/views/overview.html" %}{% endblock %}
           {% include "console/views/deployments.html" %}

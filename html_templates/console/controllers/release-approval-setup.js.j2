@@ -156,7 +156,7 @@
               card.dataset.search=(lines.join(" ")+" "+title+" "+hh).toLowerCase();
               const context=make("div","ns-affected");
               for(const line of lines)context.append(make("p","",line));
-              const help=make("p","",!items.length?"No app or server matched this release. Check its identity before proceeding.":synthetic?"This is a sample change. Signing is available in a connected workspace.":"Match these names and the release hash in Trust Console. Review it on your signing machine before you sign.");
+              const help=make("p","",!items.length?"No app or server matched this release. Check its identity before proceeding.":synthetic?"This is a sample change. Signing is available in a connected workspace.":"Match these names and the release hash in Trust Console. Use the computer where you registered the release key.");
               const hash=make("code","ns-hash",hh);
               details.append(context,help,hash);
               if(!synthetic){

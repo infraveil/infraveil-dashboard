@@ -1,11 +1,32 @@
 {% extends 'teams/base.html' %}
 {% block title %}Choose an evaluation{% endblock %}
-{% block intro %}<h1>Explore Infraveil</h1><p class="teams-muted">Choose a server-connected evaluation or explore the interface with sample data.</p>{% endblock %}
+{% block intro %}{% endblock %}
 {% block content %}
-<div class="teams-grid">
-<section class="teams-card iv-pane"><div class="iv-pane-head"><h2>Connect a Linux server</h2></div><p>Enroll a server you control and bring the supplied starter API online. The dashboard follows its launcher report, app health and gateway traffic.</p><a href="/demo?tour=production" class="teams-button primary iv-button">Open connected evaluation</a></section>
-<section class="teams-card iv-pane"><div class="iv-pane-head"><h2>Explore the interface</h2></div><p>These four isolated workspaces use sample data. Choose a product and the features you want to inspect.</p>
-{% for id,label in [('standard','Normal'),('teams','Teams')] %}<div class="teams-row"><strong>{{ label }}</strong><span class="iv-actions"><button type="button" data-demo-experience="{{ id }}" class="teams-button iv-button">{{ label }} preview</button><button type="button" data-demo-experience="{{ id }}" data-demo-protected="true" class="teams-button iv-button">{{ label }} + Protected Workloads</button></span></div>{% endfor %}
-<p class="teams-muted">Protected previews include separate guest kernels, network contracts, quarantine, freeze and simulated host-owner review.</p></section></div>
+<section class="ns-intro" aria-label="Explore Infraveil">
+  <div class="ns-brand-star" aria-hidden="true">✦</div>
+  <p class="ns-product">Infraveil &nbsp; / &nbsp; Northstar</p>
+  <div data-choice="start">
+    <h1 tabindex="-1">Have a Linux server for testing?</h1>
+    <p>Bring the Starter API online on one server you control, or explore Northstar with sample data.</p>
+    <a class="ns-choice" href="/demo?tour=production"><strong>Yes, I have a test server</strong><span>Open the connected evaluation. You’ll review setup before anything runs.</span></a>
+    <button class="ns-choice" type="button" data-next="mode"><strong>Use a sample workspace</strong><span>Explore for one hour. No installation, invitations or payments.</span></button>
+  </div>
+  <div data-choice="mode" hidden>
+    <h1 tabindex="-1">How do you work?</h1>
+    <p>Both previews work solo. You can switch to a different demo at any time.</p>
+    <button type="button" class="ns-choice" data-next="standard"><strong>On my own</strong><span>Follow an application from its server to its logs.</span></button>
+    <button type="button" class="ns-choice" data-next="teams"><strong>With a team</strong><span>Preview how different roles change what people can do.</span></button>
+  </div>
+  {% for id,label in [('standard','Normal'),('teams','Teams')] %}
+  <div data-choice="{{ id }}" hidden>
+    <h1 tabindex="-1">Include Protected Workloads?</h1>
+    <p>These exercises use simulated data. The protected option adds virtual machines and host review.</p>
+    <button type="button" class="ns-choice" data-demo-experience="{{ id }}"><strong>{{ label }} preview</strong><span>Start with servers, applications and their health.</span></button>
+    <button type="button" class="ns-choice" data-demo-experience="{{ id }}" data-demo-protected="true"><strong>{{ label }} + Protected Workloads</strong><span>Also explore isolation, network access and quarantine.</span></button>
+  </div>
+  {% endfor %}
+  <div class="ns-choice-nav"><button type="button" id="ns-entry-back" hidden>← Back</button><button type="button" id="ns-entry-skip">Skip to Normal preview</button></div>
+  <noscript>Enable JavaScript to create a sample workspace.</noscript>
+</section>
 {% endblock %}
 {% block scripts %}<script src="/static/enterprise/optional-attribution.js" data-portal-entry{% if optional_measurement_signal is defined and optional_measurement_signal() %} data-privacy-signal{% endif %}></script><script src="/static/console/features/teams/demos.js"></script>{% endblock %}

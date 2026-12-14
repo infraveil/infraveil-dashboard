@@ -280,7 +280,20 @@
           hydrateActiveView(e);
           FLEET_SURFACES[e] && hydrateFleetSurface(e, { force: true });
           const o = document.getElementById("feedback-view");
-          (o && (o.value = humanizeTelemetryKey(e)),
+          if (o && o.tagName === "SELECT") {
+            if (!o.options.length) {
+              for (const page of document.querySelectorAll('.view-section[id^="view-"]')) {
+                const id = page.id.slice(5);
+                if (window.ivWorkspace?.canView(id) && (id !== "api-reference" || APP_STATE.demo_mode)) {
+                  const title = {updates:"Releases",deployments:"Workloads",launcher:"Servers","app-logs":"Application output",console:"Agent logs",rollout:"Placement","trust-receipts":"Approvals","auth-settings":"Access & security",remediation:"MCP connections"};
+                  o.add(new Option(title[id] || humanizeTelemetryKey(id), id));
+                }
+              }
+            }
+            if (!["feedback","support","docs"].includes(e) && !document.getElementById("feedback-message")?.value.trim() &&
+                [...o.options].some(opt => opt.value === e)) o.value = e;
+          }
+          (
             _lastTrackedView !== e &&
               ((_lastTrackedView = e),
               trackDashboardEvent("view", e, "", { source: "switchView" })));
@@ -596,7 +609,7 @@
                   s = commandReceiptBadge(e.current_command_receipt),
                   l = Number(e.rollout_order || 1),
                   c = Number(e.rollout_delay_seconds || 0);
-                return `\n                        <div role="button" tabindex="0" aria-selected="${o ? "true" : "false"}" data-iv-row-key="host:${escapeHtml(i)}" data-launcher-host-id="${escapeHtml(i)}" onclick="selectLauncherHost(${hostArg})" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectLauncherHost(${hostArg}); }" class="launcher-host-card iv-server-row ${o ? "launcher-host-card-active" : ""}">\n                            <div class="iv-server-select" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()"><input type="checkbox" data-launcher-select="${escapeHtml(i)}" ${a ? "checked" : ""} onchange="toggleLauncherHostSelection(${hostArg}, event, this.checked)" class="infraveil-check" aria-label="Select ${escapeHtml(e.name || "server")}"></div>\n                            <div class="iv-server-identity"><span class="ns-glyph"><i data-lucide="server"></i></span>\n                                <div class="iv-server-name">${escapeHtml(e.name || "unnamed-host")}</div>\n                                <div class="iv-server-meta">${escapeHtml(e.region || "global")} · ${escapeHtml(r)}</div>\n                            </div>\n                            <div class="iv-server-stat ns-connection"><span>Status</span><strong class="${n ? "is-online" : "is-offline"}">${n ? "Online" : "Offline"}</strong></div>\n                            <div class="ns-platform">${escapeHtml(e.runtime_status?.platform?.system||"Platform unreported")}</div>
+                return `\n                        <div role="button" tabindex="0" aria-selected="${o ? "true" : "false"}" data-iv-row-key="host:${escapeHtml(i)}" data-launcher-host-id="${escapeHtml(i)}" onclick="if(!window.ivWorkspacePresentation?.inspect?.('launcher',this.dataset.launcherHostId,this.querySelector('.iv-server-name').textContent,this.dataset.launcherHostId,this)) selectLauncherHost(${hostArg})" onkeydown="if (event.target===this && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); this.click(); }" class="launcher-host-card iv-server-row ${o ? "launcher-host-card-active" : ""}">\n                            <div class="iv-server-select" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()"><input type="checkbox" data-launcher-select="${escapeHtml(i)}" ${a ? "checked" : ""} onchange="toggleLauncherHostSelection(${hostArg}, event, this.checked)" class="infraveil-check" aria-label="Select ${escapeHtml(e.name || "server")}"></div>\n                            <div class="iv-server-identity"><span class="ns-glyph"><i data-lucide="server"></i></span>\n                                <div class="iv-server-name">${escapeHtml(e.name || "unnamed-host")}</div>\n                                <div class="iv-server-meta">${escapeHtml(e.region || "global")} · ${escapeHtml(r)}</div>\n                            </div>\n                            <div class="iv-server-stat ns-connection"><span>Status</span><strong class="${n ? "is-online" : "is-offline"}">${n ? "Online" : "Offline"}</strong></div>\n                            <div class="ns-platform">${escapeHtml(e.runtime_status?.platform?.system||"Platform unreported")}</div>
                             ${serverMeter(e.runtime_status,"cpu","CPU",n)}
                             ${serverMeter(e.runtime_status,"memory","Memory",n)}
                             <div class="iv-server-stat ns-assigned"><span>Workloads</span><strong>${t.length.toLocaleString()}</strong></div>\n                            <div class="iv-server-stat ns-capacity"><span>Capacity</span><strong>${Number(e.max_apis || 25).toLocaleString()}</strong></div>\n                            <div class="iv-server-stat ns-rollout"><span>Rollout</span><strong>#${l} · +${c}s</strong></div>\n                            <div class="iv-server-actions" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()">\n                                <button type="button" class="iv-server-action" onclick="openLauncherInstallDialog(${hostArg})" title="Deployment command" aria-label="Deployment command"><i data-lucide="terminal"></i></button>\n                                <button type="button" class="iv-server-action" onclick="selectLauncherHost(${hostArg}); sendLauncherCommand('restart', ${hostArg})" title="Restart launcher" aria-label="Restart launcher"><i data-lucide="rotate-cw"></i></button>\n                                <button type="button" class="iv-server-action" onclick="selectLauncherHost(${hostArg}); sendLauncherCommand('capacity-diagnostic', ${hostArg})" title="Run capacity diagnostic" aria-label="Run capacity diagnostic"><i data-lucide="gauge"></i></button>\n                                <button type="button" class="iv-server-action" onclick="ivOpenLauncherRowMenu(event, ${hostArg})" title="More server actions" aria-label="More server actions"><i data-lucide="ellipsis"></i></button>\n                            </div>\n                            ${e.current_command_receipt ? `<div class="iv-server-receipt">${s}</div>` : ""}\n                        </div>\n                    `;
@@ -739,11 +752,15 @@
           });
           bindPlacementDraftInputs();
         }
+        let leavingPreviewRole = false;
+        window.addEventListener("infraveil:preview-role-changed", () => { leavingPreviewRole = true; });
         ((window.__demoAccessCode = APP_STATE.demo_access_code || ""),
           (window.__demoUsername = APP_STATE.demo_username || ""),
-          setTimeout(() => setFeedbackSentiment("confusing"), 0),
+          setTimeout(() => setFeedbackSentiment("neutral"), 0),
           window.addEventListener("beforeunload", () => {
             try {
+              // A role transition has already replaced this document's revision.
+              if (leavingPreviewRole || window.ivWorkspace?.stale || logoutInProgress) return;
               // Beacon cannot carry this tab's explicit scope/CSRF headers.
               // Use the same scoped transport as other requests, once only.
               fetch(API.telemetry,{method:'POST',keepalive:true,

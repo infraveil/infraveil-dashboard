@@ -145,7 +145,7 @@
           if (!e.target.closest("#wh-btn")) return;
           await enrollDashboardPasskey();
         }),
-          setFeedbackSentiment("confusing"),
+          setFeedbackSentiment("neutral"),
           trackDashboardEvent("view", getCurrentViewId(), "", {
             source: "initial-load",
           }),

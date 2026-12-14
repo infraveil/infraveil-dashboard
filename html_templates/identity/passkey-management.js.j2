@@ -9,6 +9,8 @@ async function refreshPasskeyList() {
     if (!response.ok) throw new Error(data.error || 'Passkeys could not be loaded.');
     list.replaceChildren();
     if (data.demo) {
+      const inbox = document.getElementById('settings-contact-inbox');
+      if (inbox) inbox.textContent = 'Recovery requests are unavailable in a demo.';
       const setup=document.getElementById('settings-passkey-setup');if(setup)setup.disabled=true;
       list.textContent = 'This demonstration has no customer credentials. Passkey management is available in your own account.';
       document.getElementById('settings-recovery-status').textContent = 'Recovery setup is unavailable in a demo.';
@@ -60,7 +62,16 @@ async function refreshPasskeyList() {
       row.append(controls); list.append(row);
     }
     await refreshRecoverySettings();
-  } catch(error) { list.textContent = error.message; }
+  } catch(error) {
+    const inbox = document.getElementById('settings-contact-inbox');
+    if (inbox) {
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.className = 'iv-button'; retry.textContent = 'Try again';
+      retry.onclick = () => { inbox.textContent = 'Checking requests…'; refreshPasskeyList(); };
+      inbox.replaceChildren('Couldn’t check recovery requests. ', retry);
+    }
+    if (!list.childElementCount) list.textContent = error.message;
+  }
   finally { passkeyListLoading = false; }
 }
 

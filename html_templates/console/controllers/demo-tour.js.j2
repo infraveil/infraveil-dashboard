@@ -76,10 +76,65 @@ window.ivWorkspaceTour = (() => {
     cancelConnectionWatch?.();cancelConnectionWatch=null;finalCheck=null;
     connectedHost=null;connectedApp=null;connectionMessage="";
   }
+  function resumeControl(){
+    const area=$("#dashboard-page-scroll");
+    if(!area || !window.ivWorkspace?.id || typeof document.createElement!=="function")return;
+    let bar=$("#ns-resume");
+    const saved=accessible()&&savedTask();
+    if(!saved || panel&&!panel.hidden){if(bar)bar.hidden=true;return;}
+    if(!bar){
+      bar=node("div");bar.id="ns-resume";
+      area.prepend(bar);
+    }
+    bar.hidden=false;
+    const task=tracks.find(t=>t.id===saved.id);
+    bar.replaceChildren(node("span",task.title+" · "+task.steps[saved.position].title),
+      button("Resume setup",()=>start(saved.id,saved),"iv-button primary"),
+      button("Dismiss",()=>{bar.hidden=true;}));
+  }
+  function welcome(){
+    if(!accessible()||!window.ivWorkspace?.id||!window.APP_CONFIG?.demo_mode||activeView()!=="overview"||panel&&!panel.hidden)return;
+    const seen="infraveil.preview.welcome."+window.ivWorkspace.id;
+    try{if(sessionStorage.getItem(seen)||savedTask())return;}catch{return;}
+    const notice=$("#iv-beta-notice");
+    if(notice?.open){notice.addEventListener("close",welcome,{once:true});return;}
+    if($("dialog[open]"))return;
+    const connected=!window.ivWorkspace.context?.synthetic;
+    const task=tracks.find(t=>t.id===(connected?"connect":"fleet")&&permitted(t));
+    if(!task)return;
+    const dialog=node("dialog","","ns-welcome");
+    dialog.setAttribute("aria-labelledby","ns-welcome-heading");
+    const heading=node("h2","Welcome to Northstar");heading.id="ns-welcome-heading";
+    const star=node("span","✦","ns-star");star.setAttribute("aria-hidden","true");
+    const actions=node("div","","ns-actions");
+    const dismiss=()=>{
+      try{sessionStorage.setItem(seen,"1");}catch{}
+      dialog.close();dialog.remove();
+    };
+    function skip(){
+      dismiss();
+      try{sessionStorage.setItem(storageKey(),JSON.stringify({id:task.id,position:0,answers:[]}));}catch{}
+      resumeControl();
+    }
+    const begin=button(connected?"Set up one server":"Trace a workload",()=>{dismiss();start(task.id);},"iv-button primary");
+    actions.append(button("Skip for now",skip),begin);
+    dialog.append(star,node("small","Infraveil"),heading,node("p",connected?
+      "Start with one Linux server. Follow the Starter API from connection to its first verified request.":
+      "Explore a sample workspace. Find a server, inspect one of its apps and open its output. Nothing here runs on your servers."),actions);
+    dialog.oncancel=e=>{e.preventDefault();skip();};
+    document.body.append(dialog);dialog.showModal();begin.focus();
+  }
+  window.addEventListener("load",()=>{
+    if(!window.APP_CONFIG?.demo_mode)return;
+    resumeControl();
+    requestAnimationFrame(welcome);
+  },{once:true});
+
   function close(restore=true){
     const fallback=visible(target)?target:document.querySelector(".view-section.active [data-open-workspace-tour]");
     endConnection();stopWatching();inventoryRequest?.abort();inventoryRequest=null;menuRefresh=null;track=null;
     if(panel)panel.hidden=true;
+    resumeControl();
     if(restore){const next=visible(invoker)?invoker:fallback;if(visible(next))next.focus({preventScroll:true});}
   }
   function ensure(){
@@ -89,6 +144,7 @@ window.ivWorkspaceTour = (() => {
   }
   function shell(title){
     stopWatching();menuRefresh=null;panel.replaceChildren();panel.hidden=false;
+    const resume=$("#ns-resume");if(resume)resume.hidden=true;
     const head=node("header","","iv-pane-head"),heading=node("h2",title);heading.id="tour-title";
     const done=button("Close",()=>close(),"iv-button iv-tour-close");done.setAttribute("aria-label","Close workspace tour");
     head.append(heading,done);panel.append(head);
@@ -183,6 +239,7 @@ window.ivWorkspaceTour = (() => {
   }
   function makePath(){
     const path=node("ol","","iv-tour-path");path.setAttribute("aria-label",track.title);
+    if(current())path.setAttribute("data-progress","Step "+(position+1)+" of "+track.steps.length);
     track.steps.forEach((step,i)=>{
       const item=node("li"),done=i<position;item.dataset.state=done?"done":i===position?"current":"next";
       if(i===position)item.setAttribute("aria-current","step");
@@ -290,7 +347,17 @@ window.ivWorkspaceTour = (() => {
     const why=node("details","","iv-tour-why");why.append(node("summary","Why this step?"),node("p",step.why,"iv-caption"));
     const show=button("Show control",guideControl,"iv-button primary");show.dataset.tourShow="";
     const chooseTask=button("Choose task",()=>choose(step.view));chooseTask.dataset.tourChoose="";
-    const actions=node("div","","iv-tour-actions");actions.append(show,chooseTask,why);
+    const actions=node("div","","iv-tour-actions");
+    const back=button("Back",()=>{
+      if(position===0){choose(step.view);return;}
+      position--;answers.length=position;
+      if(track.id==="connect"){finalCheck=null;connectedApp=null;if(!position)connectedHost=null;}
+      if(track.id==="fleet" && position===1 && hostId){
+        window.setGlobalFleetScope?.({kind:"launcher",id:hostId,label:answers[0]});
+      }
+      draw();
+    });
+    actions.append(back,show,chooseTask,why);
     if(track.id==="connect" && step.event==="traffic"){
       const check=button("Check and finish",verifyConnection,"iv-button primary");check.dataset.tourCheck="";
       show.classList.remove("primary");actions.prepend(check);
@@ -394,6 +461,6 @@ window.ivWorkspaceTour = (() => {
        !event.target.closest("input,textarea,select,[contenteditable=true]") &&
        !document.querySelector("dialog[open],.iv-modal-overlay")){event.preventDefault();close();}
   });
-  for(const event of ["infraveil:access-paused","infraveil:workspace-stale","infraveil:session-expired","pagehide"])window.addEventListener(event,()=>{accessStopped=true;close(false);});
-  return {open(view){invoker=document.activeElement;choose(view||activeView());},start,close,viewChanged(){if(current())synchronize();}};
+  for(const event of ["infraveil:access-paused","infraveil:workspace-stale","infraveil:session-expired","pagehide"])window.addEventListener(event,()=>{accessStopped=true;$(".ns-welcome")?.remove();close(false);});
+  return {choosingWorkload(){return !!panel&&!panel.hidden&&current()?.event==="workload";},open(view){invoker=document.activeElement;choose(view||activeView());},start,close,viewChanged(){if(current())synchronize();}};
 })();

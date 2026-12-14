@@ -13,25 +13,24 @@
             <div class="acrylic-panel p-8 rounded-2xl space-y-6">
               <div class="doc-section">
                 <h3>1. Running Long-Lived Services</h3>
-                <p>
-                  Infraveil launchers supervise long-running services through
-                  a runtime contract. The service command should keep running
-                  like a web server, worker, or monitoring process. If it exits
-                  cleanly when it was expected to stay alive, the launcher treats
-                  that as a supervised process exit and records it for review.
-                </p>
-                <p>To fix this, wrap your logic in a continuous loop:</p>
-                <pre>
-import time
-
-def main():
-    print("Agent started successfully!")
-    
-    # Run indefinitely
-    while True:
-        do_work()
-        time.sleep(60) # Sleep for 60 seconds</pre
-                >
+                <p>Use a foreground start command for each managed API or worker.
+                  The launcher supervises the server’s workload agents. Each agent
+                  supervises the processes listed in its workload’s runtime contract.</p>
+                <ol class="ns-guide-checks">
+                  <li>Open <b>Workloads → Inventory</b> and select your application.
+                    Check the server, runtime and last report in the side panel.</li>
+                  <li>Read the three startup checks. A connected agent can report a
+                    running process while its health endpoint still returns an error.</li>
+                  <li>Choose <b>View logs</b> to read output for that workload.
+                    Look for startup errors in <code>stderr</code>. If there is no current
+                    report, check <b>Servers → Inventory</b> and <b>Logs → Agent logs</b>.</li>
+                  <li>In <b>Workloads → Processes</b>, check the start command and
+                    configured health check. After a change, confirm the new report
+                    and test the affected endpoint.</li>
+                </ol>
+                <p>When a long-running service exits, inspect its output before retrying.
+                  A one-time job may be finishing normally. An attached systemd service
+                  stays under the host’s control.</p>
               </div>
               <hr style="border-color: var(--table-border)" />
               <div class="doc-section">
@@ -90,21 +89,18 @@ def load_config():
               <div class="doc-section">
                   <h3>3. Application Output & Logging</h3>
                 <p>
-                  Infraveil intercepts standard output without special library
-                  imports. In Python memory mode, <code>print()</code> and
-                  tracebacks are captured directly. In process mode, stdout,
-                  stderr, and process exits are emitted as generic
-                  <code>[PROCESS_EVENT]</code> envelopes with service, stream,
-                  runtime, exit code, and raw message. These are separated from
-                  launcher and agent control evidence on the dedicated
-                  <b>App Logs</b> page.
+                  Open <b>Logs → Application output</b> for the selected app’s
+                  standard output and errors. Filter by service, stream or level.
+                  Use <b>Agent logs</b> for supervisor activity and <b>Gateway requests</b>
+                  to check the response observed by the managed gateway. A quiet stream
+                  alone cannot confirm that the application recovered.
                 </p>
               </div>
               <hr style="border-color: var(--table-border)" />
               <div class="doc-section">
                 <h3>4. Security Pipelines</h3>
                 <p>
-                  The Security tab now includes a pipeline builder. This is
+                  Open <b>Gateway → Pipeline builder</b> to configure traffic policies. This is
                   where you define what the agent should observe, enrich, score,
                   signal, and do next.
                 </p>

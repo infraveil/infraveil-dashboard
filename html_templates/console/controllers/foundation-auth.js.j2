@@ -9,7 +9,7 @@
         const feedbackController = InfraveilUI.feedback.createController({
           document, request: (...args) => fetch(...args),
           readFeedbackEndpoint: () => API.feedback,
-          readCurrentView: () => getCurrentViewId(),
+          readCurrentView: () => document.getElementById("feedback-view")?.value || getCurrentViewId(),
           showToast: (...args) => showToast(...args),
           trackEvent: (...args) => trackDashboardEvent(...args),
           refreshAccount: () => fetchAccountInfo(),
@@ -141,12 +141,14 @@
           if (logoutInProgress) return;
           logoutInProgress = !0;
           isMenuOpen && toggleUserMenu();
+          showToast("Signing out…");
           dashboardPollingInterval && clearTimeout(dashboardPollingInterval);
           dashboardPollingInterval = null;
           try {
             if (
               !(
                 await fetch("/client/logout", {
+                  signal: AbortSignal.timeout(12000),
                   method: "POST",
                   credentials: "same-origin",
                   cache: "no-store",
@@ -162,7 +164,7 @@
               setTimeout(finalizeLogoutRedirect, 100));
           } catch (e) {
             (showToast(
-              "Logout did not fully clear. Forcing a clean sign-out...",
+              "Sign-out could not be confirmed. Finishing on the sign-in page…",
               "error",
             ),
               setTimeout(finalizeLogoutRedirect, 320));

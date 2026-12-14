@@ -3,6 +3,25 @@
   const $=name=>document.getElementById('teams-'+name);
   let snapshot=null,cursor='',quote=null,inflight=null,pendingBilling=null,billingDirty=false,quoteGeneration=0,readConsent;
   const roleDrafts=new Map(),transferDrafts=new Map();
+  function installSections(){
+    const bar=$('sections');
+    if(!bar || bar.childElementCount)return;
+    const groups=[['Overview',['summary']],['Members',['member-management'],'members.read'],
+      ['Invitations',['member-controls'],'members.manage'],['Roles',['ownership','roles-disclosure']]];
+    const active=groups.filter(([,ids,permission])=>!permission||allowed(permission));
+    function select(group){
+      for(const [name,ids] of active)for(const id of ids){
+        const panel=id==='roles-disclosure'?document.querySelector('.teams-roles-disclosure'):$(id);
+        panel?.toggleAttribute('data-group-hidden',name!==group);
+      }
+      for(const item of bar.children)item.setAttribute('aria-pressed',String(item.textContent===group));
+    }
+    for(const [name] of active){
+      const item=element('button',name,{type:'button'});
+      item.onclick=()=>select(name);bar.append(item);
+    }
+    select('Overview');
+  }
   function showSeatImpact() {
     const hint=$('seat-impact'), choice=$('invite-role');
     if (!hint || !choice || !snapshot) return;
@@ -126,6 +145,7 @@
     }
     root.ivWorkspace.applyVisibility();
     await renderManagement();
+    installSections();
   }
   function refresh(){if(inflight)return inflight;document.getElementById('view-teams').setAttribute('aria-busy','true');inflight=doRefresh().catch(error=>message(error.message,true)).finally(()=>{inflight=null;document.getElementById('view-teams').setAttribute('aria-busy','false');});return inflight;}
   $('refresh').addEventListener('click',event=>action(event.currentTarget,refresh));
@@ -189,6 +209,27 @@
     const result=await request('/client/api/billing/portal-session',{method:'POST',body:{},protectedAction:true});
     const url=new URL(result.url);if(url.protocol!=='https:'||url.hostname!=='billing.stripe.com')throw new Error('Unexpected billing destination.');location.assign(url.href);
   }));
-  $('demo-role').addEventListener('change',event=>action(event.currentTarget,async()=>{await request('/client/api/teams/demo',{method:'POST',body:{role:event.currentTarget.value}});location.reload();}));
+  $('demo-role').addEventListener('change',event=>{
+    const input=event.currentTarget,role=input.value;
+    action(input,async()=>{
+      if(!snapshot?.synthetic || snapshot.experience!=='teams')return;
+      // A role switch replaces the current permission revision. Finish reads
+      // under the old revision before asking the server to make the change.
+      const access=root.ivDashboardAccess;
+      if(access){
+        access.switchingPreview=true;
+        await Promise.allSettled([...access.requests.values()].map(entry=>entry.promise));
+      }
+      try{
+        await request('/client/api/teams/demo',{method:'POST',body:{role}});
+        root.dispatchEvent(new CustomEvent('infraveil:preview-role-changed'));
+        location.reload();
+      }catch(error){
+        input.value=snapshot.role;
+        if(access)access.switchingPreview=false;
+        throw error;
+      }
+    });
+  });
   root.ivTeams=Object.freeze({refresh,viewChanged:view=>{if(view==='teams'||view==='billing')refresh();}});
 })(window);
