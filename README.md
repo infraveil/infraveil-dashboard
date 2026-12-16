@@ -1,74 +1,49 @@
 # Infraveil Dashboard
 
-The customer-facing web dashboard for **Infraveil**, a backend operations platform
-for applications running on customer-controlled infrastructure. This repository
-publishes the dashboard's frontend source: its views, browser controllers, styles,
-shared UI components, font and wordmark.
+**Follow a production problem from the request to the release, on servers you control.**
 
-The interface connects application and fleet operations in one workspace:
-workloads and servers, placement and runtime updates, application health and logs,
-managed traffic and security policy, pipelines, MCP connections, account settings,
-billing, and support.
+Infraveil brings application deployments, gateway traffic, runtime health, logs and incident response into one workspace. Pick a server or workload to narrow the investigation. Use the same workspace to review a change, see what the runtime reported and check whether the affected endpoint recovered.
 
-- [Infraveil](https://infraveil.com/)
-- [Hosted dashboard](https://portal.infraveil.com/dashboard)
-- [Customer-side installer, launcher and agent source](https://github.com/infraveil/infraveil-runtime)
-- [Architecture and operating boundaries](https://infraveil.com/transparency)
+[Open the dashboard](https://portal.infraveil.com/dashboard) · [Connect a Linux server](https://infraveil.com/documentation) · [See all features](https://infraveil.com/features) · [Read the runtime source](https://github.com/infraveil/infraveil-runtime)
 
-## Start reading
+## Trace a failed release
 
-The entrypoint is [`html_templates/client_dashboard.html`](html_templates/client_dashboard.html).
-It defines the shell, navigation, dialogs, configuration handoff and asset loading.
+An API starts returning 503s after a deployment. Here is one way to read the code behind the investigation.
 
-| Source area | Responsibility |
+1. **Find the affected workload.** Start with the [fleet overview](html_templates/console/views/overview.html), check [open incidents](html_templates/console/views/incidents.html) and use [fleet selection](static/console/features/fleet/selection.js) to focus on the right server.
+2. **Follow the request.** Review the [gateway route](html_templates/console/views/gateway-routes.html) and [traffic policy](static/console/features/gateway-protection.js). Compare the time of the failure with [application output](html_templates/console/views/app-logs.html) and the [process supervisor](html_templates/console/views/process-supervisor.html).
+3. **Review what changed.** Inspect [deployment history](html_templates/console/views/deployments.html), [pipeline logs](html_templates/console/views/pipeline-logs.html) and the [release approval flow](html_templates/console/controllers/release-approval-setup.js.j2) before choosing a recovery action.
+4. **Check the outcome.** Compare [runtime evidence](html_templates/console/views/runtime-evidence.html) with the affected request. If you configured an [external HTTPS check](html_templates/console/views/reliability.html), look for a fresh result from outside the server.
+
+## Explore the workspace
+
+| What you want to do | Where to start |
 | --- | --- |
-| [`html_templates/console/views/`](html_templates/console/views) | Feature-view templates, including operations, workloads, servers, monitoring, policy, account and support surfaces. |
-| [`html_templates/console/controllers/`](html_templates/console/controllers) | Browser-controller templates for navigation, state transport, polling, actions, onboarding, authentication interactions and feature behavior. |
-| [`html_templates/console/styles/`](html_templates/console/styles) | Style templates covering tokens, surfaces, controls, logs, dialogs and responsive behavior. |
-| [`static/console/ui/`](static/console/ui) | Shared live-DOM updates, local sections, manifest editing and fleet-canvas behavior. |
-| [`static/console/features/`](static/console/features) | Fleet selection/navigation, runtime setup, support and feedback modules. |
-| [`static/dashboard-modern.css`](static/dashboard-modern.css) and [`static/dashboard-modern.js`](static/dashboard-modern.js) | Shared dashboard presentation and interaction enhancements. |
+| Connect a server and place an application | [Server setup](static/console/features/runtime-setup.js), [onboarding](html_templates/console/controllers/deployment-onboarding.js.j2) and the [fleet map](static/console/ui/fleet-canvas.js) |
+| Connect an AI assistant through MCP | [MCP Control](html_templates/console/views/remediation.html) starts with read access. Review the permissions for control requests and the [passkey approval flow](html_templates/identity/approved-fetch.js.j2). |
+| Inspect a Protected VM | [Protected Workloads](html_templates/console/views/protected-workloads.html) shows host-reported guests, network permissions and containment state. The [controller](html_templates/console/controllers/protected-workloads.js.j2) handles quarantine, freeze and requests for host-reviewed restoration. |
+| Work across teams | [Workspace selection](static/console/features/teams/workspaces.js), [team members and roles](html_templates/console/views/teams.html) and [personal passkeys](html_templates/identity/passkey-management.js.j2) |
+| Track reliability | [Endpoint checks and error budgets](html_templates/console/controllers/reliability.js.j2) and [status page settings](html_templates/console/views/status-page.html) |
 
-For example, follow [the server view](html_templates/console/views/launcher.html),
-[runtime setup](static/console/features/runtime-setup.js), and
-[deployment/onboarding controller](html_templates/console/controllers/deployment-onboarding.js.j2)
-to see how server connection and workload setup are presented. Follow
-[fleet selection](static/console/features/fleet/selection.js) and
-[fleet navigation](static/console/features/fleet/navigator.js) for scoped fleet UI.
+**Coming with the launcher update** — Normal and Teams will each include four Protected VM slots per workspace at no extra charge. The host owner still provisions and approves guests on a supported KVM server. [Plan details](https://infraveil.com/pricing) describe the upcoming allowance. The [deployed source record](SOURCE-RELEASE.json) identifies the release in this repository.
 
-## How the frontend is composed
+## How the frontend works
 
-The HTML uses Jinja templates. [`asset-bundles.json`](asset-bundles.json) lists the
-stylesheet/script bundles and their exact template order. The main controller
-bundle is a classic JavaScript script with a shared lexical scope; the later
-scripts retain their original loading positions. These are source-ownership
-modules, not independently importable ES modules.
+Start with [the dashboard entrypoint](html_templates/client_dashboard.html). The hosted application renders Jinja templates, supplies the current workspace configuration and serves versioned assets under `/client/dashboard-assets/`. To use the live interface, open the hosted dashboard. A local checkout contains the frontend source only.
 
-The hosted application renders the HTML, supplies per-workspace `app_config`,
-serves the versioned `/client/dashboard-assets/` resources and implements the API
-routes the browser calls. This source snapshot contains no populated workspace
-configuration. Opening the template directly as a local HTML file is not a
-standalone running control plane.
+| Source | Responsibility |
+| --- | --- |
+| [Views](html_templates/console/views) and [controllers](html_templates/console/controllers) | Feature templates, navigation, requests, polling and user actions |
+| [Styles](html_templates/console/styles), [shared UI](static/console/ui) and [feature modules](static/console/features) | Layout, live updates, forms, the fleet canvas and feature-specific behavior |
+| [Bundle order](asset-bundles.json) | Exact template order for the styles and scripts. The main controller runs as a classic script with a shared lexical scope. Later scripts retain their original loading positions. |
+| [Dashboard CSS](static/dashboard-modern.css) and [JavaScript](static/dashboard-modern.js) | Shared presentation and interactions |
 
-The hosted backend and administrative console are not part of this repository.
-The installer/launcher/agent are published separately in
-[`infraveil-runtime`](https://github.com/infraveil/infraveil-runtime).
+The [runtime repository](https://github.com/infraveil/infraveil-runtime) contains the installer, launcher and workload agent. The hosted API, administrative console and customer data stay private. See [how Infraveil works](https://infraveil.com/transparency).
 
-## Snapshot and updates
+## Source updates and rights
 
-This repository follows healthy deployed releases automatically. A server-side
-job checks approximately every five minutes; it does not depend on the owner's
-PC. [`SOURCE-RELEASE.json`](SOURCE-RELEASE.json) records the exported release and
-file hashes. See [`SYNC.md`](SYNC.md) for synchronization and failure behavior.
-Publication does not deploy software or operate a customer workload.
+A server-side job checks for healthy releases about every five minutes. [SOURCE-RELEASE.json](SOURCE-RELEASE.json) records the exported release and file hashes. [SYNC.md](SYNC.md) explains how updates and failed checks are handled. Publishing this repository does not deploy software to a customer's server.
 
-The entrypoint retains its existing CDN references to Tailwind CSS, Lucide and
-QRCode.js; those external libraries are not vendored into this repository.
-Source Sans 3 is bundled with its existing SIL Open Font License.
+The entrypoint references Tailwind CSS, Lucide and QRCode.js through a CDN. Source Sans 3 includes its [SIL Open Font License](static/enterprise/fonts/SourceSans3-LICENSE.md).
 
-## Rights and attribution
-
-See [`NOTICE.md`](NOTICE.md). This publication does not apply the separate runtime
-repository's Apache license to the dashboard. No additional open-source license
-is supplied for Infraveil-owned frontend code. Existing third-party license terms
-and notices remain applicable.
+See [NOTICE.md](NOTICE.md). The runtime repository's Apache license does not extend to this dashboard. No additional open-source license is supplied for Infraveil-owned frontend code. Existing third-party license terms and notices remain applicable.
