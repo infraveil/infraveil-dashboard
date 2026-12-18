@@ -36,11 +36,11 @@
             switchView("editor"),
             initRuntimeContractEditor(),
             setEditorValue(loadingMessage),
-            (editorFiles = {
+            (editorFiles = Object.assign(Object.create(null), {
               "infraveil.json": APP_STATE.demo_mode
                 ? String(DEFAULT_EDITOR_FILES["infraveil.json"] || "{}")
                 : "",
-            }),
+            })),
             (editorFolders = new Set()),
             (pendingEditorEntry = null),
             sanitizeEditorState());
@@ -60,13 +60,13 @@
               return;
             }
             if (response.ok && typeof body.content === "string") {
-              editorFiles = { "infraveil.json": body.content };
+              editorFiles = Object.assign(Object.create(null), { "infraveil.json": body.content });
             } else if (!APP_STATE.demo_mode && response.status !== 404) {
               throw new Error(body.error || "Runtime contract access failed.");
             }
-            editorFiles = {
+            editorFiles = Object.assign(Object.create(null), {
               "infraveil.json": String(editorFiles["infraveil.json"] || "{}"),
-            };
+            });
             editorFolders = new Set();
             currentTab = "infraveil.json";
             switchEditorTab("infraveil.json");
@@ -132,7 +132,7 @@
               "error",
             );
           const contract = getEditorValue();
-          editorFiles = { "infraveil.json": contract };
+          editorFiles = Object.assign(Object.create(null), { "infraveil.json": contract });
           editorFolders = new Set();
           currentTab = "infraveil.json";
           if (!APP_STATE.demo_mode && !String(contract || "").trim())

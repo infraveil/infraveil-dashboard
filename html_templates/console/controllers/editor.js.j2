@@ -21,7 +21,7 @@
         const DEFAULT_EDITOR_FILES = {
           "infraveil.json": DEFAULT_RUNTIME_CONTRACT,
         };
-        let editorFiles = { ...DEFAULT_EDITOR_FILES },
+        let editorFiles = Object.assign(Object.create(null), DEFAULT_EDITOR_FILES),
           editorFolders = new Set(),
           currentTab = "infraveil.json",
           selectedEditorFolder = "",
@@ -54,11 +54,6 @@
             ? ""
             : t;
         }
-        function editorJsString(e) {
-          return String(e || "")
-            .replace(/\\/g, "\\\\")
-            .replace(/'/g, "\\'");
-        }
         function ensureEditorFolderAncestors(e) {
           const t = normalizeEditorPath(e);
           if (!t) return;
@@ -69,7 +64,7 @@
           });
         }
         function sanitizeEditorState() {
-          const e = {};
+          const e = Object.create(null);
           (Object.entries(editorFiles || {}).forEach(([t, n]) => {
             const o = normalizeEditorPath(t);
             o && (e[o] = n || "");
@@ -81,7 +76,7 @@
                 .filter(Boolean),
             )),
             currentTab &&
-              !editorFiles.hasOwnProperty(currentTab) &&
+              !Object.prototype.hasOwnProperty.call(editorFiles, currentTab) &&
               (currentTab = Object.keys(editorFiles)[0] || ""));
         }
         function setEditorFileFilter(e) {
@@ -129,7 +124,7 @@
                 renderEditorFileTree(),
                 void showToast(`${r}/ created in workload tree`, "success")
               );
-            if (editorFiles.hasOwnProperty(r))
+            if (Object.prototype.hasOwnProperty.call(editorFiles, r))
               return (
                 (pendingEditorEntry = null),
                 renderEditorFileTree(),
@@ -216,7 +211,7 @@
           );
         }
         function getEditorMeta(e) {
-          return EDITOR_FILE_META[e]
+          return Object.prototype.hasOwnProperty.call(EDITOR_FILE_META, e)
             ? EDITOR_FILE_META[e]
             : e.endsWith(".json")
               ? { lang: "JSON", color: "#c4b5fd" }
@@ -259,7 +254,7 @@
           e.readOnly = false;
           e.addEventListener("input", () => {
             currentTab &&
-              editorFiles.hasOwnProperty(currentTab) &&
+              Object.prototype.hasOwnProperty.call(editorFiles, currentTab) &&
               ((editorFiles[currentTab] = e.value),
               updateEditorStats(),
               window.validateInfraveilContract?.(),
@@ -293,50 +288,168 @@
                 : "file";
         }
         function renderEditorFileTree() {
-          const e = document.getElementById("editor-file-tree");
-          if (!e) return;
+          const treeElement = document.getElementById("editor-file-tree");
+          if (!treeElement) return;
           sanitizeEditorState();
-          const t = editorFileFilter,
-            n = [],
-            o = buildEditorTreeModel(),
-            r = (e, t) => {
-              if (!pendingEditorEntry || pendingEditorEntry.parent !== e)
-                return;
-              const o = "folder" === pendingEditorEntry.kind;
-              n.push(
-                `\n                    <div class="explorer-inline-row" style="margin-left:${14 * t + 6}px">\n                        <i data-lucide="${o ? "folder-plus" : "file-plus"}" class="w-3.5 h-3.5 text-sky-300 shrink-0"></i>\n                        <input id="editor-pending-input" class="explorer-inline-input font-mono-cli" placeholder="${o ? "new-folder" : "new-file.js"}" onkeydown="if (event.key === 'Enter') submitPendingEditorEntry(); if (event.key === 'Escape') cancelPendingEditorEntry();">\n                        <span class="explorer-inline-actions">\n                            <button type="button" class="explorer-inline-btn" onclick="submitPendingEditorEntry()" title="Create"><i data-lucide="check" class="w-3.5 h-3.5"></i></button>\n                            <button type="button" class="explorer-inline-btn" onclick="cancelPendingEditorEntry()" title="Cancel"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>\n                        </span>\n                    </div>`,
+          const filter = editorFileFilter,
+            nodes = [],
+            tree = buildEditorTreeModel(),
+            createIcon = (name, className) => {
+              const icon = document.createElement("i");
+              return (
+                (icon.dataset.lucide = name),
+                (icon.className = className),
+                icon
               );
             },
-            s = (e, o = 0, a = "") => {
-              "" === a && r("", 0);
-              (Array.from(e.folders.values())
-                .sort((e, t) => e.name.localeCompare(t.name))
-                .forEach((e) => {
-                  const a = e.path;
-                  if (t && !editorNodeMatchesFilter(e, t)) return;
-                  const i = editorJsString(a),
-                    l = a === selectedEditorFolder ? " active" : "";
-                  (n.push(
-                    `\n                        <button type="button" onclick="selectEditorFolder('${i}')" class="file-tree-folder${l}" style="padding-left:${14 * o + 6}px" title="${escapeCodeHtml(a)}/">\n                            <i data-lucide="${a === selectedEditorFolder ? "folder-open" : "folder"}" class="w-3.5 h-3.5"></i>\n                            <span class="truncate">${escapeCodeHtml(e.name)}</span>\n                            <span class="file-tree-actions">\n                                <span onclick="event.stopPropagation(); createEditorFile('${i}')" class="file-tree-action" title="New file here"><i data-lucide="file-plus" class="w-3 h-3"></i></span>\n                                <span onclick="event.stopPropagation(); createEditorFolder('${i}')" class="file-tree-action" title="New folder here"><i data-lucide="folder-plus" class="w-3 h-3"></i></span>\n                                <span onclick="event.stopPropagation(); deleteEditorFolder('${i}')" class="file-tree-action" title="Delete folder"><i data-lucide="trash-2" class="w-3 h-3"></i></span>\n                            </span>\n                        </button>`,
+            appendPendingEntry = (parent, depth) => {
+              if (!pendingEditorEntry || pendingEditorEntry.parent !== parent)
+                return;
+              const isFolder = "folder" === pendingEditorEntry.kind,
+                row = document.createElement("div"),
+                input = document.createElement("input"),
+                actions = document.createElement("span"),
+                createButton = document.createElement("button"),
+                cancelButton = document.createElement("button");
+              ((row.className = "explorer-inline-row"),
+                (row.style.marginLeft = `${14 * depth + 6}px`),
+                row.append(
+                  createIcon(
+                    isFolder ? "folder-plus" : "file-plus",
+                    "w-3.5 h-3.5 text-sky-300 shrink-0",
                   ),
-                    r(a, o + 1),
-                    s(e, o + 1, a));
+                ),
+                (input.id = "editor-pending-input"),
+                (input.className = "explorer-inline-input font-mono-cli"),
+                (input.placeholder = isFolder ? "new-folder" : "new-file.js"),
+                input.addEventListener("keydown", (event) => {
+                  "Enter" === event.key && submitPendingEditorEntry();
+                  "Escape" === event.key && cancelPendingEditorEntry();
                 }),
-                e.files
-                  .sort((e, t) => e.name.localeCompare(t.name))
-                  .forEach((e) => {
-                    if (t && !e.path.toLowerCase().includes(t)) return;
-                    const r = editorJsString(e.path);
-                    n.push(
-                      `<button type="button" onclick="switchEditorTab('${r}')" class="file-tree-item${e.path === currentTab ? " active" : ""}" style="padding-left:${14 * o + 10}px" title="${escapeCodeHtml(e.path)}"><i data-lucide="${iconForEditorFile(e.path)}" class="w-3.5 h-3.5"></i><span class="truncate">${escapeCodeHtml(e.name)}</span></button>`,
-                    );
+                (actions.className = "explorer-inline-actions"),
+                (createButton.type = "button"),
+                (createButton.className = "explorer-inline-btn"),
+                (createButton.title = "Create"),
+                createButton.append(
+                  createIcon("check", "w-3.5 h-3.5"),
+                ),
+                createButton.addEventListener(
+                  "click",
+                  submitPendingEditorEntry,
+                ),
+                (cancelButton.type = "button"),
+                (cancelButton.className = "explorer-inline-btn"),
+                (cancelButton.title = "Cancel"),
+                cancelButton.append(createIcon("x", "w-3.5 h-3.5")),
+                cancelButton.addEventListener(
+                  "click",
+                  cancelPendingEditorEntry,
+                ),
+                actions.append(createButton, cancelButton),
+                row.append(input, actions),
+                nodes.push(row));
+            },
+            createFolderAction = (title, iconName, handler) => {
+              const action = document.createElement("span");
+              return (
+                (action.className = "file-tree-action"),
+                (action.title = title),
+                action.append(createIcon(iconName, "w-3 h-3")),
+                action.addEventListener("click", (event) => {
+                  (event.stopPropagation(), handler());
+                }),
+                action
+              );
+            },
+            appendTree = (branch, depth = 0, parent = "") => {
+              "" === parent && appendPendingEntry("", 0);
+              (Array.from(branch.folders.values())
+                .sort((left, right) => left.name.localeCompare(right.name))
+                .forEach((folder) => {
+                  const path = folder.path;
+                  if (filter && !editorNodeMatchesFilter(folder, filter))
+                    return;
+                  const folderButton = document.createElement("button"),
+                    folderLabel = document.createElement("span"),
+                    folderActions = document.createElement("span");
+                  ((folderButton.type = "button"),
+                    (folderButton.className = `file-tree-folder${path === selectedEditorFolder ? " active" : ""}`),
+                    (folderButton.style.paddingLeft = `${14 * depth + 6}px`),
+                    (folderButton.title = `${path}/`),
+                    folderButton.addEventListener("click", () =>
+                      selectEditorFolder(path),
+                    ),
+                    folderButton.append(
+                      createIcon(
+                        path === selectedEditorFolder
+                          ? "folder-open"
+                          : "folder",
+                        "w-3.5 h-3.5",
+                      ),
+                    ),
+                    (folderLabel.className = "truncate"),
+                    (folderLabel.textContent = folder.name),
+                    (folderActions.className = "file-tree-actions"),
+                    folderActions.append(
+                      createFolderAction("New file here", "file-plus", () =>
+                        createEditorFile(path),
+                      ),
+                      createFolderAction(
+                        "New folder here",
+                        "folder-plus",
+                        () => createEditorFolder(path),
+                      ),
+                      createFolderAction("Delete folder", "trash-2", () =>
+                        deleteEditorFolder(path),
+                      ),
+                    ),
+                    folderButton.append(folderLabel, folderActions),
+                    nodes.push(folderButton),
+                    appendPendingEntry(path, depth + 1),
+                    appendTree(folder, depth + 1, path));
+                }),
+                branch.files
+                  .sort((left, right) => left.name.localeCompare(right.name))
+                  .forEach((file) => {
+                    if (filter && !file.path.toLowerCase().includes(filter))
+                      return;
+                    const path = file.path,
+                      fileButton = document.createElement("button"),
+                      fileLabel = document.createElement("span");
+                    ((fileButton.type = "button"),
+                      (fileButton.className = `file-tree-item${path === currentTab ? " active" : ""}`),
+                      (fileButton.style.paddingLeft = `${14 * depth + 10}px`),
+                      (fileButton.title = path),
+                      fileButton.addEventListener("click", () =>
+                        switchEditorTab(path),
+                      ),
+                      fileButton.append(
+                        createIcon(
+                          iconForEditorFile(path),
+                          "w-3.5 h-3.5",
+                        ),
+                      ),
+                      (fileLabel.className = "truncate"),
+                      (fileLabel.textContent = file.name),
+                      fileButton.append(fileLabel),
+                      nodes.push(fileButton));
                   }));
             };
-          (s(o, 0, ""),
-            (e.innerHTML =
-              n.join("") ||
-              `<div class="rounded-lg border border-dashed px-3 py-6 text-center text-[11px]" style="border-color: rgba(255,255,255,0.08); color: #7f8aa3">${t ? "No matching files or folders." : "No optional package files. A runtime contract is enough for no-source governance."}</div>`),
-            window.lucide && lucide.createIcons());
+          appendTree(tree, 0, "");
+          if (!nodes.length) {
+            const emptyState = document.createElement("div");
+            ((emptyState.className =
+              "rounded-lg border border-dashed px-3 py-6 text-center text-[11px]"),
+              (emptyState.style.borderColor = "rgba(255,255,255,0.08)"),
+              (emptyState.style.color = "#7f8aa3"),
+              (emptyState.textContent = filter
+                ? "No matching files or folders."
+                : "No optional package files. A runtime contract is enough for no-source governance."),
+              nodes.push(emptyState));
+          }
+          treeElement.replaceChildren();
+          nodes.forEach((node) => treeElement.append(node));
+          window.lucide && lucide.createIcons();
         }
         function selectEditorFolder(e) {
           ((selectedEditorFolder = normalizeEditorPath(e)),
@@ -347,10 +460,10 @@
             ));
         }
         function switchEditorTab(e) {
-          if ((initRuntimeContractEditor(), !editorFiles.hasOwnProperty(e))) return;
+          if ((initRuntimeContractEditor(), !Object.prototype.hasOwnProperty.call(editorFiles, e))) return;
           const t = getEditorValue();
           (currentTab &&
-            editorFiles.hasOwnProperty(currentTab) &&
+            Object.prototype.hasOwnProperty.call(editorFiles, currentTab) &&
             "Loading runtime contract from server..." !== t &&
             (editorFiles[currentTab] = t),
             (currentTab = e),
@@ -543,7 +656,7 @@
         }
         function syncCurrentEditorFile() {
           currentTab &&
-            editorFiles.hasOwnProperty(currentTab) &&
+            Object.prototype.hasOwnProperty.call(editorFiles, currentTab) &&
             (editorFiles[currentTab] = getEditorValue());
         }
         const runtimeSetupController = window.InfraveilUI.runtimeSetup.createController({
@@ -561,7 +674,7 @@
           switchEditorTab,
           showRawRuntimeJson,
           ensureManifestFile() {
-            editorFiles.hasOwnProperty("infraveil.json") || (editorFiles["infraveil.json"] = "");
+            Object.prototype.hasOwnProperty.call(editorFiles, "infraveil.json") || (editorFiles["infraveil.json"] = "");
           },
           applyDraftText(text) {
             editorFiles["infraveil.json"] = text;
@@ -607,7 +720,7 @@
             name: `service-${e.services.length + 1}`,
             runtime: "node",
             entrypoint: "server.js",
-            install: editorFiles.hasOwnProperty("package-lock.json") ? "npm ci" : "npm install",
+            install: Object.prototype.hasOwnProperty.call(editorFiles, "package-lock.json") ? "npm ci" : "npm install",
             build: "",
             start: "npm start",
             port: 18444 + e.services.length,
@@ -689,7 +802,7 @@
                 "Demo runtime package is read-only. Create an account to delete optional files.",
                 "info",
               )
-            : null != currentTab && editorFiles.hasOwnProperty(currentTab)
+            : null != currentTab && Object.prototype.hasOwnProperty.call(editorFiles, currentTab)
               ? void showEditorConfirmModal({
                   title: "Delete File",
                   body: `Remove ${escapeCodeHtml(currentTab)} from the runtime package. This is local to the editor until you Save & Deploy.`,
