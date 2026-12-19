@@ -42,8 +42,58 @@
           if (link) link.href = bulkTokenUrl;
           if (link) link.click();
         }
+        // The browser can only open instructions or copy the local menu
+        // command. A local policy decision never travels through this page.
+        const consoleMenu = "python3 -I ./infraveil-control/infraveil.py --menu";
+        function signingAvailable() {
+          const ws=window.ivWorkspace;
+          return !!ws && !ws.stale && !ws.checkingAccess && ws.allowed("release.manage") &&
+            ws.id===window.APP_CONFIG?.client_id && !ws.context?.synthetic &&
+            !window.ivDashboardAccess?.paused && !window.APP_STATE?.workspace_locked && !window.APP_STATE?.payment_required;
+        }
+        function showSigningPath(path) {
+          const panel=el("ra-signing-path");
+          if(!panel)return;
+          for(const b of panel.querySelectorAll("[data-ra-path]")){
+            const active=b.dataset.raPath===path;
+            b.setAttribute("aria-pressed",String(active));
+            el(b.getAttribute("aria-controls")).hidden=!active;
+          }
+          el("ra-copy-result").hidden=true;
+        }
+        function renderSigningPath(enrolled) {
+          const panel=el("ra-signing-path"),setup=el("ra-signing-setup");
+          if(!panel||!setup)return;
+          const permitted=signingAvailable() && !reviewUnavailable && typeof enrolled==="boolean";
+          panel.hidden=!permitted || !enrolled;
+          setup.hidden=!permitted || enrolled;
+          if(panel.hidden)showSigningPath("once");
+        }
+        function bindSigningHelp() {
+          const panel=el("ra-signing-path");
+          if(panel){
+            for(const b of panel.querySelectorAll("[data-ra-path]")){
+              b.addEventListener("click",()=>showSigningPath(b.dataset.raPath));
+            }
+            el("ra-copy-console").addEventListener("click",async()=>{
+              if(panel.hidden||!signingAvailable()||reviewUnavailable||!window.APP_STATE?.release_approval_enrolled)return;
+              const note=el("ra-copy-result"),ws=window.ivWorkspace;
+              let ok=false;
+              try{await navigator.clipboard.writeText(consoleMenu);ok=true;}catch{}
+              if(panel.hidden||ws!==window.ivWorkspace||!signingAvailable())return;
+              note.textContent=ok?"Copied. Run it in the original setup folder.":"Select the command above and copy it manually.";
+              note.hidden=false;
+            });
+          }
+          el("ns-review-guide")?.addEventListener("click",()=>{
+            const heading=el("ns-approve-here");
+            heading?.focus({preventScroll:true});
+            heading?.scrollIntoView({block:"center",behavior:"instant"});
+          });
+        }
         function setEnrollmentState(d) {
           var required = !!d.required, enrolled = !!d.enrolled;
+          renderSigningPath(enrolled);
           if (window.APP_STATE) {
             APP_STATE.release_approval_required = required;
             APP_STATE.release_approval_enrolled = enrolled;
@@ -70,13 +120,13 @@
           }
           if (status) {
             status.textContent = enrolled
-              ? "Your release-approval key is registered. This does not confirm that a server is connected. Open Servers to see its live connection, or run the setup command on the server you want to connect."
+              ? "Key registered. This does not confirm that a server is connected. Check Servers for its latest report."
               : "Copy the setup command into your Linux server's terminal. Verification is automatic.";
             status.style.color = enrolled ? "var(--signal-healthy)" : "var(--signal-warning)";
           }
           if (note) {
             note.textContent = enrolled
-              ? "Review changes on the machine where you registered the key."
+              ? "Manage signing policy in Trust Console on the machine with your key."
               : "Run setup on your Linux server to register the signing key. Existing workloads stay running.";
           }
           const sample=!!window.ivWorkspace?.context?.synthetic;
@@ -133,12 +183,13 @@
         }
         function pendingError(){
           reviewUnavailable="Unavailable";
+          renderSigningPath(null);
           updateBulkApprovalState();
           const pending=el("ra-pending");
           if(!pending)return;
           window.ivWorkspacePresentation?.requested(null);
           pending.setAttribute("aria-busy","false");
-          for (const button of pending.querySelectorAll(".ra-submit")) button.disabled=true;
+          for (const button of pending.querySelectorAll(".ra-submit,.ra-copy-single")) button.disabled=true;
           if(!confirmedAt){
             pending.replaceChildren();
             for(const id of ["ra-enforcement","ra-key-state","ra-policy-state","ra-review-total"]){
@@ -203,25 +254,29 @@
               card.dataset.search=(lines.join(" ")+" "+title+" "+hh).toLowerCase();
               const context=make("div","ns-affected");
               for(const line of lines)context.append(make("p","",line));
-              const help=make("p","",!items.length?"No app or server matched this release. Check its identity before proceeding.":synthetic?"This is a sample change. Signing is available in a connected workspace.":!d.enrolled?"Start with Connect a server. Register your release key in Trust Console, then match the names and release hash.":"Match these names and the release hash in Trust Console. Use the computer where you registered the release key.");
+              const help=make("p","",!items.length?"No app or server matched this release. Check its identity before proceeding.":synthetic?"This is a sample change. Signing is available in a connected workspace.":!d.enrolled?"Start with Connect a server. Register your release key in Trust Console, then match the names and release hash.":"Use Batch review above to sign the list together. Choose details in Trust Console to compare this SHA-256.");
               const hash=make("code","ns-hash",hh);
               details.append(context,help,hash);
               if(!synthetic){
                 const advanced=make("details","iv-technical-details iv-review-change-advanced");
-                advanced.append(make("summary","","Manual signature"));
+                advanced.append(make("summary","","Sign only this change"));
+                advanced.append(make("p","","In the original setup folder on your key computer, run the command below. Paste only the resulting signature here."));
                 var copyCommand = document.createElement("button");
                 copyCommand.type = "button";
                 copyCommand.className = "btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest";
-                copyCommand.textContent = "Copy Local Signing Command";
+                copyCommand.textContent = "Copy signing command";
+                copyCommand.disabled = !d.enrolled;
+                copyCommand.classList.add("ra-copy-single");
                 copyCommand.addEventListener("click", function () {
-                  runtimeCopy("python3 infraveil.py --sign " + hh, "Trust Console signing command");
+                  if(!signingAvailable()||reviewUnavailable||!approvalPending.includes(hh)||!window.APP_STATE?.release_approval_enrolled)return;
+                  runtimeCopy("python3 -I ./infraveil-control/infraveil.py --sign " + hh, "Trust Console signing command");
                 });
 
                 var actions = document.createElement("div");
                 actions.className = "flex gap-2";
 
                 var input = document.createElement("input");
-                input.placeholder = "signature from your offline key";
+                input.placeholder = "Signature from Trust Console";
                 input.className = "ra-sig ink-input flex-1 text-xs rounded-lg px-3 py-2 font-mono-cli";
 
                 var button = document.createElement("button");
@@ -240,8 +295,7 @@
               }
               card.append(details);
             }
-            const submit=card.querySelector(".ra-submit");
-            if(submit)submit.disabled=!d.enrolled;
+            for(const control of card.querySelectorAll(".ra-submit,.ra-copy-single"))control.disabled=!d.enrolled;
             keep.add(card);
             if(pend.children[index]!==card)pend.insertBefore(card,pend.children[index]||null);
           });
@@ -256,7 +310,7 @@
           reviewRead?.abort();
           if(!window.ivWorkspace?.allowed("release.manage")||window.ivWorkspace.stale||window.ivDashboardAccess?.paused){
             reviewUnavailable=window.ivWorkspace?.allowed("release.manage")?"Unavailable":"Owner access required";
-            approvalPending=[];confirmedAt=0;updateBulkApprovalState();
+            approvalPending=[];confirmedAt=0;renderSigningPath(null);updateBulkApprovalState();
             pend?.setAttribute("aria-busy","false");
             pend?.replaceChildren();reviewNotice("Release access is unavailable for this workspace.");
             return;
@@ -265,6 +319,7 @@
           pend?.setAttribute("aria-busy","true");
           return readReleaseReview(read).then(res=>{
             if(request!==reviewSequence||window.ivWorkspace?.stale||window.ivDashboardAccess?.paused)return;
+            if(!window.ivWorkspace?.allowed("release.manage"))return resetReleaseReview();
             const d=res.data;
             // A partial refresh cannot replace the last confirmed review with
             // an empty queue or turn a registered key into a setup prompt.
@@ -589,7 +644,7 @@
           reviewRead?.abort();
           reviewRead=null;
           reviewSequence++;confirmedAt=0;approvalPending=[];
-          serverFilter="";reviewUnavailable="Unavailable";updateBulkApprovalState();
+          serverFilter="";reviewUnavailable="Unavailable";renderSigningPath(null);updateBulkApprovalState();
           el("ra-pending")?.replaceChildren();
           el("ra-pending")?.setAttribute("aria-busy","false");
           if(el("ra-review-total"))el("ra-review-total").textContent="Unavailable";
@@ -601,6 +656,7 @@
           window.addEventListener(event,resetReleaseReview);
         window.addEventListener("infraveil:preview-role-changed",refreshPending);
         function boot() {
+          bindSigningHelp();
           el("ra-find")?.addEventListener("input",()=>filterChanges(true));
           window.addEventListener("iv:fleet-scope-change",()=>filterChanges(true));
           if (window.APP_STATE && APP_STATE.demo_mode) {

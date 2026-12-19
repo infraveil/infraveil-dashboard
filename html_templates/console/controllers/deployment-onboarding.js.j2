@@ -7,6 +7,52 @@
         function hasContractDraft() {
           return !!loadedWiring && loadedWiring.content !== contractSourceText(getEditorValue());
         }
+        function clearPackageOutcome() {
+          const result = document.getElementById("ns-package-outcome");
+          if (!result) return;
+          result.hidden = true;
+          const review = document.getElementById("ns-package-review");
+          review.hidden = true;
+          review.onclick = null;
+          document.getElementById("ns-package-target").textContent = "";
+          document.getElementById("ns-package-next").textContent = "";
+        }
+        function presentPackageOutcome(reviewed, external) {
+          const result = document.getElementById("ns-package-outcome");
+          if (!result || APP_STATE.demo_mode) return;
+          const ws = window.ivWorkspace, revision = ws.revision;
+          const allowed = () => ws === window.ivWorkspace && ws.revision === revision && !ws.stale &&
+            !ws.checkingAccess && !window.ivDashboardAccess?.paused && ws.allowed("release.manage") && ws.canView("trust-receipts");
+          const review = document.getElementById("ns-package-review");
+          const name = reviewed.workload_name || "Workload";
+          document.getElementById("ns-package-target").textContent =
+            name + (external ? " · Observation package prepared" : " · App package prepared");
+          document.getElementById("ns-package-next").textContent =
+            (allowed() ? "Check Release review for any required signature. " : "Ask a release manager to check for pending changes. ") +
+            (external ? "Your server still manages the service." : "Then check the reported package and app health in Workloads.");
+          review.hidden = !allowed();
+          review.onclick = () => {
+            if (!allowed() || String(currentAgentId) !== reviewed.agent_id) return clearPackageOutcome();
+            window.ivNorthStar?.openOperations("review");
+          };
+          result.hidden = false;
+          result.scrollIntoView({block:"nearest",behavior:"instant"});
+        }
+        document.getElementById("ns-editor-update-help")?.addEventListener("click", () => {
+          if (!window.ivWorkspace?.canView("updates") || window.ivDashboardAccess?.paused || window.ivWorkspace.stale) return;
+          switchView("updates");
+          const tab = document.querySelector('[data-ns-release="apps"]');
+          if (!tab || tab.hidden) return;
+          tab.click();
+          const help = document.getElementById("ns-api-update");
+          if (!help) return;
+          help.open = true;
+          help.querySelector("summary").focus({preventScroll:true});
+          help.scrollIntoView({block:"nearest",behavior:"instant"});
+        });
+        for (const event of ["infraveil:preview-role-changing","infraveil:workspace-stale","infraveil:session-expired","infraveil:access-paused"])
+          window.addEventListener(event, clearPackageOutcome);
+        document.getElementById("source-code-editor")?.addEventListener("input",clearPackageOutcome);
         function contractDraftNotice(show) {
           const notice=document.getElementById("contract-draft-return");
           if (!notice) return;
@@ -98,6 +144,7 @@
           document.getElementById("contract-wiring").focus();
         }
         async function openEditor(e, t) {
+          clearPackageOutcome();
           const generation = ++contractLoadGeneration;
           const loadingMessage = "Loading runtime contract from server...";
           const currentLoad = () => generation === contractLoadGeneration &&
@@ -248,6 +295,7 @@
             (external ? "Prepare a manifest-only package for observation. The host still owns these systemd units. Existing hosted files stay in place and are excluded from this package."
               : "Save this contract, then prepare a managed package with " + reviewed.files + (reviewed.files === 1 ? " other source file." : " other source files.") + " Each write uses a separate passkey approval.") +
             "\n\nThe workload agent may restart after release approval. Current managed services may be interrupted. A saved package does not confirm the application is running.";
+          clearPackageOutcome();
           contractSavePending = true;
           let saved = false, sent = false;
           try {
@@ -303,8 +351,9 @@
             }
             const output=document.getElementById("editor-pkg-hash-display");
             if(output) output.textContent=hash;
+            if(!hasContractDraft())presentPackageOutcome(reviewed, external);
             showToast((external ? "Observation package prepared. " : "Package prepared. ") +
-              "Check approvals and the latest runtime report.", "info");
+              "Check Release review for pending changes.", "info");
           } catch (error) {
             if (!current()) return;
             const cancelled = ["NotAllowedError","AbortError"].includes(error.name);

@@ -1,9 +1,18 @@
 <div id="view-editor" class="view-section hidden w-full px-4 xl:px-6">
+            <div id="ns-package-outcome" class="ns-package-outcome" role="status" hidden>
+              <div><strong id="ns-package-target"></strong><p id="ns-package-next"></p></div>
+              <button type="button" id="ns-package-review" class="ns-small" data-capability="release.manage" hidden>Open release review</button>
+            </div>
             <section class="desk-panel" id="contract-wiring" tabindex="-1" aria-labelledby="contract-wiring-title">
 <details open class="setup-overview">
   <summary><h2 id="contract-wiring-title">Application wiring</h2><i data-lucide="chevron-down" aria-hidden="true"></i></summary>
   <div id="contract-wiring-path" role="group" aria-label="Configured request paths"></div>
   <p id="contract-wiring-health" class="iv-caption" role="status">Choose a workload to inspect its configuration.</p>
+  {% if not app_config.demo_mode %}
+  <p class="ns-source-hint">This editor changes <code>infraveil.json</code>. For application code, update the source files first.
+    <button class="ns-link" id="ns-editor-update-help" type="button">How to update an API</button>
+  </p>
+  {% endif %}
   <div class="iv-wiring-actions">
     <button type="button" class="btn-primary" onclick="openRuntimeSetupGuide()"><i data-lucide="sliders-horizontal" aria-hidden="true"></i>Configure application</button>
     <button type="button" class="btn-secondary" onclick="showRawRuntimeJson()"><i data-lucide="braces" aria-hidden="true"></i>Edit JSON</button>
@@ -57,7 +66,7 @@
                     id="editor-save-deploy-btn"
                     class="btn-primary px-4 py-2 rounded-md text-[10px] font-bold uppercase tracking-widest flex items-center gap-2"
                   >
-                    <i data-lucide="zap" class="w-3.5 h-3.5"></i> Save and deploy
+                    <i data-lucide="zap" class="w-3.5 h-3.5"></i> {{ 'Validate draft' if app_config.demo_mode else 'Save and deploy' }}
                   </button>
                 </div>
               </div>

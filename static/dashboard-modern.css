@@ -9373,3 +9373,64 @@ html[data-iv-material] body.iv-signed #user-status-dot[data-state=offline]:not([
 #star-runtime-state #network-status-dot{width:8px;height:8px;border-radius:50%;box-shadow:none;background:var(--text-muted)}
 #star-runtime-state[data-connection=online] #network-status-dot{background:var(--success-color,#58dca7)}
 #star-runtime-state[data-connection=offline] #network-status-dot{background:var(--danger-color,#ff767b)}
+/* Local signing remains a separate action in Trust Console. */
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & :is(.ns-signing-path,.ns-signing-setup,.ns-package-outcome,.ns-update-help) {
+    min-width:0;max-width:100%;box-sizing:border-box;
+    background:var(--panel-bg);color:var(--text-main);
+    font-size:14px;line-height:1.5;overflow-wrap:anywhere;
+  }
+  & :is(.ns-signing-path,.ns-signing-setup,.ns-package-outcome)[hidden],
+  & .ns-signing-path [hidden],& .ns-package-outcome [hidden]{display:none!important}
+  & .ns-signing-path {
+    display:grid;grid-template-columns:minmax(0,1fr);gap:12px;
+    padding:0 var(--ns-inset,24px) 16px;margin-bottom:16px;border-bottom:1px solid var(--panel-border);
+  }
+  & :is(.ns-signing-head,.ns-signing-command,.ns-signing-setup,.ns-package-outcome){
+    display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;
+  }
+  & .ns-signing-head h4{font-size:15px;line-height:1.4;margin:0;color:var(--text-main);font-weight:600}
+  & .ns-signing-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  & .ns-signing-options button{
+    background:transparent;color:var(--text-muted);font:inherit;font-size:14px;
+    border:1px solid var(--panel-border);border-radius:7px;padding:8px 12px;cursor:pointer;min-height:40px;
+  }
+  & .ns-signing-options button[aria-pressed=true] {
+    color:var(--text-main);border-color:var(--focus-color);box-shadow:inset 0 -2px var(--accent);
+  }
+  & .ns-signing-options button:hover{color:var(--text-main);border-color:var(--text-muted)}
+  & .ns-signing-command{justify-content:flex-start}
+  & #ra-local-command{
+    flex:1 1 320px;display:block;min-width:0;padding:12px;
+    border:1px solid var(--panel-border);border-radius:7px;user-select:all;
+    font:13px/1.5 var(--mono);overflow-wrap:anywhere;white-space:pre-wrap;color:var(--text-main);
+  }
+  & #ra-copy-console{background:var(--accent);border:1px solid var(--accent);color:white;min-height:44px;padding:8px 16px;font-weight:600}
+  & :is(.ns-signing-path,.ns-update-help,.ns-package-outcome) p{margin:0;line-height:1.5;color:var(--text-muted)}
+  & #ra-signing-instructions>div{display:grid;gap:8px}
+  & :is(.ns-signing-path,.ns-update-help) :is(strong,b,code){color:var(--text-main)}
+  & .ns-signing-path kbd {font:600 13px/1.6 var(--mono);color:var(--text-main)}
+  & #ra-how-auto .ns-sign-warning{border-left:2px solid var(--signal-warning);padding-left:12px;color:var(--text-main)}
+  & #ra-copy-result{color:var(--text-main)}
+  & .ns-signing-setup{padding:0 var(--ns-inset,24px) 16px}
+  & :is(.ns-signing-path,.ns-signing-setup,.ns-package-outcome,.ns-update-help,.ns-source-hint) :is(summary,button,code):focus-visible {
+    outline:2px solid var(--focus-color);outline-offset:3px;
+  }
+  & .ns-setup-path{overflow-wrap:anywhere;word-break:break-word;color:var(--text-main)}
+  & .ns-release-link{margin-top:12px}
+  & .ns-update-help{border:1px solid var(--panel-border);border-radius:10px;margin:0;padding:0}
+  & .ns-update-help>summary{box-sizing:border-box;padding:12px var(--ns-inset,24px);cursor:pointer;min-height:48px;font-size:15px;font-weight:550;color:var(--text-main)}
+  & .ns-update-help .ns-update-steps{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:4px var(--ns-inset,24px) 20px}
+  & .ns-update-steps strong{display:block;margin-bottom:4px}
+  & .ns-update-note{padding-left:12px;border-left:2px solid var(--panel-border)}
+  & .ns-source-hint{line-height:1.55;font-size:14px;color:var(--text-muted);margin:12px 0 16px}
+  & #ns-editor-update-help{font-size:inherit;line-height:inherit;text-decoration:underline;text-underline-offset:3px}
+  & .ns-package-outcome{margin:0 0 16px;border:1px solid var(--panel-border);border-radius:10px;padding:16px}
+  & .ns-package-outcome>div{flex:1 1 245px;min-width:0}
+  & .ns-package-outcome p{margin-top:4px}
+}
+@container (max-width:580px) {
+  body.iv-signed #dashboard-page-scroll .ns-signing-options{display:grid;grid-template-columns:auto auto auto;width:100%;gap:8px}
+  body.iv-signed #dashboard-page-scroll .ns-signing-options button{font-size:13px;min-height:44px;padding:8px}
+  body.iv-signed #dashboard-page-scroll #ra-copy-console{width:100%}
+}

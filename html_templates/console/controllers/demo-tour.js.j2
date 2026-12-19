@@ -332,11 +332,11 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
           return display('Choose the server you want to connect.','Show server',()=>showControl(pick),pick)
         if(copy&&!copy.matches(':disabled'))
           return display('Run the command on that server. Waiting for its launcher report.','Check now',()=>window.ivEvaluation?.render(),copy)
-        return display(error||'Get the setup command for this server.','Find command',()=>showControl(generate),generate)
+        return display(error||'Run setup on this server. Keep its infraveil-control folder for updates.','Find command',()=>showControl(generate),generate)
       }
       if(at==='review'){
         if(!visible(by('ns-review-pending')))return display('Match the package to its server before approving it.','Show review',jump)
-        return display('Review and sign in your Trust Console. Check the running app separately.','Check health',()=>resume('verify'),by('ra-approve-all-title'))
+        return display('Open Trust Console using the command below. Check the server and apps before signing.','Check health',()=>resume('verify'),by('ra-approve-all-title'))
       }
       if(at==='verify'){
         if(checking)return display('Checking the same server, release and request.','Checking…',null)
@@ -462,11 +462,11 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     if(can('launcher')&&canManage())sc.push({id:'server',label:'Server',page:'launcher',selector:'#launcher-host-grid',title:sample()?'Choose a sample server':'Connect your server',next:sample()?'Connect sample server':'See server setup',
       copy:sample()?'Pick an existing demo host to follow. The launcher reports which apps run there.':'Register your Linux server first. Infraveil uses its launcher to start and monitor the apps you assign.'})
     if(can('launcher')&&canManage()&&!sample())sc.push({id:'setup',label:'Setup',page:'setup',selector:'#ns-server-setup',title:'Install the launcher',next:'Review releases',
-      copy:'Choose the correct server. Get its one-use command and run it in a terminal on that server. Wait for a fresh server report.'})
+      copy:'Run the setup command on your Linux server. It saves Trust Console as ./infraveil-control/infraveil.py for future updates.'})
     if(can('updates')&&canManage())sc.push({id:'release',label:'Release',page:'updates',selector:'#ns-release-apps:not([hidden]) .ns-panel, #ns-release-runtime:not([hidden]) .ns-panel, #view-updates .ns-tabs, #view-updates',title:'See what’s changing',next:'Open release review',
       copy:'Check the target server and the app before you approve a change. A requested release can differ from the version running now.'})
     if(canManage())sc.push({id:'review',label:'Approval',page:'review',selector:'#ns-review-pending',title:'Review the exact package',next:sample()?'Approve sample release':'Check workload health',
-      copy:sample()?'Compare the app, server and package. This practice decision stays in the tour.':'Match the app, server and package hash in your local Trust Console. Your private key stays on your machine.'})
+      copy:sample()?'Compare the app, server and package. This practice decision stays in the tour.':'Open Trust Console on the computer with your key. With manual policy, choose 3 to review the server’s pending changes together.'})
     if(can('deployments'))sc.push({id:'verify',label:'Verification',page:'deployments',selector:'[data-workload-row],#view-deployments .ns-panel,#view-deployments',title:'Check what’s running',next:'See how to focus',
       copy:'Approval and health are separate. Look for the server’s recent report and the app’s own health check before sending traffic.'})
     if(can('overview'))sc.push({id:'focus',label:'Focus',page:'overview',selector:'#choose-workload',title:'Keep one app in view',next:'Explore the workspace',
@@ -641,7 +641,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         }
       }
       if(!sample()&&['server','setup','review'].includes(state.id)){
-        const use=action({server:'Register a server',setup:'Use setup controls',review:'Inspect pending releases'}[state.id],()=>{
+        const use=action({server:'Register a server',setup:'Use setup controls',review:'Open signing steps'}[state.id],()=>{
           if(!current(version)||!canManage())return
           if(state.id==='server'&&!bound.allowed('fleet.manage'))return
           const scope=window.getFleetScope?.()

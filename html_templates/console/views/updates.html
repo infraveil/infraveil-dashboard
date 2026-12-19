@@ -8,6 +8,24 @@
       <button type="button" id="ns-open-approvals" class="ns-btn" hidden onclick="window.ivNorthStar ? ivNorthStar.openOperations('review') : switchView('trust-receipts')"><i data-lucide="shield-check"></i>Open approvals</button>
     </div>
     <div id="ns-release-apps" class="ns-stack" hidden>
+      <details class="ns-update-help" id="ns-api-update">
+        <summary>How do I update my API?</summary>
+        <div class="ns-update-steps">
+          {% if app_config.demo_mode %}
+          <p class="ns-update-note">The demo uses a starter API. Publish your own code in a private workspace.</p>
+          {% endif %}
+          <div><strong>Changed application code?</strong>
+            <p>In your MCP client, preview and apply <code>runtime_source_update</code> for each changed file. Then preview and apply <code>deploy_workload</code> once for that workload.</p>
+          </div>
+          <div><strong>Changed the start command, port or health check?</strong>
+            <p>Open the workload’s <b>Runtime contract</b>, edit <code>infraveil.json</code> and choose <b>Save and deploy</b>. This packages the source already in Infraveil.</p>
+          </div>
+          <div><strong>After the package is ready</strong>
+            <p>Check Release review for any required signature. Then compare the assigned and reported package in Workloads and check app health.</p>
+          </div>
+          <p class="ns-update-note"><b>Observing a systemd service?</b> Deploy its code through your existing server workflow. Update the observation contract only if the service settings change.</p>
+        </div>
+      </details>
       <section id="ns-release-pending" class="ns-panel" hidden>
         <header class="ns-head"><h3 class="ns-title">Requested changes <span id="ns-release-count" class="ns-count">—</span></h3>
         <button type="button" class="ns-link" onclick="window.ivNorthStar ? ivNorthStar.openOperations('review') : switchView('trust-receipts')">Review changes <i data-lucide="arrow-right"></i></button></header>
