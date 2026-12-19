@@ -282,11 +282,13 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     }
     function observe(data){
       if(!live())return
-      const match=data?.host&&(!serverId||serverId===data.host.id)
+      const selected=window.getFleetScope?.()
+      const focused=selected?.kind==='launcher'?selected.id:selected?.kind==='agent'?selected.hostId||selected.launcher_host_id:''
+      const match=data?.host&&(!serverId||serverId===data.host.id)&&(!focused||focused===data.host.id)
       if(!match||!data?.app?.subject||data.app.subject!==evidence?.app?.subject)verified=''
       evidence=match?data:null
-      error=data?.error?'Couldn’t read the current report. Check again.':data?.fault||''
-      if(!data){++checkId;checking=false}
+      error=data?.error?'Couldn’t read the current report. Check again.':!match&&data?.host?'The current report belongs to another server. Return to the server selected for this guide.':data?.fault||''
+      if(!match){++checkId;checking=false}
       scheduleUpdate()
     }
     function subscribe(){
@@ -307,6 +309,11 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         }else error='No matching gateway request yet. Check again after the next report.'
       }catch{if(live()&&request===checkId)error='Verification failed. Check again.'}
       finally{if(live()&&request===checkId){checking=false;render()}}
+    }
+    function nsReturn(){
+      if(serverId)window.ivNorthStar.connectServer(serverId)
+      else window.ivNorthStar.guideNavigate('launcher')
+      window.ivEvaluation?.render()
     }
     function render(){
       cancelAnimationFrame(frame);frame=0
@@ -339,12 +346,22 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         return display('Open Trust Console using the command below. Check the server and apps before signing.','Check health',()=>resume('verify'),by('ra-approve-all-title'))
       }
       if(at==='verify'){
+        const selected=window.getFleetScope?.()
+        const focused=selected?.kind==='launcher'?selected.id:selected?.kind==='agent'?selected.hostId||selected.launcher_host_id:''
+        if(serverId&&focused&&focused!==serverId){
+          verified=''
+          return display('Your focus moved to another server. Return to the server selected for this guide.','Return to server',()=>nsReturn())
+        }
+        if(evidence?.host?.assigned_count===0){
+          verified=''
+          return display('This server has no assigned apps. In Placement, choose this server for each starter app, then save server settings and assignments.','Open Placement',()=>window.ivNorthStar.guideNavigate('rollout'))
+        }
         if(checking)return display('Checking the same server, release and request.','Checking…',null)
         if(verified&&verified===evidence?.app?.subject)
           return display('The starter gateway returned a successful response.','Next',()=>resume('focus'))
-        if(!evidence?.host)return display(error||'Waiting for the selected launcher to report.','Show server',()=>resume('setup'))
+        if(!evidence?.host)return display(error||'Choose a registered server and wait for its launcher report.','Show server',nsReturn)
         if(!evidence.app?.subject)return display(error||'Waiting for a healthy starter on this server.','Check now',()=>window.ivEvaluation?.render())
-        return display(error||'Send a request to /api/status through the starter gateway.','Check request',checkGateway)
+        return display(error||'Check a fresh gateway response for this server and starter release.','Verify response',checkGateway)
       }
       if(at==='focus'){
         if(window.getFleetScope?.()?.kind==='agent')return display('Workload selected. Its logs and traffic follow your selection.','Finish tour',()=>{at=null;stop(true,true)})
@@ -460,7 +477,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
   function itinerary(){
     const sc=[]
     if(can('launcher')&&canManage())sc.push({id:'server',label:'Server',page:'launcher',selector:'#launcher-host-grid',title:sample()?'Choose a sample server':'Connect your server',next:sample()?'Connect sample server':'See server setup',
-      copy:sample()?'Pick an existing demo host to follow. The launcher reports which apps run there.':'Register your Linux server first. Infraveil uses its launcher to start and monitor the apps you assign.'})
+      copy:sample()?'Pick an existing demo host to follow. The launcher reports which apps run there.':'Name your Linux server first. Its share of starter apps is assigned automatically. Then connect its launcher and review the release.'})
     if(can('launcher')&&canManage()&&!sample())sc.push({id:'setup',label:'Setup',page:'setup',selector:'#ns-server-setup',title:'Install the launcher',next:'Review releases',
       copy:'Run the setup command on your Linux server. It saves Trust Console as ./infraveil-control/infraveil.py for future updates.'})
     if(can('updates')&&canManage())sc.push({id:'release',label:'Release',page:'updates',selector:'#ns-release-apps:not([hidden]) .ns-panel, #ns-release-runtime:not([hidden]) .ns-panel, #view-updates .ns-tabs, #view-updates',title:'See what’s changing',next:'Open release review',
@@ -468,7 +485,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     if(canManage())sc.push({id:'review',label:'Approval',page:'review',selector:'#ns-review-pending',title:'Review the exact package',next:sample()?'Approve sample release':'Check workload health',
       copy:sample()?'Compare the app, server and package. This practice decision stays in the tour.':'Open Trust Console on the computer with your key. With manual policy, choose 3 to review the server’s pending changes together.'})
     if(can('deployments'))sc.push({id:'verify',label:'Verification',page:'deployments',selector:'[data-workload-row],#view-deployments .ns-panel,#view-deployments',title:'Check what’s running',next:'See how to focus',
-      copy:'Approval and health are separate. Look for the server’s recent report and the app’s own health check before sending traffic.'})
+      copy:'Check the selected server’s recent report, the starter’s health and a fresh gateway response before continuing.'})
     if(can('overview'))sc.push({id:'focus',label:'Focus',page:'overview',selector:'#choose-workload',title:'Keep one app in view',next:'Explore the workspace',
       copy:'Choose Focus workload to carry the same app into logs, gateway traffic and process controls. Clear focus to see the entire fleet again.'})
     if(!sc.length&&can('teams'))sc.push({id:'roles',label:'Workspace',page:'teams',selector:'#view-teams',title:'Explore your workspace',copy:'Your role determines which tools you can open. Use the role selector in a Teams sample to compare access.'})
@@ -670,7 +687,11 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         content.append(choose)
       }
       if(!current(version))return
-      next.disabled=false
+      // Connected verification advances only through follow() after its scoped
+      // fresh gateway check. Merely viewing an empty or stale inventory is not
+      // a successful verification and cannot unlock the final tour step.
+      next.disabled=state.id==='verify'&&!sample()&&canManage()
+      if(next.disabled)next.textContent='Verify starter first'
       currentTarget=()=>{
         if(state.id==='review'&&sample())return releaseTarget()?.querySelector('summary')||releaseTarget()
         if(state.id==='server'&&host){
@@ -723,7 +744,10 @@ window.ivWorkspaceTour = (() => {
     {id:"placement", title:"Read startup order", icon:"git-branch", goal:"See which server or workload is scheduled to start first.", steps:[
       {label:"Saved order", icon:"list-ordered", view:"rollout", target:"#order-load", title:"Load the saved sequence", action:"Find the saved order", hint:"Select Load current sequence to read the saved order.", why:"The sequence determines which server or workload starts first.", event:"order"},
       {label:"Sequence", icon:"layers", view:"rollout", target:"#order-lane", title:"Compare startup sequences", action:"Find the Sequence selector", hint:"Switch Sequence between Servers and Workloads to see their independent order.", why:"Each sequence can have its own startup positions and delays. Switching views leaves the saved order unchanged.", event:"change"}]},
-    {id:"protection", title:"Inspect a protected VM", icon:"shield-check", goal:"See where a VM runs and which network paths it can use.", steps:[
+    {id:"starter-isolation", title:"Check starter isolation", icon:"shield-check", goal:"Check the running Node process and compare its permissions over SSH.", available:()=>!!$("#starter-boundary"), steps:[
+      {label:"Starter API",icon:"box",view:"protected-workloads",target:"#sb-list button",title:"Choose a starter",action:"Find an API",hint:"Select your app to see what the launcher has verified.",why:"This is the process on your server. It shares the host kernel.",event:"click"},
+      {label:"Host check",icon:"terminal",view:"protected-workloads",target:"#sb-inspect summary, #sb-proof summary",title:"Check the process over SSH",action:"View the check",hint:"When isolation is confirmed, open the read-only command. Run it on the same server as the launcher.",why:"The command checks the current process, namespaces, permissions and ports.",event:"click"}]},
+    {id:"protection", available:()=>!$("#starter-boundary"), title:"Inspect a protected VM", icon:"shield-check", goal:"See where a VM runs and which network paths it can use.", steps:[
       {label:"Guest VM", icon:"box", view:"protected-workloads", target:"#pw-workloads button", title:"Choose a virtual machine", action:"Find a guest", hint:"Select a guest from the workload inventory. Follow the connection from its reporting host to its permitted network.", why:"The virtual machine has its own kernel. The reporting host enforces the guest’s admitted resources and network paths.", event:"click"},
       {label:"Boundary", icon:"shield", view:"protected-workloads", target:"#pw-permissions-switch, #view-protected-workloads footer summary", title:"Inspect the VM boundary", action:"Find boundary details", hint:"Open the boundary details and inspect what the host permits.", why:"Ingress is traffic into the VM. Egress is traffic leaving it. Host-owner authority is required to restore a contained guest.", event:"click"}]},
     {id:"gateway", title:"Investigate gateway traffic", icon:"route", goal:"Trace a minute of traffic to the records behind it.", available:()=>!!$("#minute-records-close"), steps:[
@@ -864,7 +888,7 @@ window.ivWorkspaceTour = (() => {
     if(notice?.open){notice.addEventListener("close",welcome,{once:true});return;}
     if($("dialog[open]"))return;
     const connected=!window.ivWorkspace.context?.synthetic;
-    const task=tracks.find(t=>t.id===(connected?"connect":activeView()==="teams"?"roles":activeView()==="protected-workloads"?"protection":"fleet")&&permitted(t));
+    const task=tracks.find(t=>t.id===(connected?(activeView()==="protected-workloads"?"starter-isolation":"connect"):activeView()==="teams"?"roles":activeView()==="protected-workloads"?"protection":"fleet")&&permitted(t));
     if(!task)return;
     const dialog=node("dialog","","ns-welcome");
     dialog.setAttribute("aria-labelledby","ns-welcome-heading");

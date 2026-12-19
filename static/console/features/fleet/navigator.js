@@ -899,7 +899,7 @@
     const prerequisiteTitle = document.createElement("summary");
     prerequisiteTitle.textContent = "Prepare a fresh Ubuntu or Debian server";
     const reason = document.createElement("p");
-    reason.textContent = connected ? "The launcher needs Python’s venv package. The starter API also needs Node.js. Run this in the server terminal before getting a setup command." : "The launcher needs Python’s venv package. Run this in the server terminal if it is missing.";
+    reason.textContent = connected ? "The starter uses Node.js. Linux isolation also needs Bubblewrap and unprivileged user namespaces. The server reports whether isolation took effect." : "The launcher needs Python’s venv package. Run this in the server terminal if it is missing.";
     function copyExample(code, text) {
       const button = document.createElement("button");
       button.type = "button"; button.className = "iv-button"; button.textContent = text;
@@ -911,7 +911,7 @@
       return button;
     }
     const packageCommand = document.createElement("code");
-    packageCommand.textContent = "sudo apt-get update && sudo apt-get install python3-venv" + (connected ? " nodejs" : "");
+    packageCommand.textContent = "sudo apt-get update && sudo apt-get install python3-venv" + (connected ? " nodejs bubblewrap" : "");
     const packageLine = document.createElement("p");
     packageLine.append(packageCommand);
     prerequisite.append(prerequisiteTitle, reason, packageLine, copyExample(packageCommand, "Copy prerequisite command"));

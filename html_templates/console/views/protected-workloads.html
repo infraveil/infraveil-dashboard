@@ -1,4 +1,56 @@
 <section id="view-protected-workloads" class="view-section hidden iv-protected" style="display:none" aria-label="Protected Workloads">
+{% if app_config.workspace_context.demo and not app_config.workspace_context.synthetic %}
+  <div id="starter-boundary" class="iv-starter-boundary">
+    <header class="sb-head">
+      <div>
+        <p class="pw-eyebrow">Linux processes</p>
+        <h3>Starter isolation</h3>
+      </div>
+      <button type="button" class="pw-button" id="sb-refresh"><i data-lucide="refresh-cw" aria-hidden="true"></i>Refresh</button>
+    </header>
+    <p id="sb-state" role="status" aria-live="polite" class="pw-muted">Reading the latest host report…</p>
+    <div class="sb-grid">
+      <section class="sb-card" aria-labelledby="sb-list-heading">
+        <div class="sb-head"><h4 id="sb-list-heading">Starter APIs</h4>
+          <button id="sb-clear" type="button" class="ns-link" hidden>Show all</button></div>
+        <div id="sb-list" class="sb-list"></div>
+      </section>
+      <section id="sb-detail" class="sb-card" aria-labelledby="sb-name">
+        <div class="sb-head">
+          <h3 id="sb-name">Waiting for a starter</h3>
+          <span id="sb-badge" class="sb-badge"></span>
+        </div>
+        <p id="sb-host" class="pw-muted">Register a server to assign the starter APIs.</p>
+        <p id="sb-reason"></p>
+        <dl id="sb-ports" class="sb-ports" hidden></dl>
+        <div id="sb-proof" hidden>
+          <div id="sb-boundaries" class="sb-boundaries">
+            <div><h4>Isolated on Linux</h4>
+              <ul><li>Private process, network, mount, user and IPC namespaces</li>
+                <li>Read-only code and package files</li><li>No host home directory or Linux capabilities</li></ul></div>
+            <div><h4>Still available</h4>
+              <ul><li>The assigned app socket and gateway</li><li>Persistent app data and private temporary storage</li>
+                <li>The server’s Linux kernel, shared with the host</li></ul></div>
+          </div>
+          <div class="sb-inspect">
+            <div class="sb-head"><h4>Verify over SSH</h4>
+              <button type="button" class="pw-button" id="sb-copy" disabled>Copy check</button></div>
+            <p id="sb-terminal" class="pw-muted"></p>
+            <details><summary>View read-only command</summary>
+              <pre><code id="sb-command" tabindex="0"></code></pre></details>
+            <p id="sb-copy-result" role="status"></p>
+          </div>
+        </div>
+        <details id="sb-routes" hidden>
+          <summary id="sb-routes-label">Gateway checks</summary>
+          <p class="pw-muted">The starter reads safe routes. For orders, login and the error example it checks the available method with OPTIONS.</p>
+          <dl id="sb-results"></dl>
+        </details>
+      </section>
+    </div>
+    <p class="pw-muted">This check covers the demo’s Node process. VM isolation requires a separately provisioned guest and host-owner approval.</p>
+  </div>
+{% else %}
   <div class="pw-sim-context"><strong id="pw-environment">{{ 'Simulation' if app_config.workspace_context.demo else 'Checking access' }}</strong>{% if app_config.workspace_context.demo %}<span id="pw-context-detail" hidden> · <span id="pw-preview-role">{{ app_config.workspace_context.role|capitalize }}</span> · <time id="pw-expiry"></time></span>{% endif %}</div>
   <header class="pw-actions pw-toolbar">
     <button type="button" class="pw-button" id="pw-jump" hidden>View workloads</button>
@@ -52,4 +104,5 @@
   </section>
   <footer class="pw-footer" aria-labelledby="pw-authority-title"><h4 id="pw-authority-title">Isolation and host-owner authority</h4><p>KVM provides a separate guest kernel. Host policy controls the admitted devices, resources and network peers. A compromised dashboard cannot use this API to add host mounts, change that contract or restore a frozen workload.</p><p>An authorized account can still request disruptive containment. Passkey approval, workspace roles and host-scoped grants limit that authority; they do not make account compromise harmless. Host administrators, libvirt, the hypervisor and the infrastructure provider remain trusted.</p><p>Loss of payment or control-plane connectivity does not stop a VM or remove its isolation. Host and guest updates remain necessary. A locked-down guest needs an explicitly approved maintenance path.</p></footer>
   <dialog id="pw-confirm" aria-labelledby="pw-confirm-title" aria-describedby="pw-confirm-copy" class="pw-dialog"><form method="dialog"><h3 id="pw-confirm-title">Confirm containment</h3><p id="pw-confirm-copy"></p><div class="pw-actions"><button value="cancel" class="pw-button" autofocus>Cancel</button><button value="confirm" id="pw-confirm-apply" class="pw-button pw-danger">Continue</button></div></form></dialog>
+{% endif %}
 </section>

@@ -808,6 +808,17 @@
             ? new Date(stamp).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"})
             : "No report";
         }
+        function workloadReportedPorts(agent) {
+          const runtime=agent?.runtime_status||agent?.runtime_summary||{},
+            port=value=>Number.isInteger(value)&&value>0&&value<=65535?value:null,
+            services=Object.entries(runtime.services||{}).filter(([,row])=>row&&typeof row==='object'),
+            app=services.flatMap(([name,row])=>port(row.port)?[[name,port(row.port)]]:[]),
+            gateway=port(runtime.port_allocation?.ports?.gateway?.assigned)||port(runtime.gateway_port)||
+              (runtime.manifest?.gateway_enabled!==false?port(runtime.manifest?.gateway_listen):null);
+          return [app.length?(app.length===1?'App '+app[0][1]:app.map(([name,value])=>name+' '+value).join(' \u00b7 ')):'',
+            gateway?'Gateway '+gateway:''].filter(Boolean).join(' \u00b7 ');
+        }
+        window.ivWorkloadReportedPorts=workloadReportedPorts;
         function renderInfo(e) {
           if (e.client) {
             const t = e.client.business_name || "Admin",
@@ -903,7 +914,7 @@
                 retryAt: e.download_retry_at, lastDownload: e.last_download_receipt?.command_id,
                 payload_hash: e.payload_hash || "",
                 evidence: evidence.detail,
-                reports: evidence.reports, profile:e.runtime_profile, cpu:e.reported_usage?.cpu, memory:e.reported_usage?.memory,
+                ports:workloadReportedPorts(e), reports: evidence.reports, profile:e.runtime_profile, cpu:e.reported_usage?.cpu, memory:e.reported_usage?.memory,
               })),
             );
             e.agents.forEach((e) => {
@@ -952,12 +963,13 @@
           const cause = failure || (e.startup_paused ? evidence.explanation :
             !evidence.stale && !evidence.staleRuntime && evidence.connected && !evidence.healthy && e.runtime_status?.recovery?.cause);
           const state=evidence.reports===3?"Healthy":evidence.label==="App reported unhealthy"?"Unhealthy":evidence.label.startsWith("Recovery stopped")?"Recovery stopped":evidence.label;
+          const ports=[evidence.stale||evidence.staleRuntime?"Last reported":"",workloadReportedPorts(e)].filter(Boolean).join(" \u00b7 ");
           const kind=window.APP_CONFIG?.demo_mode && /^starter-api(?:-\d+)?$/.test(e.name) ? "Node.js starter" : e.runtime_profile || o;
           const icon=/worker|queue/i.test(kind)?"cpu":/web|front/i.test(kind)?"globe":/gateway/i.test(kind)?"network":"box";
           const steps=['Awaiting current agent report','Agent connected','Application processes running','Application health confirmed'];
           return `<tr data-workload-row="${id}" data-host-id="${escapeHtml(e.launcher_host_id||"")}" data-label="${name}" data-kind="${escapeHtml(o)}">
             <td data-col="Select"><input type="checkbox" class="infraveil-check" data-workload-select="${id}" aria-label="Select ${name}" ${fleetSelectionState.selectedWorkloadIds.has(e.agent_id)?"checked":""}></td>
-            <td data-col="Workload"><button class="desk-name ns-object" data-row-action="inspect" title="${name}"><span class="ns-glyph"><i data-lucide="${icon}"></i></span><span><strong>${name}</strong><small>${escapeHtml(kind)}</small></span></button></td>
+            <td data-col="Workload"><button class="desk-name ns-object" data-row-action="inspect" title="${name}"><span class="ns-glyph"><i data-lucide="${icon}"></i></span><span><strong>${name}</strong><small>${escapeHtml(kind)}</small>${ports?`<small class="ns-workload-ports">${escapeHtml(ports)}</small>`:""}</span></button></td>
             <td data-col="Application health"><span class="ns-state" data-tone="${tone}" title="${escapeHtml(evidence.detail)}">${escapeHtml(state)}</span>${cause ? `<small class="ns-row-cause">${failure ? "Last command failed · " : ""}${escapeHtml(cause)}</small>` : ""}</td>
             <td data-col="Server"><span class="ns-server-cell" title="${escapeHtml(e.launcher_host_id || "")}"><i data-lucide="server"></i><span>${escapeHtml(hostLabel)}</span></span></td>
             <td data-col="CPU">${metric(sample(e.reported_usage?.cpu),"host CPU")}</td><td data-col="Memory">${metric(sample(e.reported_usage?.memory),"host memory")}</td>

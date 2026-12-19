@@ -5521,6 +5521,7 @@ html[data-density=compact] .iv-northstar #dashboard-page-scroll .ns-change-headi
 .iv-northstar #dashboard-page-scroll :is(#view-deployments,#ns-density-preview) .desk-name:hover .ns-glyph {border-color:var(--ns-action)}
 .iv-northstar #dashboard-page-scroll :is(#view-deployments,#ns-density-preview) .desk-name :is(strong,small) {display:block;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .iv-northstar #dashboard-page-scroll :is(#view-deployments,#ns-density-preview) .desk-name small {font-size:12px;font-weight:440;color:var(--text-subtle)}
+.iv-northstar #dashboard-page-scroll :is(#view-deployments,#ns-density-preview) .desk-name small.ns-workload-ports {white-space:normal;overflow:visible;overflow-wrap:anywhere}
 .iv-northstar #dashboard-page-scroll .ns-server-cell {display:inline-flex;gap:8px;align-items:center;min-width:0;max-width:100%;color:var(--text-muted)}
 .iv-northstar #dashboard-page-scroll :is(.ns-server-cell,.desk-row-menu>summary) svg {width:16px;height:16px;flex:none}
 .iv-northstar #dashboard-page-scroll .ns-server-cell span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -7934,6 +7935,7 @@ a.btn {text-decoration:none}
 #star-list .work-field[data-column=host] .field-value {font:450 .8125rem/1.4 var(--sans);color:var(--sub)}
 #star-list .work-field:is([data-column=cpu],[data-column=memory]) .field-value {color:var(--ink)}
 #star-list .work-identity .named {min-width:0;flex:1}
+#star-list .work-identity .named small {white-space:normal;overflow-wrap:anywhere}
 #star-list .work-identity .named>b,#star-list .work-field[data-column=host] .field-value {
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis;word-break:break-word;
 }

@@ -2,6 +2,171 @@ window.ivProtected = (() => {
   'use strict';
   const $ = id => document.getElementById('pw-'+id);
   const element = (tag,text,cls) => {const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
+  // The connected view has no VM action controls or host setup endpoint.
+  // Its only copyable operation is a local read of this exact process identity.
+  if(document.getElementById('starter-boundary') && window.ivWorkspace?.context?.demo && !window.ivWorkspace.context.synthetic) {
+    const sb=id=>document.getElementById('sb-'+id);
+    const ws=window.ivWorkspace;
+    const title=(id,value)=>{const el=sb(id);if(el.textContent!==value)el.textContent=value;};
+    const labels={isolated:'Isolated',waiting:'Awaiting report',inactive:'Stopped',unconfirmed:'Unconfirmed'};
+    const reasons={
+      awaiting_report:'Waiting for the server and starter to check in.',
+      release_unconfirmed:'The running process and its approved release have not matched yet. Check Release review.',
+      service_stopped:'The starter is stopped. Check the service in Workloads.',
+      linux_required:'Starter isolation requires Linux.',
+      bwrap_unavailable:'Bubblewrap is missing. The starter is running without this isolation profile.',
+      bwrap_unsupported:'This version of Bubblewrap lacks required isolation features.',
+      system_node_unavailable:'Isolation requires Node.js at /usr/bin/node.',
+      persistent_data_unavailable:'The app’s private data directory could not be verified.',
+      sandbox_preparation_failed:'Isolation could not start. Check the agent log.',
+      no_evidence:'This agent has not reported isolation. Check the agent release in Releases.'
+    };
+    let visible=false,seq=0,request=null,timer=null,expiryTimer=null,selected='',data=null,expires=0,lastList='',lastResult='',lastCommand='';
+    const allowed=()=>visible && !document.hidden && ws===window.ivWorkspace && ws.id===APP_CONFIG.client_id &&
+      !ws.stale && !ws.checkingAccess && ws.allowed('protected.read') && !window.ivDashboardAccess?.paused &&
+      !window.APP_STATE?.workspace_locked && !window.APP_STATE?.payment_required;
+    function selectRows(all) {
+      const s=window.getFleetScope?.()||{kind:'fleet'};
+      if(s.kind==='fleet')return all;
+      if(s.kind==='agent')return all.filter(w=>w.id===s.id&&(!s.hostId||w.host_id===s.hostId));
+      if(s.kind==='launcher')return all.filter(w=>w.host_id===s.id);
+      if(s.kind==='selection')return all.filter(w=>s.selectionType==='launcher'?
+          s.hostIds?.includes(w.host_id):s.ids?.includes(w.id));
+      return [];
+    }
+    function command(row) {
+      if(![row.node_pid,row.agent_pid].every(v=>Number.isInteger(v)&&v>1&&v<=4194304) ||
+         ![row.gateway_port,row.app_port].every(v=>Number.isInteger(v)&&v>=1024&&v<=65535) ||
+         typeof row.node_start_ticks!=='string'||!/^[1-9]\d{0,19}$/.test(row.node_start_ticks) ||
+         typeof row.source_sha256!=='string'||!/^[a-f0-9]{64}$/.test(row.source_sha256))return '';
+      return "python3 -I - <<'PY'\nfrom pathlib import Path\nimport hashlib, os, sys\nnode = Path('/proc/@NODE@')\nagent = Path('/proc/@AGENT@')\ndef current():\n    return node.joinpath('stat').read_text().rsplit(')', 1)[1].split()[19] == '@TICKS@'\ntry:\n    if not current() or node.stat().st_uid != os.getuid():\n        sys.exit('Process changed or wrong account. Refresh Protected Workloads.')\n    own = Path('/proc/self')\n    checks = {k + ' namespace separate': os.readlink(node/'ns'/k) != os.readlink(own/'ns'/k)\n              for k in ('net', 'pid', 'mnt', 'ipc', 'user')}\n    flags = dict(line.split(':', 1) for line in (node/'status').read_text().splitlines() if ':' in line)\n    checks['No new privileges'] = flags['NoNewPrivs'].strip() == '1'\n    checks['Capabilities dropped'] = all(int(flags[k],16) == 0 for k in ('CapEff','CapPrm','CapBnd','CapAmb'))\n    mounts = [r.split() for r in (node/'mountinfo').read_text().splitlines()]\n    def has(path,mode):\n        return any(m[4] == path and mode in m[5].split(',') for m in mounts)\n    checks['Code read-only'] = all(has(k,'ro') for k in ('/','/app','/app/server.js','/app/package.json'))\n    checks['Data mount writable'] = has('/app/data','rw')\n    checks['Private temporary storage'] = any(m[4]=='/tmp' and 'tmpfs' in m for m in mounts)\n    checks['Home not mounted'] = not any(m[4] == '/home' or m[4].startswith('/home/') for m in mounts)\n    checks['Starter source matches'] = hashlib.sha256((node/'root/app/server.js').read_bytes()).hexdigest() == '@SOURCE@'\n    def listens(process,port):\n        sockets = {'socket:['+f[9]+']' for f in [r.split() for r in Path('/proc/net/tcp').read_text().splitlines()[1:]]\n                   if f[3]=='0A' and int(f[1].split(':')[1],16)==port}\n        for fd in (process/'fd').iterdir():\n            try:\n                if os.readlink(fd) in sockets: return True\n            except FileNotFoundError: pass\n        return False\n    checks['App listening on @APP@'] = listens(node,@APP@)\n    checks['Gateway listening on @GATE@'] = listens(agent,@GATE@)\n    if not current(): sys.exit('Process changed during the check. Refresh and try again.')\nexcept (OSError, ValueError, IndexError, KeyError):\n    sys.exit('Could not verify this process. Check the server and login, then refresh.')\nfor label,ok in checks.items(): print('PASS' if ok else 'CHECK', label)\nprint('Host kernel shared. The app receives a socket opened by the agent.')\nsys.exit(0 if all(checks.values()) else 1)\nPY"
+        .replaceAll('@NODE@',row.node_pid).replaceAll('@AGENT@',row.agent_pid)
+        .replaceAll('@TICKS@',row.node_start_ticks).replaceAll('@APP@',row.app_port)
+        .replaceAll('@GATE@',row.gateway_port).replaceAll('@SOURCE@',row.source_sha256);
+    }
+    function reset(detail) {
+      data=null;lastList=lastResult=lastCommand='';expires=0;
+      sb('list').replaceChildren();sb('ports').replaceChildren();sb('results').replaceChildren();
+      sb('proof').hidden=sb('ports').hidden=sb('routes').hidden=true;
+      sb('copy').disabled=true;
+      for(const key of ['command','badge','name','host','reason','copy-result','terminal'])title(key,'');
+      title('state',detail);
+    }
+    function detail(list,label,value) {
+      const pair=element('div');pair.append(element('dt',label),element('dd',value));list.append(pair);
+    }
+    function draw() {
+      if(!allowed()||!data||performance.now()>=expires)return reset('Waiting for a fresh host report.');
+      const rows=selectRows(data.workloads);
+      const row=rows.find(w=>w.id===selected)||rows[0];
+      selected=row?.id||'';
+      const count=rows.filter(w=>w.state==='isolated').length;
+      sb('clear').hidden=(window.getFleetScope?.()?.kind||'fleet')==='fleet';
+      title('state',rows.length?count+' of '+rows.length+' isolated · Checked '+new Date(data.server_time*1000).toLocaleTimeString():
+        data.workloads.length?'No starter in this selection.':'No starter assigned yet.');
+      const stamp=JSON.stringify(rows.map(w=>[w.id,w.name,w.state,w.host_name]));
+      if(stamp!==lastList){
+        const focused=document.activeElement?.closest('#sb-list button')?.dataset.app;
+        const scroll=sb('list').scrollTop;
+        sb('list').replaceChildren(...rows.map(w=>{
+          const b=element('button');b.type='button';b.dataset.app=w.id;
+          b.append(element('strong',w.name),element('small',w.host_name+' · '+(labels[w.state]||'Unknown')));
+          b.onclick=()=>{selected=w.id;draw();if(matchMedia('(max-width:850px)').matches)sb('detail').scrollIntoView({block:'nearest'});};
+          return b;
+        }));
+        lastList=stamp;
+        Array.from(sb('list').children).find(b=>b.dataset.app===focused)?.focus({preventScroll:true});
+        sb('list').scrollTop=scroll;
+      }
+      for(const b of sb('list').children)b.setAttribute('aria-pressed',String(b.dataset.app===selected));
+      title('name',row?.name||'No starter selected');
+      title('host',row?row.host_name+(row.checked_at?' · Reported '+new Date(row.checked_at*1000).toLocaleTimeString():''):
+        data.workloads.length?'Clear the current focus to view all starter APIs.':'Register a server in Servers to assign your starter APIs.');
+      title('badge',row?(labels[row.state]||'Unknown'):'');
+      const isolated=row?.state==='isolated';
+      sb('badge').dataset.isolated=String(isolated);
+      title('reason',!row||isolated?'':reasons[row.reason]||'Isolation could not be verified for this process. Inspect the agent log.');
+      const checked=isolated?command(row):'';
+      if(lastCommand!==checked){
+        lastCommand=checked;title('command',checked);title('copy-result','');
+      }
+      sb('proof').hidden=!checked;
+      sb('copy').disabled=!checked;
+      title('terminal',checked?'On '+row.host_name+', run as the user who started the launcher. This reads process '+row.node_pid+' without changing it.':'');
+      const signature=JSON.stringify([row?.id,row?.app_port,row?.gateway_port,row?.gateway_alive,row?.healthy,row?.checks]);
+      if(signature!==lastResult){
+        lastResult=signature;
+        const ports=sb('ports');ports.replaceChildren();ports.hidden=!row?.app_port;
+        if(row?.app_port){
+          detail(ports,'Service port',row.app_port);
+          detail(ports,'Gateway port',row.gateway_alive?row.gateway_port||'Unreported':'Not running');
+          detail(ports,'App health',row.healthy===true?'Healthy':'Unconfirmed');
+        }
+        const checks=row?.checks?.routes||[];
+        sb('routes').hidden=!checks.length;sb('results').replaceChildren();
+        if(checks.length){
+          const missing=checks.filter(v=>v.unsupported===true).length;
+          const passed=checks.filter(v=>v.ok).length;
+          title('routes-label',passed+' of '+(checks.length-missing)+' supported checks passed'+
+            (missing?' · '+missing+' preflights unavailable':' at startup'));
+          for(const c of checks)detail(sb('results'),c.method+' '+c.path,
+            !c.status?'No response':c.unsupported===true?'Preflight unavailable on this version':
+            'HTTP '+c.status+(c.ok?'':' · Check result'));
+        }
+      }
+    }
+    async function refresh() {
+      if(!allowed()||request)return;
+      const local=++seq,controller=new AbortController(),revision=ws.revision;
+      request=controller;
+      const hit=setTimeout(()=>controller.abort(),8000);
+      sb('refresh').disabled=true;
+      try{
+        const r=await fetch('/client/api/protected-workloads',{cache:'no-store',signal:controller.signal});
+        if(!r.ok||r.headers.get('X-Infraveil-Workspace-ID')!==ws.id||
+            r.headers.get('X-Infraveil-Workspace-Revision')!==String(revision))throw Error();
+        const reply=await r.json();
+        if(local!==seq)return;
+        if(!allowed()||revision!==ws.revision)return reset('Access changed. Refresh the workspace.');
+        if(reply.workspace_id!==ws.id||reply.kind!=='starter-isolation'||reply.synthetic!==false||
+           !reply.entitlement?.connected_demo||!Array.isArray(reply.workloads)||!Number.isFinite(reply.server_time))throw Error();
+        data=reply;
+        clearTimeout(expiryTimer);
+        expires=performance.now()+10000;
+        expiryTimer=setTimeout(()=>{if(data===reply)reset('Host report expired. Waiting for the next report.');},10000);
+        draw();
+      }catch{
+        if(local===seq)reset('Host report unavailable. Refresh to check again.');
+      }finally{
+        clearTimeout(hit);
+        if(local===seq){request=null;sb('refresh').disabled=false;clearTimeout(timer);if(allowed())timer=setTimeout(refresh,6000);}
+      }
+    }
+    function stop(){
+      seq++;request?.abort();request=null;clearTimeout(timer);clearTimeout(expiryTimer);sb('refresh').disabled=false;
+      reset('Reviewing the selected starter…');
+    }
+    function viewChanged(view){
+      visible=view==='protected-workloads';stop();
+      if(allowed())refresh();
+    }
+    sb('refresh').onclick=()=>refresh();
+    sb('clear').onclick=()=>window.ivClearFleetScope?.();
+    sb('copy').onclick=async()=>{
+      if(!allowed()||!data||performance.now()>=expires||!lastCommand){reset('Refresh the host report to copy a current check.');return;}
+      const value=lastCommand;
+      try{
+        await navigator.clipboard.writeText(value);
+        if(allowed()&&lastCommand===value)title('copy-result','Copied. Run in your SSH terminal.');
+      }catch{if(allowed()&&lastCommand===value)title('copy-result','Open the command below to copy it manually.');}
+    };
+    for(const event of ['infraveil:workspace-stale','infraveil:access-paused','infraveil:session-expired','infraveil:demo-deadline','pagehide'])
+      window.addEventListener(event,stop);
+    for(const event of ['iv:fleet-scope-change','infraveil:access-resumed','infraveil:demo-access-restored','pageshow'])
+      window.addEventListener(event,()=>{if(visible){stop();refresh();}});
+    document.addEventListener('visibilitychange',()=>{if(visible){stop();if(!document.hidden)refresh();}});
+    return Object.freeze({viewChanged,refresh});
+  }
   let data=null,selected='',active=false,busy=false,stale=true,bound=false,timer=null,inflight=null,generation=0,stopped=false,readFailed=false;
   const contextDetail=$('context-detail'),boundary=document.getElementById('ns-demo-time');
   if(contextDetail&&boundary&&typeof IntersectionObserver==='function'){
@@ -132,11 +297,10 @@ window.ivProtected = (() => {
       if(!response.ok)throw new Error();
       const result=await response.json();
       if(!current())return;
-      // The starter can be connected while the VM exercise remains isolated.
+      // Only the two sample workspaces render practice guests.
       const context=window.ivWorkspace.context;
       if(result.workspace_id!==window.ivWorkspace.id||!Array.isArray(result.workloads)||
-        result.synthetic!==Boolean(context.demo||context.synthetic)||
-        (context.demo&&!context.synthetic&&result.entitlement?.connected_demo!==true))throw new Error();
+        result.synthetic!==Boolean(context.synthetic)||result.entitlement?.connected_demo===true)throw new Error();
       render(result);
       if(readFailed)message('');
       readFailed=false;

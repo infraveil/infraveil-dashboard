@@ -1018,6 +1018,7 @@
           const note = document.getElementById("placement-failover-note");
           if (note && t.automatic_failover_unavailable_reason) note.textContent = t.automatic_failover_unavailable_reason;
         }
+        let pendingDemoServerRegistration = null;
         function createLauncherHost() {
           const register = document.getElementById("ns-register");
           const submit = register?.querySelector('button[onclick="createLauncherHost()"]');
@@ -1026,6 +1027,18 @@
           if (!input?.value.trim()) {
             input?.focus();
             return showToast("Enter a name for the server before registering it.", "error");
+          }
+          const deferredDemo = APP_CONFIG.demo_mode && APP_CONFIG.demo_registration_version === 1;
+          const registrationKey = "iv-demo-registration:" + APP_CONFIG.client_id;
+          if (deferredDemo && !pendingDemoServerRegistration) {
+            try { pendingDemoServerRegistration = JSON.parse(sessionStorage.getItem(registrationKey) || "null"); } catch {}
+            if (!pendingDemoServerRegistration?.id) {
+              pendingDemoServerRegistration = {id: crypto.randomUUID(), name: input.value.trim()};
+              try { sessionStorage.setItem(registrationKey, JSON.stringify(pendingDemoServerRegistration)); } catch {}
+            }
+          }
+          if (deferredDemo && pendingDemoServerRegistration.name !== input.value.trim()) {
+            return showToast("Retry the pending registration using " + pendingDemoServerRegistration.name + ". Check Servers before registering another name.", "error");
           }
           const e = input.value.trim(),
             t = (
@@ -1050,6 +1063,7 @@
                     headers: a,
                     body: JSON.stringify({
                       name: e,
+                      ...(deferredDemo ? {registration_id: pendingDemoServerRegistration.id} : {}),
                       region: t,
                       ...window.ivCommercial?.host("fleet-host-country"),
                       labels: n,
@@ -1060,12 +1074,16 @@
                   l = await i.json().catch(() => ({}));
                 if (!i.ok || !l.success || !l.host_id)
                   throw new Error(l.error || "Registration could not be confirmed. Check the inventory before retrying.");
+                if (deferredDemo) {
+                  pendingDemoServerRegistration = null;
+                  try { sessionStorage.removeItem(registrationKey); } catch {}
+                }
                 const d = document.getElementById("launcher-host-name"),
                   u = document.getElementById("launcher-host-region"),
                   p = document.getElementById("launcher-host-labels"),
                   m = document.getElementById("launcher-host-max-apis"),
                   g = document.getElementById("launcher-host-weight");
-                (showToast("Server registered. Connect it to receive reports.", "success"),
+                (deferredDemo || showToast("Server registered. Connect it to receive reports.", "success"),
                   d && (d.value = ""),
                   u && (u.value = ""),
                   p && (p.value = ""),
@@ -1073,7 +1091,7 @@
                   g && (g.value = "100"));
                 if (register && !register.hidden) document.getElementById("ns-new-server")?.click();
                 if (document.body.classList.contains("iv-signed") && window.ivNorthStar) {
-                  window.ivNorthStar.serverRegistered(l.host_id,l.name || e);
+                  window.ivNorthStar.serverRegistered(l.host_id,l.name || e,l);
                   window.ivNorthStarGuide?.registered?.(l.host_id);
                 }
                 else if (getCurrentViewId() === "launcher") window.ivWorkspacePresentation?.registered(l.host_id, l.name || e, "launcher");

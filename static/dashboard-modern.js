@@ -14,7 +14,7 @@
     { label: "Workspace Access", detail: "Authorized workspaces, roles and invitations", view: "teams", icon: "users" },
     { label: "Teams members and roles", detail: "Manage access to this workspace", view: "teams", icon: "users" },
     { label: "Uptime, SLO and error budgets", detail: "External HTTPS checks and measurement coverage", view: "reliability", icon: "activity" },
-    { label: "Protected Workloads", detail: "VM boundaries, containment and host setup", view: "protected-workloads", icon: "shield-check" },
+    { label: "Protected Workloads", detail: document.getElementById("starter-boundary") ? "Starter isolation and SSH checks" : "VM boundaries, containment and host setup", view: "protected-workloads", icon: "shield-check" },
     { label: "Passkeys and security keys", detail: "Authentication settings", view: "auth-settings", target: "settings-auth-panel", icon: "key-round", settings: "authentication" },
     { label: "Backup passkey", detail: "Verify and manage your sign-in keys", view: "auth-settings", target: "settings-passkey-list", icon: "lock-keyhole", settings: "authentication" },
     { label: "Windows Hello and passkeys", detail: "Authentication settings", view: "auth-settings", target: "settings-webauthn-status", icon: "fingerprint", settings: "authentication" },
@@ -3794,7 +3794,8 @@ function starGatewayRisk(records){
     if(query)params.set("include_host_names","1");
     const response=await fetch("/client/api/fleet/resources?"+params,{cache:"no-store",signal});
     if(!response.ok)throw Error("Inventory unavailable");
-    return (await response.json()).resources||{};
+    const payload=await response.json();
+    return {...payload.resources,server_time:payload.server_time};
   }
   // Only fetch the visible section. Scope changes invalidate both the request and its rows.
   let readController=null;
@@ -6532,7 +6533,7 @@ function readsFleet() {
 function fleetWarning() {
   if(!operating())return
   if(workspaceOffline)return warn('Connection lost. Showing the last received reports. Check original receipts before retrying.')
-  warn(readsFleet() ? refreshError||detailError : '',readsFleet()&&allowed('workspace.read'))
+  warn(readsFleet() ? [refreshError,detailError].filter(Boolean).join(' ') : '',readsFleet()&&allowed('workspace.read'))
 }
 function warn(message,retry=false) {
   const target=by('star-error')
@@ -7107,6 +7108,7 @@ function notifications() {
 const focusViews=new Set(['overview','app-logs','console','network','internal-network','incidents',
   'pipeline-logs','process-supervisor','runtime-evidence','updates','cache-queue','security',
   'gateway-routes','trust-receipts','deployments','catalog'])
+if(by('starter-boundary'))focusViews.add('protected-workloads')
 const workloadLinks=new Map([...primary,...more].flatMap(([,items])=>items).map(item=>[item[0],item]))
 const workLabel=id=>workloadLinks.get(id)?.[1]||'Workspace'
 const fleetTarget=()=>({kind:'fleet',id:'',hostId:'',label:'Entire fleet'})
@@ -7612,7 +7614,7 @@ function beginServerRegistration(){
     by('launcher-host-name')?.focus({preventScroll:true})
   })
 }
-function serverRegistered(id,name){
+function serverRegistered(id,name,result={}){
   if(!id||!name||!allowed('fleet.manage')||!permitted('launcher'))return
   toScope('launcher',id,name,id,'launcher')
   const notice=by('ns-server-created')
@@ -7621,7 +7623,11 @@ function serverRegistered(id,name){
   notice.replaceChildren()
   const text=document.createElement('div'),title=document.createElement('strong'),detail=document.createElement('p')
   title.textContent=name+' is registered'
-  detail.textContent='Empty server · No launcher report yet. Registration has not installed software or created an application.'
+  const starterCount=Number(result.starter_count),remaining=Number(result.requested_server_count)-Number(result.registered_server_count)
+  detail.textContent=APP_CONFIG.demo_registration_version===1&&Number.isInteger(starterCount)
+    ?(starterCount?starterCount+' starter app'+(starterCount===1?'':'s')+' assigned automatically. ':'No starter apps assigned to this server. ')+
+      'Connect its launcher, then review the release in Trust Console.'+(remaining>0?' '+remaining+' more server'+(remaining===1?'':'s')+' to register.':'')
+    :'Empty server · No launcher report yet. Registration has not installed software or created an application.'
   text.append(title,detail)
   const action=document.createElement('button')
   action.type='button';action.className='btn-primary';action.dataset.star=actionKey('connect-server',id,name)
@@ -7641,7 +7647,8 @@ function connectServer(id='',name=''){
 function connectionTarget(){
   const select=by('setup-target-server'),label=by('ns-connection-target')
   if(!label||!select)return
-  const text=select.value?'Setup target · '+select.selectedOptions[0].textContent+' · '+select.value:'Choose a registered server. No application or release is selected.'
+  const text=select.value?'Setup target · '+select.selectedOptions[0].textContent+
+    (window.APP_CONFIG?.demo_mode?'':' · '+select.value):'Choose a registered server.'
   if(label.textContent!==text)label.textContent=text
 }
 async function openWorkspaceChooser(){
@@ -7693,6 +7700,11 @@ async function openWorkspaceChooser(){
   }
 }
 function installServerWorkspace(){
+  if(APP_CONFIG.demo_mode&&APP_CONFIG.demo_registration_version===1){
+    const register=by('ns-register'),help=register?.querySelector('p')
+    register?.setAttribute('aria-label','Register your evaluation server')
+    if(help)help.textContent='Name the server to assign its starter apps. Then connect it and review the release in Trust Console.'
+  }
   if(ws.context.synthetic){
     const register=by('ns-register')
     const submit=register?.querySelector('[onclick="createLauncherHost()"]')
@@ -7997,7 +8009,33 @@ function newFleetSignals(previous,next){
   }
   return true
 }
+// Advance retained server clocks while a read is delayed. A failed refresh
+// never renews the age of the last successful observation.
+const reportClocks=new WeakMap()
+function reportNow(source=records,field='server_now'){
+  const at=epoch(source?.[field])
+  if(!at)return Date.now()/1000
+  if(!reportClocks.has(source))reportClocks.set(source,{at,received:performance.now()})
+  const clock=reportClocks.get(source)
+  return clock.at+Math.max(0,performance.now()-clock.received)/1000
+}
+function displayWorkload(item){
+  const newer=list(latest.quickStatus?.overview?.rows).find(row=>row.agent_id===item?.agent_id&&
+    row.launcher_host_id===item.launcher_host_id&&epoch(row.runtime_status_at)>epoch(item.runtime_status_at)&&row.runtime_summary)
+  return newer?{...item,...newer,runtime_status:null}:item
+}
+const displayRuntime = item => item?.runtime_status||item?.runtime_summary||{}
+const validPort = value => Number.isInteger(value)&&value>0&&value<=65535?value:null
+function workloadPorts(item){
+  return window.ivWorkloadReportedPorts(item)
+}
+
+function serverReportCurrent(host){
+  const at=epoch(host?.last_sync),now=reportNow(fleetData,'server_time')
+  return host?.status==='online'&&!!at&&now-at>=-5&&now-at<12
+}
 const health = item => {
+  item=displayWorkload(item)
   if(checkingAgents.has(item?.agent_id))return {label:'Checking',color:'amber'}
   if(item?.status==='stopped'||item?.status==='stopping'||item?.operator_stopped)return {label:'Stopped',color:'dim'}
   if(item?.status==='offline'){
@@ -8006,16 +8044,21 @@ const health = item => {
     const prior=item.last_heartbeat||item.runtime_status_at
     return {label:prior?'Offline':Object.hasOwn(item,'last_heartbeat')?'Awaiting agent':'Unconfirmed',color:'amber'}
   }
+  const at=epoch(item?.runtime_status_at),source=epoch(latest.quickStatus?.server_time)>epoch(fleetData?.server_time)?latest.quickStatus:fleetData
+  const now=reportNow(source,'server_time')
+  if(!at&&item?.health==='healthy')return {label:'Unconfirmed',color:'amber'}
+  if(at&&(now-at>=70||at-now>5))return {label:'Report stale',color:'amber'}
   if(item?.health==='unhealthy')return {label:'Unhealthy',color:'red'}
   if(item?.health==='healthy'&&item.status==='online')return {label:'Healthy',color:'green'}
   return {label:'Unconfirmed',color:'amber'}
 }
 const requestLabel = r => [r.method,r.path].filter(Boolean).join(' ')||'Route unavailable'
 const evidenceState = (r,key) => ['passed','failed'].includes(r?.evidence?.[key]?.state)?r.evidence[key].state:'unknown'
-function reportMissing(r,agent){
-  const now=epoch(records?.server_now)
+function reportMissing(r,agent,display=false){
+  const source=display&&!r?fleetData:records,field=display&&!r?'server_time':'server_now'
+  const now=epoch(source?.[field])?reportNow(source,field):null
   const reported=epoch(r?.report_at||agent?.runtime_status_at)
-  if(refreshError||detailError)return true
+  if(!display&&(refreshError||detailError))return true
   if(agent && (agent.status==='offline'||checkingAgents.has(agent.agent_id)))return true
   if(!now||!reported||now-reported>=70||reported-now>5)return true
   if(!r)return false
@@ -8025,9 +8068,8 @@ function reportMissing(r,agent){
   return !!(reportedHash&&r.payload_hash&&reportedHash!==r.payload_hash)
 }
 function phaseOf(r) {
-  if(detailError||refreshError)return 'unknown'
   if(r?.phase==='failing')return 'failing'
-  if(r && reportMissing(r))return 'unknown'
+  if(r && reportMissing(r,null,true))return 'unknown'
   if(r?.phase==='observing')return r.monitor_id?'observing':'unknown'
   if(r?.phase==='recovered' && !list(r.gaps).length && ['local','public','traffic'].every(k=>evidenceState(r,k)==='passed'&&epoch(r.evidence[k].at)))return 'recovered'
   return 'unknown'
@@ -8036,7 +8078,7 @@ function observedErrors(r){
   return list(r.recent_errors||r.prior_failures).map(row=>({...row,status:row.status??r.status}))
 }
 function currentRequestFailures(){
-  if(!allowed('logs.read')||refreshError||detailError)return new Map()
+  if(!allowed('logs.read'))return new Map()
   const affected=new Map()
   for(const r of list(records?.items)){
     const facts=routeStatus(r)
@@ -8126,7 +8168,7 @@ function renderServers() {
   const intro=checkingHosts.size?'Checking servers':validCount(online)?num(online)+' of '+num(total)+' online':'View servers'
   const head=`<div class="sect"><h2>Servers</h2>${arrow(intro,'go:launcher')}</div>`
   const content=items.slice(0,2).map(h=>{
-    const checking=checkingHosts.has(h.host_id),active=!checking&&h.status==='online'
+    const checking=checkingHosts.has(h.host_id),active=!checking&&serverReportCurrent(h)
     const summary=[h.region,Array.isArray(h.assigned_agent_ids)?num(h.assigned_agent_ids.length)+(h.assigned_agent_ids.length===1?' workload':' workloads'):''].filter(Boolean).join(' · ')
     const metrics=h.runtime_status?.system_metrics||h.runtime_status?.metrics||{}
     const cpu=metrics.cpu_percent??metrics.cpu
@@ -8136,7 +8178,7 @@ function renderServers() {
       `<p class="micro">Last sync · ${e(stamp(h.last_sync))}</p>`
     return `<button type="button" class="machine" data-star="${e(actionKey('launcher',h.host_id,'',h.name))}">
       <div class="row"><span class="flex">${glyph('server')}<span class="named"><b>${e(h.name||h.host_id)}</b><small>${e(summary)}</small></span></span>
-      ${status(checking?'Checking':active?'Online':h.status==='offline'?'Offline':'Unknown',active?'green':'amber')}</div>${details}</button>`
+      ${status(checking?'Checking':active?'Online':h.status==='online'?'Report stale':h.status==='offline'?'Offline':'Unknown',active?'green':'amber')}</div>${details}</button>`
   }).join('')
   draw(by('star-servers'),head+(content||empty(total===0?'No servers registered':refreshError?'Inventory delayed':'Loading servers',
     total===0?'Register a server to begin enrollment.':'Waiting for a server report.',total===0&&allowed('fleet.manage')?btn('Add server','add-server','plus'):'') ))
@@ -8146,7 +8188,7 @@ function renderWorkloads() {
   const hosts=new Map(list(fleetData?.hosts?.items).map(h=>[h.host_id,h.name]))
   const quick=scope().kind==='fleet'?latest.quickStatus?.overview:null
   const source=fleetData?.agents?.items ?? quick?.rows
-  const all=list(source)
+  const all=list(source).map(displayWorkload)
   const total=fleetData?.agents?.page?.total_items??quick?.total
   const nameOf=a=>a.host_name||hosts.get(a.launcher_host_id)||(a.launcher_host_id?'Assigned server':'Unassigned')
   by('star-count').textContent=validCount(total)&&total>all.length?num(all.length)+' of '+num(total):num(total)
@@ -8163,8 +8205,9 @@ function renderWorkloads() {
   const measure=value=>Number.isFinite(value)&&value>=0&&value<=100?Math.round(value)+'%':'—'
   const failed=currentRequestFailures()
   const rows=all.filter(a=>[a.name,a.agent_id,nameOf(a),health(a).label,failed.has(a.agent_id)?'Requests failing':''].join(' ').toLowerCase().includes(search)).map(a=>{
-    const h=health(a), runtime=a.runtime_status, services=Object.keys(runtime?.services||{})
-    const detail=runtime?.payload_mode==='external-process'?'Observed · systemd':services.length?num(services.length)+(services.length===1?' service':' services'):a.runtime_profile?.runtime||'No service report'
+    const h=health(a), runtime=displayRuntime(a), services=Object.keys(runtime.services||{})
+    const serviceDetail=runtime.payload_mode==='external-process'?'Observed \u00b7 systemd':services.length?num(runtime.service_count||services.length)+((runtime.service_count||services.length)===1?' service':' services'):typeof a.runtime_profile==='string'?a.runtime_profile:a.health==='healthy'?'App health reported':'Awaiting service details'
+    const detail=[h.label==='Report stale'?'Last reported':'',serviceDetail,workloadPorts(a)].filter(Boolean).join(' \u00b7 ')
     const failing=failed.get(a.agent_id)
     const requestHealth=failing?(failing.intermittent?status('Mixed responses',failing.tone):status('Requests failing','red'))+'<small>Runtime · '+e(h.label)+'</small>':status(h.label,h.color)
     const values={host:nameOf(a),cpu:measure(a.reported_usage?.cpu),memory:measure(a.reported_usage?.memory),
@@ -8293,7 +8336,7 @@ function renderIncidents() {
     selected.kind==='launcher'&&item.host_id===selected.id||selected.kind==='selection'&&
       (selected.selectionType==='launcher'?list(selected.hostIds).includes(item.host_id):list(selected.ids).includes(item.agent_id)))
   const historical=incidents.filter(historicalIncident),active=incidents.filter(r=>!historicalIncident(r))
-  draw(node,`<div class="stack">${detailError?note(detailError,'warn'):''}${active.slice(0,incidentLimit).map(alertMarkup).join('')||
+  draw(node,`<div class="stack">${active.slice(0,incidentLimit).map(alertMarkup).join('')||
     note(records?historical.length?'Recovered request incidents are in history below. Current health is shown on each workload.':'No retained HTTP 5xx responses were returned for this scope. Other incident signals are listed below.':'Reading gateway incidents…')}
     ${historicalAlerts(historical)}
     ${active.length>incidentLimit?plain('Show more · '+num(incidentLimit)+' of '+num(active.length),'more-incidents','list'):''}
@@ -8330,15 +8373,15 @@ function mapRows(hosts,agents) {
     const name=host?.name||label||id
     // The server determines sync freshness. A missing timestamp, a conflicting
     // signal or a failed refresh cannot establish a current connection.
-    const online=host?.status==='online'&&!!epoch(host.last_sync)
-    const sync=!host?'':refreshError?status('Report delayed','amber'):checkingHosts.has(id)?status('Checking','amber'):
-      online?status('Online','green'):status('No current sync','amber')
+    const online=serverReportCurrent(host)
+    const sync=!host?'':checkingHosts.has(id)?status('Checking','amber'):
+      online?status('Online','green'):status(host?.status==='online'?'Report stale':'No current sync','amber')
     const region=host?host.region||'Assigned workloads':'Server report outside this page'
     const parent=id?`<button type="button" class="maphost"${active('launcher',id)} data-star="${e(actionKey('launcher',id,'',name))}">
       ${glyph('server')}<span class="named"><b>${e(name)}</b><small>${e(region)}</small></span>${sync}</button>`:
       '<div class="maphost">No server assigned</div>'
     const children=items.map(a=>{
-      const state=refreshError?{label:'Report delayed',color:'amber'}:health(a)
+      const state=health(a)
       return `<button type="button" class="mapchild"${active('agent',a.agent_id)} data-star="${e(actionKey('agent',a.agent_id,id,a.name))}">
         ${glyph('box')}<span class="named"><b>${e(a.name||a.agent_id)}</b></span>${status(state.label,state.color)}</button>`
     }).join('')
@@ -8475,11 +8518,13 @@ async function refresh(force=false) {
       // Both lists use the same snapshot. A workload's server may be on a
       // different page, so request its current name along with the assignment.
       const query=new URLSearchParams({kinds:'agents,hosts',scope_kind:'fleet',sort:'name',include_host_names:'1',limit:'100',page:String(mapPage)})
-      return (await readApi('fleet/resources?'+query,controller)).resources
+      const payload=await readApi('fleet/resources?'+query,controller)
+      return {...payload.resources,server_time:payload.server_time}
     }
     const result=await window.ivDesk.resources('agents,hosts,receipts',selected,'',selected.kind==='fleet'?8:24,controller,'attention')
     if(!fleetData && firstFleetRead() && validInventory(result)){
       fleetData=result
+      reportNow(fleetData,'server_time')
       renderFleet()
     }
     return result
@@ -8490,6 +8535,7 @@ async function refresh(force=false) {
     if(active())await loadCheckProgress(result,controller)
     if(firstFleetRead() && awaitingRequests() && Array.isArray(result?.items)){
       records=result
+      reportNow(records)
       alertList()
       renderChart()
       motion.ready()
@@ -8501,16 +8547,18 @@ async function refresh(force=false) {
   refreshError=detailError=''
   if (assets.status==='fulfilled' && validInventory(assets.value)) {
     fleetData=assets.value
+    reportNow(fleetData,'server_time')
     if(mapVisible)mapPage=Math.max(fleetData.agents.page?.number||1,fleetData.hosts.page?.number||1)
     checkingAgents.clear();checkingHosts.clear()
   }
-  else refreshError=fleetData?'Server reports delayed. Showing the last response.':'Could not load the fleet. Check your connection.'
+  else refreshError=fleetData?'Fleet refresh delayed. Last received inventory '+localWhen(fleetData.server_time)+'.':'Fleet inventory is unavailable. Refresh to try again.'
   if(separate && !operation.terminal && pendingFor(selected.id)===operation) {
     if(otherReceipt.status==='fulfilled' && otherReceipt.value)reconcile(operation,otherReceipt.value)
     else operation.message='The restart result is unavailable. Check its status before retrying.'
   }
   if(events.status==='fulfilled' && Array.isArray(events.value?.items)) {
     records=events.value
+    reportNow(records)
     if(operation && !separate && pendingFor(selected.id)===operation)reconcile(operation,records.receipt)
     if(activeView==='overview'&&!fleetPanel&&selected.kind==='agent'&&!selectedRequest&&records.items.length){
       const candidate=records.items.find(r=>r.agent_id===selected.id && !!r.request_id)
@@ -8521,7 +8569,7 @@ async function refresh(force=false) {
         history.replaceState({...history.state},'',url)
       }
     }
-  } else detailError=records?'Request evidence is delayed. Check the time of the last verified observation.':'Request evidence is unavailable. Other workload controls are still available.'
+  } else detailError=records?'Request refresh delayed. Last received evidence '+localWhen(records.server_now)+'.':'Request evidence is unavailable. Workload reports are shown separately.'
   inFlight=null;by('ns-progress').hidden=true
   recentlyRendered=key;readNow=performance.now()
   if(modal.open&&modal.classList.contains('incident-report')&&!hasReport(selectedReport()))dismiss()
@@ -8539,7 +8587,7 @@ function fleetSnapshot(){
     .sort((a,b)=>epoch(b.server_time)-epoch(a.server_time))[0]
   const ops=latest.lastOperations, at=epoch(ops?.runtime_snapshot_at||ops?.generated_at)
   const stats=ops?.summary||{}
-  const age=value=>value?Date.now()/1000-epoch(value):Infinity
+  const age=value=>value?reportNow(full,'server_time')-epoch(value):Infinity
   const inTime=value=>age(value)>=-5&&age(value)<=120
   const freshOps=inTime(at)&&inTime(ops?.generated_at)
   const inv=full?.inventory, totals=full?.overview
@@ -8557,7 +8605,7 @@ function fleetSnapshot(){
   const activity=allowed('logs.read')&&freshOps&&observations?.available===true&&!observations.stale
   const canReadActivity=activity&&validCount(stats.requests_5m)
   return {h,servers,ops,stats,clock:h?.at||epoch(full?.server_time)||at,
-    current:inTime(h?.at||full?.server_time||at),inv:inTime(full?.server_time)?inv:null,
+    current:age(h?.at||full?.server_time||at)>=-5&&age(h?.at||full?.server_time||at)<70,inv:inTime(full?.server_time)?inv:null,
     inventoryAt:epoch(full?.server_time),activity,canReadActivity,freshOps}
 }
 function headlineTotals(s){
@@ -8659,19 +8707,19 @@ function openFleetSummary(){
 // One read model for the fleet and the selected request. An old request or a
 // successful restart is never a substitute for fresh evidence about this route.
 function routeStatus(r,agent,op){
-  const stale=reportMissing(r,agent)
+  const stale=reportMissing(r,agent,true)
   const bound=r.service_restart&&(!r.receipt||r.service_restart.issued_at>r.receipt.issued_at)?r.service_restart:r.receipt
   const receipt=op&&!op.terminal?op.receipt:!bound||op?.receipt?.issued_at>bound.issued_at?op?.receipt:bound
   const pending=op?.blocked || ['queued','acknowledged'].includes(receipt?.status)
   const later=epoch(r.latest_failure_at)>epoch(r.observed_at)
   const latest=later?observedErrors(r).find(row=>row.at===r.latest_failure_at):null
-  const now=epoch(records?.server_now)
+  const now=epoch(records?.server_now)?reportNow():null
   const interval=Number(r.public_interval_seconds||r.window_seconds)||60
   const threshold=Math.max(epoch(r.latest_failure_at)||0,epoch(r.observed_at)||0,
     epoch(r.replacement_at)||0,r.workload_restart?.status==='completed'?epoch(r.workload_restart.completed_at)||0:0,epoch(receipt?.issued_at)||0,epoch(receipt?.completed_at)||0,epoch(receipt?.late_result_at)||0)
   const current=(key,maxAge)=>{
     const at=epoch(r.evidence?.[key]?.at),state=evidenceState(r,key)
-    if(!now||!at||at>now+5||now-at>maxAge||refreshError||detailError)return 'unknown'
+    if(!now||!at||at>now+5||now-at>maxAge)return 'unknown'
     if(state==='passed' && at<=threshold)return 'unknown'
     return state
   }
@@ -8692,7 +8740,6 @@ function routeStatus(r,agent,op){
   const result=(key,tone,title,hint)=>({...snapshot,key,tone,title,hint})
   if(r.synthetic)return result('sample','red','Sample · '+req+' returned HTTP '+r.status,
     'Illustrative request and local check from this sample workspace. No live service was contacted or changed.')
-  if(refreshError||detailError)return result('delayed','amber','Status unavailable','The latest report could not be loaded.')
   if(stale)return result('stale','amber','Recovery unverified','No current report from '+(r.host_name||'the server')+'.')
   if(receipt?.outcome_unknown || (op?.blocked&&!receipt&&!op.command))
     return result('uncertain','amber','Restart unconfirmed','The last restart has no confirmed result.')
@@ -9000,7 +9047,7 @@ function detailHead(s,agent,r,info) {
   const viewOnly=r?.demo_read_only||observing||!allowed('workloads.control')
   const processAccess=viewOnly?`<span id="process-access" class="process-access">${icon('lock-keyhole',14)}Processes are read-only</span>`:''
   const location=r?`<span class="mono">${e(requestLabel(r))}</span>`:
-    e(observing?'Observed · systemd':hash?(reportMissing(r,agent)?'Last reported package ':'Package ')+hash.slice(0,7):'Package unconfirmed')
+    e(observing?'Observed · systemd':hash?(reportMissing(r,agent,true)?'Last reported package ':'Package ')+hash.slice(0,7):'Package unconfirmed')
   return `<div class="head workload-head${r?' incident-title':''}"><div class="titlebox">
     ${workPath()}
     <div class="titlerow">${glyph('box','',true)}<h1 id="star-detail-title" tabindex="-1">${e(title)}</h1>
@@ -9013,7 +9060,7 @@ function detailHead(s,agent,r,info) {
 function hostContext(agent,r,name) {
   if(!agent?.launcher_host_id)return '<span>Server assignment unconfirmed</span>'
   const host=selectedHost(agent.launcher_host_id)
-  const missing=reportMissing(r,agent)
+  const missing=reportMissing(r,agent,true)
   const issue=host?.status==='offline'?'Launcher disconnected':missing?'Agent report unavailable':''
   const label=missing?'Assigned to server':'Runs on server'
   return `<button type="button" class="host-context" data-star="hosting" aria-haspopup="dialog">${icon('server',15)}<span>${label} <b>${e(host?.name||name||agent.launcher_host_id)}</b></span>${icon('chevron-down',14)}</button>
@@ -9024,10 +9071,10 @@ function hostingDetail(){
   if(!agent || scope().id!==agent.agent_id || !agent.launcher_host_id)return toast('The current assignment is unavailable. Refresh this workload.')
   const id=agent.launcher_host_id,host=selectedHost(id)
   const server=host?.name||(r?.host_id===id&&r.host_name)||id
-  const current=!reportMissing(r,agent),supervised=agent.runtime_status?.payload_mode==='process'
+  const current=!reportMissing(r,agent,true),supervised=agent.runtime_status?.payload_mode==='process'
   const processes=serviceRows(agent)
   const box=(label,detail,name,state='',tone='')=>`<div class="owner-node">${glyph(name)}<span class="named"><b>${e(label)}</b><small>${e(detail)}</small></span>${state?status(state,tone):''}</div>`
-  const launcher=refreshError||!epoch(host?.last_sync)||host?.status!=='online'?host?.status==='offline'?'Offline':'Unconfirmed':'Online'
+  const launcher=serverReportCurrent(host)?'Online':host?.status==='offline'?'Offline':host?.status==='online'?'Report stale':'Unconfirmed'
   const reported=current&&agent.status==='online'?'Online':agent.status==='offline'?'Offline':'Unconfirmed'
   const child=([name,svc])=>{
     const route=r?.service===name
@@ -9055,7 +9102,7 @@ function pathRail(r) {
   const nodes=[
     ['route','Route',requestLabel(r),num(r.requests)+(r.synthetic?' illustrative example':' retained in 15 min'),'detail:request',''],
     ['shield-check','Gateway',decision==='allow'?'Allowed':decision||'Unknown',decision==='allow'?'Policy allowed request':'See recorded decision','detail:gateway',decision==='allow'?'green':'amber'],
-    ['terminal',reportMissing(r)?'Last service':'Current service',r.service||'Unconfirmed',r.service?(reportMissing(r)?'Last reported mapping':'Current route mapping'):'No route binding','detail:service',r.service?'':'amber'],
+    ['terminal',reportMissing(r,null,true)?'Last service':'Current service',r.service||'Unconfirmed',r.service?(reportMissing(r,null,true)?'Last reported mapping':'Current route mapping'):'No route binding','detail:service',r.service?'':'amber'],
     ['circle-alert','Upstream',statusCode,'Gateway response '+(r.status??'unknown'),'detail:upstream',r.upstream_status>=500?'red':'amber']
   ]
   const boxes=nodes.map(([ic,label,value,info,action,tone])=>`<button class="pathbox" data-star="${action}" type="button">${glyph(ic,tone)}<span class="pathtext"><span class="micro">${e(label)}</span><b>${e(value)}</b><small class="${tone}">${e(info)}</small></span>${icon('chevron-right',15,'dim')}</button>`)
@@ -9071,8 +9118,8 @@ function timelineEvents(r,agent) {
       title:allowed&&upstream?'The upstream returned '+r.status:'The gateway returned HTTP '+r.status,
       detail:allowed&&upstream?'The gateway allowed '+requestLabel(r)+'. The upstream responded with HTTP '+r.status+'.':
         r.gateway_observation||'The gateway did not confirm an upstream response.',pairs:observed,view:'network',action:'Request history'},
-    {id:'service',time:r.report_at,source:'Runtime',label:r.service?(reportMissing(r,agent)?'Last reported mapping to ':'Current mapping to ')+r.service:'Current route unconfirmed',tone:'blue',ic:'cpu',
-      title:reportMissing(r,agent)?'Last reported service and host':'Current service and host',detail:'The latest report describes the present assignment. It cannot identify the exact process or package that served an earlier request.',
+    {id:'service',time:r.report_at,source:'Runtime',label:r.service?(reportMissing(r,agent,true)?'Last reported mapping to ':'Current mapping to ')+r.service:'Current route unconfirmed',tone:'blue',ic:'cpu',
+      title:reportMissing(r,agent,true)?'Last reported service and host':'Current service and host',detail:'The latest report describes the present assignment. It cannot identify the exact process or package that served an earlier request.',
       pairs:[['Current server',r.host_name||r.host_id||'Unknown'],['Observed host ID',r.observed_host_id||'Unavailable',true],['Current service',r.service||'Unavailable'],['Current package',r.payload_hash||'Unavailable',true],
         ['Current instance',agent?.runtime_status?.services?.[r.service]?.instance||'Unavailable',true]],view:'process-supervisor',action:'Open processes'},
   ]
@@ -9083,7 +9130,7 @@ function timelineEvents(r,agent) {
   ]) {
     const evidence=r.evidence?.[key],state=evidenceState(r,key)
     const missing=key==='public'?!r.monitor_id?'No monitor linked':'Awaiting check':
-      key==='local'?reportMissing(r,agent)?'Report unavailable':'Awaiting check':'No fresh request'
+      key==='local'?reportMissing(r,agent,true)?'Report unavailable':'Awaiting check':'No fresh request'
     const partial=key==='public' && routeStatus(r,agent).progress===1
     const checkState=partial?'1 of 2 passed':state==='unknown'?key==='traffic'&&epoch(evidence?.at)?'Unconfirmed':missing:state
     const process=agent?.runtime_status?.services?.[r.service]
@@ -9185,12 +9232,12 @@ function timeline(r,agent) {
 }
 
 function serviceList(agent,r,controlsOnly=false) {
-  const stale=reportMissing(r,agent)
+  const stale=reportMissing(r,agent,true)
   const services=serviceRows(agent)
   const mode=agent?.runtime_status?.payload_mode
   const external=mode==='external-process'||services.some(([,s])=>s.manager==='systemd')
   const rows=services.map(([name,service])=>{
-    const eligible=mayControl()&&!stale&&!external&&window.ivDesk.canRestartApplication(agent,agent.runtime_status,service,agent.launcher_host_id)
+    const eligible=mayControl()&&!reportMissing(r,agent)&&!stale&&!external&&window.ivDesk.canRestartApplication(agent,agent.runtime_status,service,agent.launcher_host_id)
     const blocked=pendingFor(agent.agent_id)?.blocked
     const assignment=r?.service && r.service===name?(stale?'Last mapped to ':'Handles ')+requestLabel(r):
       r?.service?'Other service in this workload':service.manager==='systemd'?'Systemd observation':'Managed process'
@@ -9206,7 +9253,7 @@ function serviceList(agent,r,controlsOnly=false) {
     controlsOnly?'Restart replaces one process with the same deployed code. Other processes keep running.':
     'Process status comes from the assigned server.'
   return `<section class="panel"><div class="sect"><div><h2>${stale?'Last reported processes':'Current processes'}</h2><p>${e(reason)}</p></div>${controlsOnly?'':link('Processes','process-supervisor','arrow-up-right')}</div>
-    ${rows||empty('No current process report','The server has not reported current processes.')}</section>`
+    ${workloadPorts(agent)?'<p class="pad">'+e(workloadPorts(agent))+'</p>':''}${rows||empty('No current process report','The server has not reported current processes.')}</section>`
 }
 function renderDetail(s) {
   const target=by('star-lens')
@@ -10916,6 +10963,7 @@ function update(data) {
   if(!current())return
   const changedIssues=newFleetSignals(latest.reportedIssues,data.reportedIssues)
   latest=data
+  reportNow(latest.quickStatus,'server_time')
   if (data.viewName && data.viewName!==activeView)viewChanged(data.viewName,false)
   if (activeView==='overview' && selectionToken!==identity()) {
     selectionToken=identity()

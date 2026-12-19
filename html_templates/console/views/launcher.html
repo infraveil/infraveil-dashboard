@@ -10,8 +10,8 @@
                   <button data-capability="release.manage" class="ns-btn" type="button" data-star="connect-server"><i data-lucide="plug"></i> Connect server</button>
                 </div>
               </div>
-              <div id="ns-register" role="region" aria-label="Register an empty server" class="ns-register ns-panel" hidden>
-                <p class="text-sm">Name an empty server in this workspace. Registration does not install software or create an application. Connect its launcher in the next step.</p>
+              <div id="ns-register" role="region" aria-label="Register server" class="ns-register ns-panel" hidden>
+                <p class="text-sm">{% if app_config.demo_registration_version == 1 %}Name this server to assign its starter apps. Then connect its launcher.{% else %}Name an empty server in this workspace. Registration does not install software or create an application. Connect its launcher in the next step.{% endif %}</p>
                 {% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('fleet-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
 <label class="ns-host-name" data-capability="fleet.manage">Server name
 <input id="launcher-host-name" type="text" maxlength="48" placeholder="e.g. prod-us-01" autocomplete="off" />
