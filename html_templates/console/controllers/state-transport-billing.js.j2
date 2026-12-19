@@ -322,6 +322,11 @@
         }
         // A tab change can fan out into several reads while fleet polling is
         // still in flight. Reserve room for operator actions and passkey prompts.
+        // Account reads may sync billing. Keep the list limited to display data.
+        const dashboardRetryReads = new Set([
+          "/client/api/info", "/client/api/status", "/client/api/fleet/resources",
+          "/client/api/investigations", "/client/api/security/insights", "/client/api/teams/transfers",
+        ]);
         const dashboardReadQueue = [];
         let dashboardBusyReads = 0;
         function scheduleDashboardRead(run, signal) {
@@ -360,6 +365,9 @@
           const passive = method === "GET" && dashboardPassivePaths.has(url.pathname);
           if (passive && dashboardAccess.paused) return Promise.resolve(dashboardPausedResponse());
           const epoch = dashboardAccess.epoch;
+          const workspace = window.ivWorkspace;
+          const workspaceId = workspace?.id, revision = workspace?.revision;
+          const scopeGeneration = window.__ivFleetScopeGeneration;
           const observe = async (response) => {
             const localDenial = passive && await dashboardLocalReadDenial(response, url.pathname);
             const capacityDenied = method === "POST" && response.status === 402 &&
@@ -384,11 +392,15 @@
             // A single retry for display-only reads. Never repeat an action,
             // a telemetry submission, a final tour check or a permission denial.
             if (method === "GET" && [502, 503, 504].includes(response.status) &&
-                ["/client/api/fleet/resources", "/client/api/teams/transfers"].includes(url.pathname) &&
-                !url.searchParams.has("evaluation_read") && !response.headers?.has?.("Retry-After") &&
+                dashboardRetryReads.has(url.pathname) &&
+                !url.searchParams.has("evaluation") && !url.searchParams.has("evaluation_read") &&
+                !response.headers?.has?.("Retry-After") &&
                 !response.headers?.has?.("X-Infraveil-Workspace-Error")) {
               await new Promise(resolve => setTimeout(resolve, 350));
               check();
+              if (workspace !== window.ivWorkspace || workspaceId !== workspace?.id ||
+                  revision !== workspace?.revision || scopeGeneration !== window.__ivFleetScopeGeneration)
+                throw new DOMException("The workspace changed before retry", "AbortError");
               response = await __nativeFetch(input, options);
             }
             // The pause handler must not abort the response that caused the lock.
