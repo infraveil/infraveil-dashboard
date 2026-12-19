@@ -1,6 +1,20 @@
 {% include "identity/passkey-management.js.j2" %}
-        function submitDashboardFeedback() {
-          return feedbackController.submit();
+        async function submitDashboardFeedback() {
+          const submit = document.getElementById("feedback-submit");
+          const page = document.getElementById("feedback-view");
+          if (!submit || submit.disabled || window.ivWorkspace?.stale || (page?.dataset.explicit && !page.value)) return;
+          const label = submit.textContent;
+          submit.disabled = true;
+          submit.setAttribute("aria-busy", "true");
+          submit.textContent = "Sending…";
+          try {
+            await feedbackController.submit();
+          } finally {
+            submit.textContent = label;
+            submit.removeAttribute("aria-busy");
+            submit.disabled = !!window.ivWorkspace?.stale || !!(page?.dataset.explicit && !page.value);
+            feedbackController.refreshSubmitLabel?.();
+          }
         }
         const INTEGRATION_META = {
           slack: { label: "Slack", detail: "Post macro incidents, emergency actions, and audit events to the channel fixed by your Slack incoming webhook.", secret: "webhook_url", fields: [{ key: "channel_note", label: "Channel note", placeholder: "fixed by Slack webhook" }] },
@@ -8,7 +22,6 @@
           incident_io: { label: "incident.io", detail: "Create incident.io incidents from Infraveil macro incidents using the required severity, visibility, and idempotency contract.", secret: "api_key", fields: [{ key: "severity_id", label: "Severity ID", placeholder: "required from incident.io severities" }, { key: "incident_type_id", label: "Incident type ID", placeholder: "optional" }, { key: "visibility", label: "Visibility", placeholder: "private or public" }, { key: "mode", label: "Mode", placeholder: "standard, test, tutorial, retrospective" }] },
           github: { label: "GitHub Issues", detail: "Open work items from runtime evidence or remediation proposals through the official GitHub Issues REST API.", secret: "token", fields: [{ key: "owner", label: "Owner", placeholder: "acme" }, { key: "repo", label: "Repo", placeholder: "backend" }, { key: "labels", label: "Labels", placeholder: "infraveil,runtime-evidence" }] },
           generic_webhook: { label: "Generic Webhook", detail: "POST signed Infraveil evidence to your own edge receiver.", secret: "url", fields: [{ key: "signing_secret", label: "Signing secret", placeholder: "leave blank to keep existing" }] },
-          opentelemetry: { label: "OpenTelemetry", detail: "Store a vendor-neutral OTLP/HTTP endpoint reference. Runtime export stays explicit instead of silently changing control-plane behavior.", secret: "", fields: [{ key: "endpoint", label: "OTLP HTTP endpoint", placeholder: "https://collector.example.com/v1/logs" }, { key: "signal", label: "Signal", placeholder: "logs, traces, or metrics" }] },
         };
         const INTEGRATION_EVENTS = [
           ["macro_incident", "Macro incident"],
@@ -24,32 +37,59 @@
           if ("incident_io" === e) return !!t.api_key_configured;
           if ("github" === e) return !!t.token_configured;
           if ("generic_webhook" === e) return !!t.url_configured;
-          if ("opentelemetry" === e) return !!t.enabled && !!String(t.endpoint || "").trim();
           return !1;
         }
+        let integrationRead = 0, integrationState = "loading", integrationWrite = false;
+        function integrationActionsAllowed() {
+          return integrationState === "ready" && !integrationWrite && !window.ivWorkspace?.stale &&
+            !window.ivWorkspace?.checkingAccess && !window.ivDashboardAccess?.paused &&
+            !window.ivWorkspace?.context?.synthetic && window.ivWorkspace?.allowed("integrations.manage");
+        }
+        function syncIntegrationActions() {
+          const editable=integrationActionsAllowed(), grid=document.getElementById("integrations-grid");
+          const status=document.getElementById("integration-load-status");
+          const stale=integrationState==="failed", loading=integrationState==="loading";
+          grid.inert=integrationWrite || loading || stale;
+          document.getElementById("integrations-save").disabled=!editable || !_integrationsDirty;
+          document.getElementById("integration-retry").hidden=!stale;
+          document.getElementById("integrations-status-summary").hidden=loading || stale;
+          const delivery=_latestIntegrations?.delivery;
+          status.textContent=stale ? "Could not load destinations. "+(_integrationsDirty ? "Your draft is still here. " : "")+"Retry before saving or testing." :
+            loading ? "Loading destinations…" : integrationWrite ? "Waiting for a response…" :
+            window.ivWorkspace?.context?.synthetic ? "Sample settings only. Saving and test delivery are unavailable." :
+            _integrationsDirty ? "Unsaved changes. Save before testing a destination." :
+            delivery?.state==="unavailable" ? "Delivery status unavailable." :
+            delivery?.enabled===true ? "Event delivery enabled." : "Event delivery paused.";
+          grid.querySelectorAll("[data-integration-test]").forEach(button=>{
+            const key=button.dataset.integrationTest, config=_latestIntegrations?.integrations?.[key];
+            button.disabled=!editable || _integrationsDirty || !config?.enabled || !integrationSecretConfigured(key,config);
+          });
+        }
         function renderIntegrations(e) {
-          _latestIntegrations = e || {};
+          if (!Object.keys(INTEGRATION_META).every(key => e?.integrations?.[key] &&
+              Array.isArray(e.integrations[key].events))) throw new Error("Destination settings are incomplete.");
+          _latestIntegrations = e;
           const t = document.getElementById("integrations-grid"),
             n = document.getElementById("integrations-status-summary"),
             o = _latestIntegrations.integrations || {};
           if (!t) return;
-          if (_integrationsDirty && "integrations" === getCurrentViewId()) return;
           const r = Object.entries(INTEGRATION_META).filter(([e]) => o[e]).filter(([e]) => o[e].enabled).length,
             s = Object.entries(INTEGRATION_META).filter(([e]) => integrationSecretConfigured(e, o[e] || {})).length;
           n &&
             (n.innerHTML = `
-              ${evidenceCard("Enabled", r, "Active destinations")}
+              ${evidenceCard("Enabled", r, "Destination settings")}
               ${evidenceCard("Configured", s, "Stored credentials or endpoints")}
               ${evidenceCard("Last test", _latestIntegrations.last_test?.message || "No result", _latestIntegrations.last_test?.tested_at || "No test recorded yet.")}
             `);
-          if(t.contains(document.activeElement))return;
+          if(_integrationsDirty || t.contains(document.activeElement))return;
           const expanded=new Set([...t.querySelectorAll("details[open]")].map(item=>item.dataset.integrationCard));
           t.innerHTML = Object.entries(INTEGRATION_META)
             .map(([e, n]) => {
               const r = o[e] || {},
                 s = integrationSecretConfigured(e, r),
                 a = (r.events || []).reduce((e, t) => ((e[t] = !0), e), {});
-              const icon=({slack:"hash",teams:"users",incident_io:"triangle-alert",github:"git-branch",generic_webhook:"webhook",opentelemetry:"activity"})[e]||"plug";
+              const credentialLabel=({url:"URL",webhook_url:"webhook URL",api_key:"API key",token:"token"})[n.secret];
+              const icon=({slack:"hash",teams:"users",incident_io:"triangle-alert",github:"git-branch",generic_webhook:"webhook"})[e]||"plug";
               return `<details class="ns-item" data-integration-card="${e}" ${expanded.has(e)?"open":""}>
                 <summary class="ns-row">
                   <span class="ns-object"><span class="ns-glyph"><i data-lucide="${icon}"></i></span><span><strong>${escapeHtml(n.label)}</strong>
@@ -59,34 +99,42 @@
                 </summary>
                 <div class="ns-reveal ns-destination-settings">
                   <p>${escapeHtml(n.detail)}</p>
-                  <label class="ns-actions"><input type="checkbox" class="infraveil-check" data-integration-field="${e}.enabled" ${r.enabled ? "checked" : ""} />Enable ${escapeHtml(n.label)}</label>
-                ${n.secret ? `<input class="ink-input w-full rounded-xl px-4 py-3 text-xs" data-integration-field="${e}.${n.secret}" aria-label="${escapeHtml(n.label)} ${escapeHtml(n.secret.replaceAll('_',' '))}" placeholder="${s ? "Leave blank to keep existing secret" : "Paste " + n.secret.replaceAll("_", " ")}" type="${"url" === n.secret || "webhook_url" === n.secret ? "url" : "password"}" />` : ""}
-                ${n.fields.map((t) => `<label class="block"><span class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">${escapeHtml(t.label)}</span><input class="ink-input w-full rounded-xl px-4 py-3 text-xs mt-2" data-integration-field="${e}.${t.key}" value="${escapeHtml(r[t.key] || "")}" placeholder="${escapeHtml(t.placeholder || "")}" /></label>`).join("")}
+                  <label class="ns-actions"><input type="checkbox" class="infraveil-check" data-integration-field="${e}.enabled" ${r.enabled ? "checked" : ""} />${"Enable "+escapeHtml(n.label)}</label>
+                ${n.secret ? `<label>${escapeHtml(n.label)} · ${credentialLabel}<input class="ink-input w-full rounded-xl px-4 py-3 text-xs" data-integration-field="${e}.${n.secret}" aria-label="${escapeHtml(n.label)} ${credentialLabel}" placeholder="${s ? "Leave blank to keep existing secret" : "Paste " + credentialLabel}" type="${"url" === n.secret || "webhook_url" === n.secret ? "url" : "password"}" /></label>` : ""}
+                ${n.fields.map((t) => `<label class="block"><span>${escapeHtml(t.label)}</span><input class="ink-input w-full rounded-xl px-4 py-3 text-xs mt-2" data-integration-field="${e}.${t.key}" type="${t.key==="signing_secret"?"password":"text"}" value="${t.key==="signing_secret"?"":escapeHtml(r[t.key] || "")}" placeholder="${escapeHtml(t.placeholder || "")}" /></label>`).join("")}
                 <div class="grid grid-cols-2 gap-2 text-[11px]">
                   ${INTEGRATION_EVENTS.map(([t, n]) => `<label class="flex items-center gap-2 rounded-xl border border-white/10 bg-black/10 px-3 py-2"><span class="rem-check"><input type="checkbox" data-integration-event="${e}.${t}" ${a[t] ? "checked" : ""} /><span class="rem-check-box"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></span></span><span style="color: var(--text-muted)">${n}</span></label>`).join("")}
                 </div>
-                <button type="button" onclick="testIntegration('${e}')" class="btn-secondary">Test destination</button>
+                <button type="button" data-integration-test="${e}" disabled onclick="testIntegration('${e}')" class="btn-secondary px-4 py-3 rounded-lg">Test destination</button>
               </div></details>`;
             })
             .join("");
           t.querySelectorAll("[data-integration-field], [data-integration-event]").forEach((e) => {
             const t = "checkbox" === e.type ? "change" : "input";
-            e.addEventListener(t, () => {
+            const changed=() => {
               _integrationsDirty = !0;
-            });
-            "input" === t &&
-              e.addEventListener("change", () => {
-                _integrationsDirty = !0;
-              });
+              syncIntegrationActions();
+            };
+            e.addEventListener(t, changed);
+            if(t==="input") e.addEventListener("change",changed);
           });
           lucide.createIcons();
         }
         async function refreshIntegrations(e = !0) {
+          const request=++integrationRead;
+          integrationState="loading";
+          syncIntegrationActions();
           try {
             const t = await fetchAPI(API.integrations, !0);
-            renderIntegrations(t || {});
+            if(request!==integrationRead || window.ivWorkspace?.stale)return;
+            renderIntegrations(t);
+            integrationState="ready";
           } catch (t) {
+            if(request!==integrationRead || window.ivWorkspace?.stale)return;
+            integrationState="failed";
             e && showToast(t.message || "Could not load integrations.", "error");
+          } finally {
+            if(request===integrationRead)syncIntegrationActions();
           }
         }
         function collectIntegrationsPayload() {
@@ -106,12 +154,17 @@
           return e;
         }
         async function saveIntegrations() {
+          if (!integrationActionsAllowed() || !_integrationsDirty) return;
           showActionPrompt("Save outbound integrations", async (e) => {
+            if (!integrationActionsAllowed() || !_integrationsDirty) return;
+            const payload=collectIntegrationsPayload();
+            integrationWrite=true;
+            syncIntegrationActions();
             try {
               const t = await fetch(API.integrations, {
                   method: "POST",
                   headers: { "Content-Type": "application/json", "X-Infraveil-Approval": e },
-                  body: JSON.stringify(collectIntegrationsPayload()),
+                  body: JSON.stringify(payload),
                 }),
                 n = await t.json().catch(() => ({}));
               if (!t.ok || !n.success) throw new Error(n.error || "Could not save integrations.");
@@ -121,11 +174,20 @@
               showToast("Integrations saved.", "success");
             } catch (e) {
               showToast(e.message || "Could not save integrations.", "error");
+            } finally {
+              integrationWrite=false;
+              syncIntegrationActions();
             }
           });
         }
         async function testIntegration(e) {
+          const canTest=()=>integrationActionsAllowed() && !_integrationsDirty &&
+            document.querySelector(`[data-integration-test="${e}"]`)?.disabled===false;
+          if(!canTest())return;
           showActionPrompt(`Test ${INTEGRATION_META[e]?.label || "integration"}`, async (t) => {
+            if(!canTest())return;
+            integrationWrite=true;
+            syncIntegrationActions();
             try {
               const n = await fetch(API.integrationsTest, {
                   method: "POST",
@@ -133,13 +195,16 @@
                   body: JSON.stringify({ integration: e }),
                 }),
                 o = await n.json().catch(() => ({}));
-              if (!n.ok || !o.success) throw new Error(o.result?.error || o.error || "Integration test failed.");
+              if (!n.ok || !o.success || o.result?.delivered!==true) throw new Error(o.result?.error || o.error || "Test delivery was not confirmed.");
               await refreshIntegrations(!1);
               trackDashboardEvent("action", getCurrentViewId(), "test_integration", { integration: e });
               showToast("Integration test delivered.", "success");
             } catch (e) {
               await refreshIntegrations(!1);
               showToast(e.message || "Integration test failed.", "error");
+            } finally {
+              integrationWrite=false;
+              syncIntegrationActions();
             }
           });
         }

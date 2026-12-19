@@ -2,6 +2,7 @@
             id="view-internal-network"
             class="view-section hidden operator-log-page flex flex-col w-full px-6 xl:px-8"
           >
+            <div id="control-read-state" role="status" class="p-4" hidden><span></span> <button class="btn-secondary px-3 py-2" onclick="fetchInternalNetworkLogs()">Retry</button></div>
             <div class="ns-log-tools">
               <div class="ns-log-filters">
                 <div class="ns-find-request">
@@ -37,7 +38,7 @@
                     onclick="clearInternalNetworkLogs()"
                     class="text-[10px] font-bold text-gray-400 hover:text-white flex items-center gap-2 uppercase tracking-widest transition-colors"
                   >
-                    <i data-lucide="trash-2" class="w-3 h-3"></i> Clear
+                    <i data-lucide="trash-2" class="w-3 h-3"></i> Clear workspace control history
                   </button>
                   <div class="operator-quiet-status px-3 py-2 rounded-lg flex items-center gap-2">
                     <div

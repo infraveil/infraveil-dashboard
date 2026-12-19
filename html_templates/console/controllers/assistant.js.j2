@@ -3,7 +3,17 @@
             "boolean" == typeof e
               ? e
               : !document.body.classList.contains("mobile-nav-open");
+          if (t) {
+            window.ivCloseUserMenu?.();
+            window.ivCloseDashboardSearch?.();
+          }
+          const main = document.querySelector(".dashboard-main");
+          if (main) main.inert = t;
           document.body.classList.toggle("mobile-nav-open", t);
+          if (!t) {
+            const trigger = document.querySelector(".mobile-menu-button");
+            if (trigger) trigger.inert = false;
+          }
         }
         function toggleGlobalAssistant(e) {
           // Compatibility entry points navigate to genuine client access. The
@@ -348,10 +358,7 @@
             ((_networkLogs = []),
               clearedNetworkIds.clear(),
               expandedNetworkIds.clear(),
-              (networkClearedNoticeActive = !0),
-              updateNetworkChart(0));
-            const e = document.getElementById("stat-events");
-            e && (e.innerText = "0");
+              (networkClearedNoticeActive = !0));
             const t = document.getElementById("network-feed");
             (t &&
               (t.innerHTML =

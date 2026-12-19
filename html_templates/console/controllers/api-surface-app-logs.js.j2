@@ -1,26 +1,46 @@
         const chartContainer = document.getElementById("overview-chart");
-        function updateNetworkChart(values, count) {
-          if (!chartContainer) return;
-          const rows = Array.isArray(values) ? values.slice(-30) : [];
-          const ready = Number.isFinite(count) && rows.length > 0;
-          const maximum = ready ? Math.max(0,...rows) : 0;
-          chartContainer.dataset.hasSamples = String(maximum > 0);
+        function updateNetworkChart(values, count, activity={}) {
+          const seconds=activity.bucket_seconds, flags=activity.request_bucket_reported;
+          const start=activity.request_bucket_start;
+          const ready=Number.isFinite(count) && Number.isFinite(start) && [10,60].includes(seconds) &&
+            seconds===activity.source_bucket_seconds && Array.isArray(values) && Array.isArray(flags) &&
+            values.length>0 && values.length===flags.length &&
+            values.every((n,i)=>Number.isSafeInteger(n) && n>=0 && (flags[i]===true || (flags[i]===false && n===0))) &&
+            values.reduce((sum,n)=>sum+n,0)===count;
+          const rows=ready ? values.map((n,i)=>flags[i]?n:null) : [];
+          const reported=rows.filter(n=>n!==null).length;
+          const sampled=activity.request_source==="sample_gateway";
+          const precision=activity.boundary_policy==="include_partial_minute"?"overlapping minute":
+            seconds===60?"minute":"10-second interval";
+          const coverage=ready ? (sampled?"Sample · ":"")+reported+" of "+rows.length+" "+precision+"s with records" : "";
+          const detail=sampled ? "The assessment uses five closed minutes." :
+            activity.boundary_policy==="include_partial_minute" ? "The first minute can include up to 59 seconds before the window." :
+            "Only retained gateway requests are counted.";
+          const result={coverage,detail:ready?detail:"",missing:ready&&!reported};
+          if (!chartContainer) return result;
+          chartContainer.dataset.hasSamples = String(reported>0);
           const wholeFleet = !window.getFleetScope || window.getFleetScope().kind === "fleet";
-          chartContainer.hidden = !wholeFleet || maximum === 0;
+          chartContainer.hidden = !wholeFleet || !reported;
           const empty = document.getElementById("desk-traffic-empty");
           if (empty) {
-            empty.hidden = !wholeFleet || maximum > 0;
-            empty.textContent = ready ? "No gateway requests were recorded in this window." : "Waiting for gateway observations.";
+            empty.hidden = !wholeFleet || !!reported;
+            empty.textContent = ready ? "No gateway records in this window. Check that the gateway is reporting." : "Waiting for gateway observations.";
           }
           const total=document.getElementById("stat-throughput");
-          if (total) total.textContent = ready ? String(count) : "—";
-          window.ivWorkspacePresentation?.displayTraffic(chartContainer, ready ? rows : [], 10);
-          if (!maximum) return;
+          if (total) total.textContent = reported ? String(count) : "—";
+          const units=document.getElementById("desk-request-units");
+          if(units)units.textContent=(reported && count===1?"request":"requests")+" · All workloads · Last 5 minutes";
+          const note=document.getElementById("desk-traffic-coverage");
+          if(note)note.textContent=reported?coverage+". "+detail+(reported<rows.length?" Gaps have no report.":""):"";
+          window.ivWorkspacePresentation?.displayTraffic(chartContainer, rows, seconds, start);
+          const maximum=Math.max(1,...rows.filter(Number.isFinite));
           if(chartContainer.children.length!==rows.length)chartContainer.replaceChildren(...rows.map(()=>document.createElement("div")));
           rows.forEach((value,index)=>{
             const bar=chartContainer.children[index];bar.className="desk-sample";
-            bar.style.height=(100*value/maximum)+"%";bar.title=value+" received requests";
+            bar.style.height=value===null?"0":(100*value/maximum)+"%";
+            bar.title=value===null?"No report":value+(value===1?" received request":" received requests");
           });
+          return result;
         }
         function escapeHtml(e) {
           return String(null == e ? "" : e)
@@ -48,25 +68,297 @@
         function renderOpsStat(e, t, n, o = "") {
           return `\n                <div class="rounded-xl border px-4 py-3 ${o}" style="border-color: var(--table-border); background: rgba(255,255,255,0.03)">\n                    <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">${escapeHtml(e)}</div>\n                    <div class="text-lg font-semibold mt-1 text-white">${escapeHtml(t)}</div>\n                    <div class="text-[11px] mt-1" style="color: var(--text-muted)">${escapeHtml(n || "")}</div>\n                </div>\n            `;
         }
+// Keep only coverage metadata next to the normalized, already redacted read.
+// Scope resets and history clears replace that array, dropping old coverage.
+const starLogSummaries = (() => {
+  if (!document.body?.classList?.contains("iv-signed")) return null;
+  const reads = new WeakMap();
+  const repeatSwitch = document.createElement("button");
+  repeatSwitch.type = "button";
+  repeatSwitch.className = "ns-repeat-switch";
+  repeatSwitch.id = "app-log-groups";
+  repeatSwitch.setAttribute("aria-pressed","true");
+  repeatSwitch.setAttribute("aria-controls","app-log-feed");
+  repeatSwitch.innerHTML='<span aria-hidden="true"></span>Group repeats';
+  const grouped = () => repeatSwitch.getAttribute("aria-pressed")==="true";
+  repeatSwitch.addEventListener("click",()=>{
+    repeatSwitch.setAttribute("aria-pressed",String(!grouped()));
+    expandedAppLogIds.clear();
+    queryAppLogs();
+  });
+  const amount=document.getElementById("app-log-limit");
+  if(amount) {
+    amount.add(new Option("50 per page","50",true,true),0);
+    amount.setAttribute("aria-label","Application entries per page");
+    for(const opt of amount.options)opt.textContent=opt.value+" per page";
+    amount.closest(".ns-log-filters")?.querySelector(".ns-search")?.after(repeatSwitch);
+  }
+  function badge(row){
+    if(!count(row.occurrences)||row.occurrences<2)return "";
+    const n=fmt(row.occurrences);
+    return '<span class="ns-repeats" aria-label="'+n+' occurrences">×'+n+'</span>';
+  }
+  const id = name => document.getElementById(name);
+  const collapse=new Map();
+  for(const view of ['console','internal-network']){
+    const toggle=repeatSwitch.cloneNode(true);
+    toggle.id=view+'-groups';
+    toggle.setAttribute("aria-controls",view+'-feed');
+    const host=id('view-'+view)?.querySelector(".ns-log-filters");
+    if(!host)continue;
+    host.append(toggle);
+    collapse.set(view,toggle);
+    toggle.addEventListener("click",()=>{
+      toggle.setAttribute("aria-pressed",String(toggle.getAttribute("aria-pressed")!=="true"));
+      if(view==='console'){expandedConsoleIds.clear();renderConsole()}
+      else {expandedInternalNetworkIds.clear();renderInternalNetwork()}
+    });
+  }
+  function fold(view,items,maximum){
+    const active=collapse.get(view)?.getAttribute('aria-pressed')==='true';
+    if(!active)return items.slice(0,maximum);
+    const byKey=new Map(), bands=[[],[],[]];
+    const runtime=view==='console';
+    for(const row of items){
+      const detail=row.details||{}, code=runtime?null:status(detail);
+      const priority=runtime?(row.isError?0:row.isWarn||row.isSecurity?1:2):code>=500?0:code>=400||!code?1:2;
+      bands[priority].push(row);
+    }
+    // Count only the chosen window. A group is a set of observations, never
+    // a substitute for a request count or a statement about cause.
+    let used=0;
+    for(const band of bands)for(const row of band){
+      if(used>=maximum)break;
+      used++;
+      const d=row.details||{}, code=status(d);
+      const key=runtime?JSON.stringify([row.agent_id,row.rawLevel,row.content]):
+        JSON.stringify([row.category,d.agent_id,d.launcher_host_id,d.method,d.endpoint||d.path,code,
+          d.auth_verified,d.capture?.sample_rate,code>=400||!code?row.request_id:null]);
+      const first=byKey.get(key);
+      if(first)first.occurrences++;
+      else byKey.set(key,{...row,occurrences:1});
+    }
+    return [...byKey.values()];
+  }
+  const represented=items=>items.reduce((n,row)=>n+(row.occurrences||1),0);
+  function label(node,row){
+    if(row.occurrences>1){
+      const line=node.querySelector('.operator-log-line');
+      if(line){
+        line.insertAdjacentHTML('beforebegin',badge(row));
+        node.dataset.repeated='true';
+      }
+    }
+  }
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  const fmt = value => count(value) ? value.toLocaleString() : "Unknown";
+  const partial = data => Boolean(data?.retention?.scan_truncated || data?.retention?.read_failures || data?.retention?.malformed_rows);
+  function remember(rows, data) {
+    reads.set(rows, {source_page:data.source_page, window:data.window, retention:data.retention, synthetic:data.synthetic});
+  }
+  function sources(data) {
+    const page = data?.source_page;
+    if (count(page?.sources) && count(page.size) && page.size && count(page.number) && page.number) {
+      const start = (page.number-1)*page.size;
+      if (page.sources > page.size && start < page.sources)
+        return "Workloads "+fmt(start+1)+"–"+fmt(Math.min(start+page.size,page.sources))+" of "+fmt(page.sources);
+      return fmt(page.sources)+(page.sources===1 ? " workload" : " workloads");
+    }
+    const total = data?.scoped_agent_count;
+    return count(total) ? fmt(total)+(total===1 ? " workload" : " workloads") : "Workload count unavailable";
+  }
+  function paint(host, metrics, notes, data) {
+    if (!host) return;
+    const fragment = document.createDocumentFragment();
+    for (const [name,value,tone] of metrics) {
+      const pair = document.createElement("span"), number = document.createElement("strong");
+      pair.className = "star-log-count";
+      if (tone && count(value) && value) number.dataset.tone = tone;
+      number.textContent = typeof value === "string" ? value : fmt(value);
+      pair.append(name+" ",number);
+      fragment.append(pair);
+    }
+    if (data?.synthetic || data?.retention?.synthetic) notes.unshift("Sample data");
+    if (partial(data)) notes.unshift(data.retention.scan_truncated ? "Partial scan · limit reached" : "Partial read");
+    const detail = document.createElement("span");
+    detail.className = "star-log-coverage";
+    detail.textContent = notes.filter(Boolean).join(" · ");
+    if (partial(data)) detail.dataset.partial = "";
+    fragment.append(detail);
+    const filters=host.id==='app-log-summary-bar'&&amount?.closest('.ns-log-filters');
+    if(filters){
+      filters.id='app-filters';
+      const jump=document.createElement('button');
+      jump.type='button';jump.className='ns-filter-link';
+      jump.setAttribute('aria-controls',filters.id);
+      jump.textContent='Filters';
+      jump.addEventListener('click',()=>{
+        filters.scrollIntoView({block:'nearest',behavior:'instant'});
+        id('app-log-search')?.focus({preventScroll:true});
+      });
+      fragment.append(jump);
+    }
+    const selected=data?.selected_example,bounds=window.ivDesk?.logBounds?.()
+    if(host.id==='app-log-summary-bar'&&selected&&bounds?.selectedRequestLog&&
+       bounds.agent===selected.agent_id&&bounds.selectedRequestLog.service===selected.service&&
+       bounds.selectedRequestLog.request===selected.request_id){
+      const detail=document.createElement('details'),heading=document.createElement('summary')
+      detail.className='ns-selected-output'
+      const badge=document.createElement('b'),token=document.createElement('code')
+      badge.textContent='Same request ID'
+      token.textContent=selected.request_id
+      heading.append(badge,token)
+      const captured=document.createElement('p'),body=document.createElement('pre')
+      captured.textContent=selected.service+' · '+logTime(selected.timestamp)
+      try{body.textContent=JSON.stringify(JSON.parse(selected.message),null,2)}
+      catch{body.textContent=selected.message}
+      detail.open=host.querySelector('.ns-selected-output code')?.textContent===selected.request_id&&
+        !!host.querySelector('.ns-selected-output[open]')
+      detail.append(heading,captured,body)
+      heading.addEventListener('click',()=>{
+        requestAnimationFrame(()=>{
+          if(!detail.isConnected||!detail.open)return
+          const region=detail.getBoundingClientRect()
+          if(region.top<64||region.bottom>innerHeight-12)
+            detail.scrollIntoView({block:'center',behavior:'instant'})
+        })
+      })
+      fragment.append(detail)
+    }
+    if (host.textContent !== fragment.textContent) host.replaceChildren(fragment);
+  }
+  function application(host, data, rows, requestedOffset) {
+    if (!host) return;
+    if (!data || data.scope_required) { host.replaceChildren(); return; }
+    const totals = data.summary, offset = data.pagination?.offset ?? requestedOffset;
+    const metadata = [sources(data)];
+    const combined=count(totals?.groups) && totals.groups<=totals.matching;
+    if(combined)metadata.push(fmt(totals.groups)+(totals.groups===1?' group':' groups')+' · Errors first');
+    const prev=id('app-log-previous'),next=id('app-log-next');
+    if(prev)prev.textContent=combined?'Previous groups':'Newer matches';
+    if(next)next.textContent=combined?'Next groups':'Older matches';
+    const valid = count(totals?.matching) && totals.returned === rows.length && count(offset) &&
+      (!rows.length || offset+rows.length <= totals.matching) &&
+      [totals.errors,totals.warnings,totals.services].every(n=>count(n) && n<=totals.matching);
+    if (!valid) {
+      paint(host,[["On this page",rows.length]],metadata.concat(data.source_page?.sources===0 ?
+        "No workload selected" : "Match totals unavailable"),data);
+      return;
+    }
+    // The aggregate counts legacy stderr *levels*, not every stderr stream.
+    const legacy = data.facets?.levels?.find(item=>item.key==="stderr")?.count;
+    if (count(legacy) && legacy) metadata.push("Errors include "+fmt(legacy)+" tagged stderr");
+    const range = !rows.length ? "0" : rows.length===1 ? fmt(offset+1) : fmt(offset+1)+"–"+fmt(offset+rows.length);
+    paint(host,[["Matches",totals.matching],["Errors",totals.errors,"error"],["Warnings",totals.warnings,"warn"],
+      ["Services",totals.services],...(combined&&totals.groups===rows.length?[]:[["Showing",range]])],metadata,data);
+  }
+  function emptyApplication(feed,data,offset) {
+    const note = document.createElement("p");
+    note.className = "p-4 text-sm";
+    note.textContent = offset ? "No rows on this page. Choose Newer matches to return." :
+      data?.source_page?.sources===0 ? "No workloads in this scope." :
+      partial(data) ? "No matches in the records read. Some application output is unavailable." :
+      "No application output matches this view.";
+    feed.replaceChildren(note);
+  }
+  const groupNote=rows=>fmt(rows.length)+(rows.length===1?" group":" groups")+" · Latest examples";
+  function runtime(host, matches, visible) {
+    const data = reads.get(_consoleLogs);
+    if (!data) { host?.replaceChildren(); return; }
+    const notes = [sources(data),"Up to 150 recent lines per workload"];
+    if(visible.length<represented(visible))notes.push(groupNote(visible));
+    paint(host,[["Loaded",_consoleLogs.length],["Matches",matches.length],
+      ["Errors",matches.filter(row=>row.isError).length,"error"],
+      ["Warnings",matches.filter(row=>row.isWarn).length,"warn"],
+      ["Security",matches.filter(row=>row.isSecurity).length],["Shown",represented(visible)]],notes,data);
+  }
+
+  const statusFilter = document.createElement("select"), method = id("internal-network-method-filter");
+  statusFilter.id = "internal-network-status-filter";
+  statusFilter.className = method?.className || "ink-input";
+  statusFilter.setAttribute("aria-label","HTTP response");
+  for (const [value,label] of [["all","All responses"],["issues","4xx and 5xx"],["4","4xx only"],["5","5xx only"],["missing","No status"]])
+    statusFilter.add(new Option(label,value));
+  method?.after(statusFilter);
+  statusFilter.addEventListener("change",()=>renderInternalNetwork());
+  const status = detail => {
+    const value = detail?.response_status;
+    return (typeof value==="string" || typeof value==="number") && /^[1-5]\d{2}$/.test(String(value)) ? Number(value) : null;
+  };
+  function accept(detail) {
+    const code = status(detail), focus = statusFilter.value;
+    return focus==="all" || (focus==="missing" ? code===null : focus==="issues" ? code>=400 : Math.floor(code/100)===Number(focus));
+  }
+  function describe(row, detail) {
+    const code = status(detail);
+    if (code && code < 400) return;
+    const outcome = document.createElement("span");
+    outcome.className = "star-control-outcome";
+    outcome.dataset.tone = code>=500 ? "error" : "warn";
+    outcome.textContent = code ? "HTTP "+code : "No status";
+    row.querySelector(".operator-log-line")?.before(outcome);
+  }
+  function control(matches, visible) {
+    const host = id("internal-network-summary-bar"), data = reads.get(_internalNetworkLogs);
+    if (!data) { host?.replaceChildren(); return; }
+    const rates = new Set(), paths = new Set();
+    let client = 0, server = 0, missing = 0, unknownRate = false;
+    for (const {details} of _internalNetworkLogs) {
+      const rate = details?.capture?.sample_rate;
+      if (!count(rate) || !rate) unknownRate = true;
+      else if (rate>1) rates.add(rate);
+    }
+    for (const {details} of matches) {
+      const code = status(details), path = details?.endpoint || details?.path;
+      if (!code) missing++;
+      else if (code>=500) server++;
+      else if (code>=400) client++;
+      if (path) paths.add(path);
+    }
+    const loaded = _internalNetworkLogs.length, available = data.window?.available;
+    const sample = rates.size===1 ? "Some calls sampled 1 in "+fmt([...rates][0]) :
+      rates.size>1 ? "Mixed sampling rates" : "Bounded capture";
+    const notes = [window.getFleetScopeLabel?.() || "Workspace",sample];
+    if(visible.length<represented(visible))notes.push(groupNote(visible));
+    if (unknownRate) notes.push("Some sample rates unknown");
+    if (!count(available) || available<loaded) notes.push("Retained total unavailable");
+    paint(host,[["Loaded",count(available) && available>=loaded ? fmt(loaded)+" of "+fmt(available) : loaded],
+      ["Matches",matches.length],["4xx",client,"warn"],["5xx",server,"error"],["No status",missing,"warn"],
+      ["Routes",paths.size],["Shown",represented(visible)]],notes,data);
+  }
+  return {remember,application,emptyApplication,console:runtime,control,accept,describe,grouped,badge,fold,label};
+})();
         function getConsoleSeverityMeta(e) {
           const t = String(e.level || "").toUpperCase(),
-            n = String(e.content || "");
+            n = String(e.content || ""),
+            dependencyFailure = /\b(?:needs Node\.js|Node\.js (?:is )?(?:missing|not installed)|required service failed to start)\b/i;
           if (n.startsWith("[PROCESS_EVENT]")) {
             try {
               const e = JSON.parse(n.replace(/^\[PROCESS_EVENT\]\s*/, "")),
-                t = String(e.level || "").toLowerCase(),
-                o = String(e.phase || "");
+                missing = starLogSummaries && (!e || typeof e!=="object" || Array.isArray(e) || e.telemetry_unavailable===true);
+              if(missing) return {rawLevel:"UNKNOWN",isError:false,isWarn:false,isSecurity:false,isDebug:false,category:"process",malformed:true};
+              const t = String(e.level || e.severity || "").toLowerCase(),
+                o = String(e.phase || ""),
+                failure = /^(?:error|fatal|critical)$/.test(t) || (!starLogSummaries && dependencyFailure.test(e.message || "")) ||
+                  /crash|port-busy|health-restart/i.test(o) || (o==="exit" && e.process_exit_code!=null && Number(e.process_exit_code)!==0),
+                warning = !failure && (/^warn(?:ing)?$/.test(t) || /restart|port-reclaim|health/i.test(o));
               return {
-                rawLevel: "error" === t ? "ERROR" : "warn" === t ? "WARN" : "PROCESS",
-                isError: "error" === t || /exit|crash|port-busy|health-restart/i.test(o),
-                isWarn: "warn" === t || /restart|port-reclaim|health/i.test(o),
+                rawLevel: failure ? "ERROR" : warning ? "WARN" : "PROCESS",
+                isError: failure,
+                isWarn: warning,
                 isSecurity: !1,
                 isDebug: "debug" === t,
-                category: "error" === t ? "error" : "warn" === t ? "warn" : "process",
+                category: failure ? "error" : warning ? "warn" : "process",
               };
-            } catch (e) {
-              if (!APP_STATE.demo_mode) throw e;
+            } catch {
+              if(starLogSummaries) return {rawLevel:"UNKNOWN",isError:false,isWarn:false,isSecurity:false,isDebug:false,category:"process",malformed:true};
+              return {rawLevel:"WARN",isError:false,isWarn:true,isSecurity:false,isDebug:false,category:"warn",malformed:true};
             }
+          }
+          if (/^(?:TRACEBACK|AGENT_ERROR)$/.test(t) || /^\[(?:ERROR|TRACEBACK|AGENT_ERROR)\]/i.test(n) ||
+              (!starLogSummaries && (/^\[RUNTIME_RECOVERY\].*(?:failed|unhealthy|stopped)/i.test(n) ||
+              dependencyFailure.test(n)))) {
+            return {rawLevel:"ERROR",isError:true,isWarn:false,isSecurity:false,isDebug:false,category:"error"};
           }
           if (t) {
             const e =
@@ -84,7 +376,7 @@
               rawLevel: t,
               isError: "error" === e,
               isWarn: "warn" === e,
-              isSecurity: !1,
+              isSecurity: Boolean(starLogSummaries && t === "SECURITY"),
               isDebug: "debug" === e,
               category: e,
             };
@@ -117,20 +409,14 @@
         }
         function normalizeConsoleEntries(e) {
           return (Array.isArray(e?.logs) ? e.logs : e?.errors || [])
-            .filter(
-              (e) =>
-                !String(e.content || "").includes(
-                  "Payload thread exited unexpectedly",
-                ),
-            )
             .map((e) => {
               const t = getConsoleSeverityMeta(e),
-                n = String(e.content || "")
+                n = t.malformed ? (starLogSummaries ? "Log entry unavailable." : "This runtime event could not be decoded.") : String(e.content || "")
                   .replace(/^\[[A-Z_]+\]\s*/, "")
                   .replace(/^\[\d{4}-\d{2}-\d{2}T[\d:.]+\]\s*/, "")
                   .trim(),
                 parsedProcess =
-                  String(e.content || "").startsWith("[PROCESS_EVENT]")
+                  !(starLogSummaries && t.malformed) && String(e.content || "").startsWith("[PROCESS_EVENT]")
                     ? (() => {
                         try {
                           return JSON.parse(
@@ -164,6 +450,7 @@
             const level = String(entry.level || "info").toLowerCase(),
               stream = String(entry.stream || "process").toLowerCase(),
               displayName =
+                entry.workload_name ||
                 agentNames[entry.agent_id] ||
                 agentNames[String(entry.agent_id || "").substring(0, 8)] ||
                 `NODE-${String(entry.agent_id || "unknown").substring(0, 8)}`;
@@ -193,16 +480,61 @@
           }
           select.value = selected;
         }
-        let appLogsOffset = 0, appLogsQueryTimer = null;
-        function queryAppLogs(debounce = false) {
+        let appLogsOffset = 0, appLogsQueryTimer = null, appLogsIntent = 0;
+        function resetAppLogQuery() {
           clearTimeout(appLogsQueryTimer);
+          appLogsIntent++;
           appLogsOffset = 0;
-          renderAppLogs();
+          _appLogs = [];
+          _appLogsMeta = null;
+          lastAppLogsRenderSignature = "";
+          const feed = document.getElementById("app-log-feed");
+          if (feed) feed.innerHTML = '<p class="p-4" role="status">Loading application output…</p>';
+          document.getElementById("view-app-logs")?.querySelector("[data-log-coverage]")?.remove();
+          document.getElementById("app-log-summary-bar")?.replaceChildren();
+          document.getElementById("app-log-retention")?.replaceChildren();
+          for (const id of ["app-log-previous", "app-log-next"]) {
+            const button = document.getElementById(id);
+            if (button) button.disabled = true;
+          }
+        }
+        window.addEventListener("iv:fleet-scope-change", () => {
+          resetAppLogQuery();
+          _consoleLogs = []; _networkLogs = []; _pipelineLogs = []; _internalNetworkLogs = [];
+          _securityEvents = null;
+          window.__latestSecurityEvents = [];
+          const events = document.getElementById("sec-events-feed");
+          if (events) events.textContent = "Loading events for this scope…";
+          lastControlRead = "";
+          const controlNotice=document.getElementById("control-read-state");
+          if(controlNotice)controlNotice.hidden=true;
+          for (const set of [expandedAppLogIds,expandedNetworkIds,expandedInternalNetworkIds,expandedPipelineLogIds,expandedConsoleIds])set.clear();
+          logIdentities.clear();
+          document.querySelectorAll("[data-log-coverage]").forEach(notice => notice.remove());
+          const integrity=document.getElementById("log-integrity-text");
+          if(integrity)integrity.innerText="Checking log file";
+          if(integrity)delete integrity.dataset.scope;
+          for (const view of ["app-log","console","network","pipeline-log","internal-network"]) {
+            const feed = document.getElementById(view + "-feed");
+            if (feed) feed.innerHTML = '<p class="p-4" role="status">Loading the selected scope…</p>';
+            document.getElementById(view + "-summary-bar")?.replaceChildren();
+          }
+          document.getElementById("console-priority-feed")?.replaceChildren();
+          for (const id of ["pipeline-log-stats","pipeline-received-counts","pipeline-received-summary","pipeline-coverage-detail",
+                            "network-retained-range","pipeline-retained-range"])
+            document.getElementById(id)?.replaceChildren();
+          const service = document.getElementById("app-log-service-filter");
+          if (service) service.value = "all";
+          if (appLogsRefreshPromise) appLogsRefreshQueued = true;
+        });
+        function queryAppLogs(debounce = false) {
+          resetAppLogQuery();
           if (debounce) appLogsQueryTimer = setTimeout(() => fetchAppLogs(true), 300);
           else fetchAppLogs(true);
         }
         function pageAppLogs(direction) {
           const limit = getNumericSelectValue("app-log-limit", 500);
+          appLogsIntent++;
           appLogsOffset = direction < 0 ? Math.max(0, appLogsOffset - limit) : Number(_appLogsMeta?.pagination?.next_offset || 0);
           fetchAppLogs(true);
         }
@@ -217,21 +549,42 @@
               appLogsRefreshQueued = !1;
               const params = window.ivDesk?.sourceParams("app-logs") || new URLSearchParams(),
                 limit = getNumericSelectValue("app-log-limit",500);
-              const queryGeneration = window.__ivFleetScopeGeneration || 0;
+              const queryGeneration = window.__ivFleetScopeGeneration || 0, intent = appLogsIntent;
+              if (!window.ivDesk) {
+                const ids = [...(window.getFleetAgentScope?.() || [])];
+                if (ids.length) params.set("agent_ids", ids.join(","));
+              }
               params.set("limit", String(Math.max(1, Math.min(2000, limit || 500))));
               params.set("offset", String(appLogsOffset));
+              if(starLogSummaries?.grouped()) params.set("group_repeats","1");
               const bounds=window.ivDesk?.logBounds();
               if(bounds){params.set("from_epoch",bounds.start);params.set("until_epoch",bounds.end);}
+              if(starLogSummaries && bounds?.selectedRequestLog && bounds.agent===params.get("scope_id")){
+                params.set("selected_request",bounds.selectedRequestLog.request);
+                params.set("selected_service",bounds.selectedRequestLog.service);
+              }
               params.set("level", getSelectValue("app-log-level-filter", "all"));
               params.set("stream", getSelectValue("app-log-stream-filter", "all"));
               params.set("service", getSelectValue("app-log-service-filter", "all"));
               params.set("q", String(document.getElementById("app-log-search")?.value || "").trim());
-              const response = await freshFetch(`${API.appLogs}?${params.toString()}`);
-              if (!response.ok) throw new Error(`App log query failed (${response.status})`);
-              const payload = await response.json();
-              if (queryGeneration !== (window.__ivFleetScopeGeneration || 0)) { appLogsRefreshQueued = true; continue; }
-              if (appLogsRefreshQueued) continue;
+              const superseded = () => queryGeneration !== (window.__ivFleetScopeGeneration || 0) ||
+                intent !== appLogsIntent || appLogsRefreshQueued;
+              let payload;
+              try {
+                const response = await freshFetch(`${API.appLogs}?${params.toString()}`);
+                if (superseded()) continue;
+                if (!response.ok) throw new Error(`App log query failed (${response.status})`);
+                payload = await response.json();
+              } catch (error) {
+                // A failed obsolete read must not consume the queued read for the new workload.
+                if (superseded()) continue;
+                throw error;
+              }
+              if (superseded()) continue;
               if(payload.source_page)window.ivDesk?.sourcePage("app-logs",payload.source_page);
+              if (!Array.isArray(payload.logs)) throw new Error("Missing application output");
+              setTelemetryReadState("app-logs", false);
+              showLogCoverage("app-logs", payload);
               _appLogsMeta = payload;
               _appLogs = normalizeAppLogEntries(payload);
               populateAppLogServiceFilter(payload);
@@ -242,7 +595,10 @@
             tracked = request
               .catch((error) => {
                 console.error(error);
-                showToast("Application logs could not be loaded", "error");
+                if (_appLogsMeta) appLogsOffset = Number(_appLogsMeta.pagination?.offset || 0);
+                setTelemetryReadState("app-logs", true);
+                if (!_appLogsMeta) document.getElementById("app-log-feed").innerHTML =
+                  '<div class="p-4">Application output unavailable. <button class="btn-secondary px-3 py-2" onclick="fetchAppLogs(true)">Retry</button></div>';
                 return !1;
               })
               .finally(() => {
@@ -257,6 +613,7 @@
           if (!detail) return;
           const opening = detail.classList.contains("hidden");
           detail.classList.toggle("hidden", !opening);
+          syncLogDisclosure(detail);
           opening ? expandedAppLogIds.add(id) : expandedAppLogIds.delete(id);
           icon && (icon.style.transform = opening ? "rotate(180deg)" : "rotate(0deg)");
         }
@@ -269,15 +626,8 @@
             service = getSelectValue("app-log-service-filter", "all"),
             stream = getSelectValue("app-log-stream-filter", "all"),
             level = getSelectValue("app-log-level-filter", "all"),
-            rows = _appLogs.filter((entry) => {
-              if (service !== "all" && entry.service !== service) return !1;
-              if (stream !== "all" && entry.stream !== stream) return !1;
-              if (level !== "all" && entry.level !== level) return !1;
-              if (!search) return !0;
-              return `${entry.displayName} ${entry.service} ${entry.runtime} ${entry.stream} ${entry.level} ${entry.phase} ${entry.message}`
-                .toLowerCase()
-                .includes(search);
-            }),
+              // The server applies every filter before paging, including workload IDs and names.
+              rows = _appLogs,
             scopeLabel = window.getFleetScopeLabel?.() || "Entire fleet",
             scopeRequired = Boolean(_appLogsMeta?.scope_required),
             signature = JSON.stringify({
@@ -288,20 +638,24 @@
               scopeLabel,
               scopeRequired,
               offset: appLogsOffset, pagination: _appLogsMeta?.pagination, retention: _appLogsMeta?.retention,
+              totals: starLogSummaries && [_appLogsMeta?.summary, _appLogsMeta?.source_page, _appLogsMeta?.scoped_agent_count, _appLogsMeta?.facets?.levels, _appLogsMeta?.selected_example],
               rows: rows.map((entry) => [
                 entry.agent_id,
+                entry.displayName,
                 entry.timestamp,
                 entry.service,
                 entry.stream,
                 entry.level,
                 entry.phase,
                 entry.message,
-                entry.process_exit_code,
+                entry.process_exit_code, entry.occurrences, entry.first_at, entry.display_message,
               ]),
             });
           if (signature === lastAppLogsRenderSignature) return;
+          identifyLogRows("app", _appLogs, row => [row.agent_id,row.timestamp,row.service,row.stream,row.message,row.phase,row.level]);
           lastAppLogsRenderSignature = signature;
-          summary &&
+          if(starLogSummaries) starLogSummaries.application(summary,_appLogsMeta,rows,appLogsOffset);
+          else summary &&
             (summary.innerHTML = [
               renderOpsStat("Visible Lines", rows.length, "after current filters"),
               renderOpsStat(
@@ -312,7 +666,7 @@
               ),
               renderOpsStat("Warnings", rows.filter((entry) => entry.isWarn).length, "warning-level output"),
               renderOpsStat("Services", new Set(rows.map((entry) => entry.service)).size, "applications represented"),
-              renderOpsStat("Scope", scopeLabel, `${Number(_appLogsMeta?.scoped_agent_count || 0).toLocaleString()} workloads queried`),
+              renderOpsStat("Scope", scopeLabel, `${Number(_appLogsMeta?.scoped_agent_count || 0).toLocaleString()} ${_appLogsMeta?.scoped_agent_count===1?"workload":"workloads"} queried`),
             ].join(""));
           if (notice) {
             notice.classList.toggle("hidden", !scopeRequired);
@@ -323,12 +677,22 @@
           const previous = document.getElementById("app-log-previous"), next = document.getElementById("app-log-next"), retention = document.getElementById("app-log-retention");
           if (previous) previous.disabled = appLogsOffset === 0;
           if (next) next.disabled = !_appLogsMeta?.pagination?.has_more;
+          if (previous && next) previous.hidden = next.hidden = !rows.length && previous.disabled && next.disabled;
           if (retention) {
             const info = _appLogsMeta?.retention || {};
-            retention.textContent = `Retained current and previous log files. Page ${Math.floor(appLogsOffset / Math.max(1, Number(_appLogsMeta?.pagination?.limit || 500))) + 1}.` + (info.scan_truncated ? " Search limit reached; narrow workload scope." : "") + (info.read_failures ? " Some retained files could not be read." : "");
+            const page = rows.length || appLogsOffset || _appLogsMeta?.pagination?.has_more
+              ? ` Page ${Math.floor(appLogsOffset / Math.max(1, Number(_appLogsMeta?.pagination?.limit || 500))) + 1}.` : "";
+            retention.textContent = "Search covers current and previous log files." + page +
+              (info.scan_truncated ? " Search limit reached. Choose a narrower scope." : "") +
+              (info.read_failures ? " Some retained files could not be read." : "");
           }
           const scroll = captureFeedScroll(feed);
           if (!rows.length) {
+            if (starLogSummaries && !scopeRequired) {
+              starLogSummaries.emptyApplication(feed,_appLogsMeta,appLogsOffset);
+              restoreFeedScroll(feed,scroll);
+              return;
+            }
             feed.innerHTML = `<div class="p-10 text-center"><i data-lucide="scroll-text" class="w-8 h-8 mx-auto mb-3 opacity-30"></i><div class="text-sm" style="color: var(--text-main)">${scopeRequired ? "Select a telemetry scope to read application output." : "No application output matches this view."}</div><div class="text-xs mt-2" style="color: var(--text-subtle)">${scopeRequired ? "The dashboard will not choose an arbitrary slice of a fleet over 100 workloads." : "The workload may be quiet, or the current service, stream, level, or text filter may exclude its output."}</div></div>`;
             restoreFeedScroll(feed, scroll);
             window.lucide && lucide.createIcons();
@@ -336,7 +700,7 @@
           }
           window.ivStableLogRows(feed, rows
             .map((entry) => {
-              const id = `app-${hashCode(JSON.stringify([entry.agent_id, entry.timestamp, entry.service, entry.stream, entry.message]))}`,
+              const id = entry.rowKey,
                 expanded = expandedAppLogIds.has(id),
                 tone = entry.isError
                   ? "text-red-400"
@@ -345,26 +709,27 @@
                     : entry.stream === "stdout"
                       ? "text-emerald-400"
                       : "text-sky-400",
-                time = entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString() : "--";
-              return `<div class="operator-log-row" style="border-color: var(--table-border)">
-                <div class="grid grid-cols-[9rem_8rem_10rem_5rem_minmax(0,1fr)_2rem] gap-3 px-6 py-3 items-center text-xs min-w-[860px] cursor-pointer" onclick="toggleAppLogDetails('${id}')">
-                  <span class="font-mono-cli" style="color: var(--text-subtle)">${escapeHtml(time)}</span>
+                time = logTime(entry.timestamp);
+              return `<div id="${id}" class="operator-log-row" data-app-agent="${escapeHtml(entry.agent_id||"")}" data-app-stream="${escapeHtml(entry.stream||"")}"${starLogSummaries && (entry.isError||entry.level==="stderr")?' data-output-level="error"':""} style="border-color: var(--table-border)">
+                <div class="grid grid-cols-[9rem_8rem_10rem_5rem_minmax(0,1fr)_2rem] gap-3 px-6 py-3 items-center text-xs min-w-[860px] cursor-pointer" role="button" tabindex="0" aria-expanded="${expanded}" aria-controls="app-log-detail-${id}" onclick="toggleAppLogDetails('${id}')">
+                  <span class="font-mono-cli" style="color: var(--text-subtle)">${time}</span>
                   <span class="truncate" title="${escapeHtml(entry.displayName)}" style="color: var(--text-muted)">${escapeHtml(entry.displayName)}</span>
                   <span class="truncate font-semibold" title="${escapeHtml(entry.service)}" style="color: var(--text-main)">${escapeHtml(entry.service)}</span>
                   <span class="font-mono-cli ${tone}">${escapeHtml(entry.stream)}</span>
-                  <span class="font-mono-cli truncate" title="${escapeHtml(entry.message)}" style="color: var(--text-main)">${escapeHtml(entry.message || entry.phase || "Process event")}</span>
+                  ${starLogSummaries ? `<span class="ns-output-preview">${starLogSummaries.badge(entry)}<span class="font-mono-cli truncate" title="${escapeHtml(entry.message)}">${escapeHtml(entry.display_message || entry.message || entry.phase || "Process event")}</span></span>` : `<span class="font-mono-cli truncate" title="${escapeHtml(entry.message)}" style="color: var(--text-main)">${escapeHtml(entry.message || entry.phase || "Process event")}</span>`}
                   <i id="app-log-icon-${id}" data-lucide="chevron-down" class="w-4 h-4 transition-transform" style="color: var(--text-subtle); transform:${expanded ? "rotate(180deg)" : "rotate(0deg)"}"></i>
                 </div>
-                <div id="app-log-detail-${id}" class="${expanded ? "" : "hidden"} px-6 py-4 border-t" style="border-color: var(--table-border); background: var(--nav-hover)">
+                <div id="app-log-detail-${id}" class="${expanded ? "" : "hidden"} px-6 py-4 border-t" style="border-color: var(--table-border); background: var(--nav-hover)">${starLogSummaries && entry.occurrences>1 ? `<p class="ns-group-period">${entry.occurrences.toLocaleString()} occurrences · ${escapeHtml(logTime(entry.first_at))} – ${escapeHtml(logTime(entry.timestamp))} · Latest example</p>` : ""}
                   <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
                     <div><div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Source</div><pre class="operator-code-block">${escapeHtml(JSON.stringify({ workload: entry.displayName, agent_id: entry.agent_id, service: entry.service, runtime: entry.runtime || null }, null, 2))}</pre></div>
                     <div><div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Process</div><pre class="operator-code-block">${escapeHtml(JSON.stringify({ stream: entry.stream, level: entry.level, phase: entry.phase, exit_code: entry.process_exit_code ?? null }, null, 2))}</pre></div>
-                    <div><div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Raw Output</div><pre class="operator-code-block">${escapeHtml(entry.message || "")}</pre></div>
+                    <div><div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Raw Output <button type="button" class="btn-secondary px-3 py-2" onclick="runtimeCopy(this.parentElement.nextElementSibling.textContent,'Output')">Copy output</button></div><pre class="operator-code-block">${escapeHtml(entry.message || "")}</pre></div>
                   </div>
                 </div>
               </div>`;
             })
             .join(""));
+          markLogDays(feed);
           restoreFeedScroll(feed, scroll);
           window.lucide && lucide.createIcons();
         }
@@ -389,17 +754,17 @@
           const n = document.getElementById("console-summary-bar"),
             o = document.getElementById("console-priority-feed"),
             s = window.getFleetScopeLabel?.() || "Entire fleet",
-            a = t.filter(isConsoleIncident).slice(0, 6);
+            a = (starLogSummaries ? e : t).filter(isConsoleIncident);
           if (
-            (n &&
+            (starLogSummaries ? starLogSummaries.console(n,e,t) : n &&
               (n.innerHTML = [
                 renderOpsStat(
                   "Visible Lines",
-                  t.length,
-                  "after current filters",
+                  `${t.length} of ${e.length} ${e.length===1?"match":"matches"}`,
+                  `${e.length} ${e.length===1?"match":"matches"} · retained agent logs`,
                 ),
                 renderOpsStat(
-                  "Critical",
+                  "Errors",
                   t.filter((e) => e.isError).length,
                   "errors on screen",
                   t.some((e) => e.isError)
@@ -423,17 +788,31 @@
             if (!a.length)
               return void (o.innerHTML =
                 '<div class="px-5 py-4 text-xs" style="color: var(--text-subtle)">No urgent lines in the current slice.</div>');
-            o.innerHTML = a
+            o.innerHTML = a.slice(0, 6)
               .map(
                 (e) =>
-                  `\n                        <div class="px-5 py-4">\n                            <div class="rounded-xl border px-4 py-3 ${e.isError ? "text-red-300 border-red-500/20 bg-red-500/[0.05]" : e.isSecurity ? "text-emerald-300 border-emerald-500/20 bg-emerald-500/[0.05]" : "text-amber-300 border-amber-500/20 bg-amber-500/[0.05]"}" style="border-color: var(--table-border)">\n                                <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">\n                                    <div class="min-w-0">\n                                        <div class="text-[10px] uppercase tracking-widest font-bold">${escapeHtml(e.displayName)} · ${escapeHtml(e.rawLevel || e.category || "INFO")}</div>\n                                        <div class="text-sm mt-1 break-words">${escapeHtml(e.firstLine || e.cleanContent || "Log line")}</div>\n                                    </div>\n                                    <div class="text-[10px] font-mono-cli shrink-0" style="color: var(--text-subtle)">${e.timestamp ? new Date(e.timestamp).toLocaleTimeString() : "--"}</div>\n                                </div>\n                            </div>\n                        </div>\n                    `,
+                  `\n                        <div class="px-5 py-4">\n                            <div class="rounded-xl border px-4 py-3 ${e.isError ? "text-red-300 border-red-500/20 bg-red-500/[0.05]" : e.isSecurity ? "text-emerald-300 border-emerald-500/20 bg-emerald-500/[0.05]" : "text-amber-300 border-amber-500/20 bg-amber-500/[0.05]"}" style="border-color: var(--table-border)">\n                                <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">\n                                    <div class="min-w-0">\n                                        <div class="text-[10px] uppercase tracking-widest font-bold">${escapeHtml(e.displayName)} · ${escapeHtml(e.rawLevel || e.category || "INFO")}</div>\n                                        <div class="text-sm mt-1 break-words">${escapeHtml(e.firstLine || e.cleanContent || "Log line")}</div>\n                                    </div>\n                                    <div class="text-[10px] font-mono-cli shrink-0" style="color: var(--text-subtle)">${starLogSummaries ? logTime(e.timestamp) : e.timestamp ? new Date(e.timestamp).toLocaleTimeString() : "--"}</div>\n                                </div>\n                            </div>\n                        </div>\n                    `,
               )
               .join("");
           }
         }
+        function retainedTraceRange(id,rows,label,scope=window.getFleetScopeLabel?.()||"Entire fleet"){
+          const node=document.getElementById(id);
+          if(!node)return;
+          let first=Infinity,last=-Infinity;
+          for(const row of rows){
+            const at=new Date(row.time||row.timestamp||"").getTime();
+            if(Number.isFinite(at)){first=Math.min(first,at);last=Math.max(last,at);}
+          }
+          const range=first===Infinity ? rows.length?"Time range unavailable":"No matches" :
+            logClock.formatRange(new Date(first),new Date(last));
+          const caption=scope+" · "+label+" · "+range;
+          if(node.textContent!==caption)node.textContent=caption;
+        }
         function renderNetworkSummary(e, t) {
           const n = document.getElementById("network-summary-bar");
           if (!n) return;
+          retainedTraceRange("network-retained-range",e,"Matching retained requests");
           const o = t.filter((e) => {
               const t = e.details?.telemetry || {};
               return ["block", "ratelimit"].includes(String(t.decision || "").toLowerCase());
@@ -447,8 +826,8 @@
           n.innerHTML = [
             renderOpsStat(
               "Visible Requests",
-              t.length,
-              "after current filters",
+              `${t.length} of ${e.length} ${e.length===1?"match":"matches"}`,
+              `${e.length} ${e.length===1?"match":"matches"} · ${window.getFleetScopeLabel?.() || "Entire fleet"} · retained requests`,
             ),
             renderOpsStat(
               "Blocked",
@@ -470,6 +849,7 @@
           ].join("");
         }
         function renderInternalSummary(e, t) {
+          if(starLogSummaries) return starLogSummaries.control(e,t);
           const n = document.getElementById("internal-network-summary-bar");
           if (!n) return;
           const o = getSelectValue("internal-network-method-filter", "all"),
@@ -481,8 +861,8 @@
           n.innerHTML = [
             renderOpsStat(
               "Visible Calls",
-              t.length,
-              "service-to-service requests",
+              `${t.length} of ${e.length} ${e.length===1?"match":"matches"}`,
+              `${e.length} matching ${e.length===1?"call":"calls"} · ${window.getFleetScopeLabel?.() || "Entire fleet"}`,
             ),
             renderOpsStat("Routes", r, "distinct internal paths"),
             renderOpsStat(

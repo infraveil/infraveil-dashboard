@@ -170,13 +170,13 @@
       .dashboard-main .view-section .grid[class*="grid-cols"] > div[class*="border"] {
         min-width: 0;
       }
-      .dashboard-main .view-section input,
+      .dashboard-main .view-section input:where(:not([type="checkbox"],[type="radio"],[type="range"])),
       .dashboard-main .view-section select,
       .dashboard-main .view-section textarea {
         background: rgba(0, 0, 0, 0.58) !important;
         border-color: rgba(255, 255, 255, 0.06) !important;
       }
-      .dashboard-main .view-section input:focus,
+      .dashboard-main .view-section input:where(:not([type="checkbox"],[type="radio"],[type="range"])):focus,
       .dashboard-main .view-section select:focus,
       .dashboard-main .view-section textarea:focus {
         border-color: rgba(255, 255, 255, 0.18) !important;

@@ -54,6 +54,11 @@
         animation: none;
       }
       .dashboard-loader {
+        align-content:center;
+        gap:16px;
+        padding:24px;
+        text-align:center;
+        color:var(--text-main,#f3f3f3);
         position: fixed;
         inset: 0;
         z-index: 260;
@@ -84,6 +89,10 @@
           transform: rotate(360deg);
         }
       }
+      @media (prefers-reduced-motion:reduce) {
+        .dashboard-loader-spinner {animation:none}
+      }
+      html[data-reduced-motion=true] .dashboard-loader-spinner {animation:none}
       @keyframes blinkCaret {
         0%,
         49% {

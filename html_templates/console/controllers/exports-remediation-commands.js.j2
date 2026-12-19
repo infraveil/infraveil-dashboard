@@ -1,57 +1,202 @@
-        function downloadJsonFile(e, t, rawJSONBlob = !1) {
-          const n = rawJSONBlob ? t : new Blob([JSON.stringify(t, null, 2)], {
-              type: "application/json",
-            }),
-            o = URL.createObjectURL(n),
-            r = document.createElement("a");
-          ((r.href = o),
-            (r.download = e),
-            document.body.appendChild(r),
-            r.click(),
-            r.remove(),
-            URL.revokeObjectURL(o));
+        let activeExport=null, preparedDownload=null;
+        function reportAccess(capability, freshWorkspaceRead=false) {
+          const workspace=window.ivWorkspace, revision=workspace?.revision, epoch=window.ivDashboardAccess?.epoch;
+          // The server permits fresh, role-authorized workspace exports during
+          // a billing pause. Never re-use bytes prepared before the pause or
+          // apply that exception to a local receipt or a security snapshot.
+          const billingRead=freshWorkspaceRead && workspace?.context?.demo===false &&
+            !workspace.context.synthetic && window.ivDashboardAccess?.paused===true &&
+            [402,423].includes(window.ivDashboardAccess.status);
+          return () => workspace && workspace===window.ivWorkspace && workspace.id &&
+            workspace.revision===revision && epoch===window.ivDashboardAccess?.epoch &&
+            (!window.ivDashboardAccess?.paused || (billingRead && [402,423].includes(window.ivDashboardAccess.status))) &&
+            !window.ivDashboardAccess?.switchingPreview &&
+            !workspace.stale && !workspace.checkingAccess && workspace.allowed(capability);
         }
-        async function exportAuditEvidence() {
+        function clearReports() {
+          activeExport?.abort();
+          activeExport=null;
+          preparedDownload?.dispose();
+          document.querySelectorAll('[data-report-status]').forEach(node=>node.replaceChildren());
+        }
+        for(const event of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:demo-deadline',
+                            'infraveil:session-expired','infraveil:preview-role-changing','pagehide'])
+          window.addEventListener(event,clearReports);
+        function reportStatus(button,scope) {
+          const view=button?.closest('.view-section');
+          let status=view?.querySelector('[data-report-status]');
+          if(!status && button?.tagName==='BUTTON'){
+            status=document.createElement('p');
+            status.setAttribute('role','status');
+            status.dataset.reportStatus='';
+            (button.closest('.ns-head,.ns-foot') || button.parentElement).after(status);
+          }
+          const update=(message,control) => {
+            const text=scope+' · '+new Date().toLocaleTimeString()+' · '+message;
+            if(!status)return showToast(text,'info');
+            const hadFocus=status.contains(document.activeElement);
+            if(control && control.parentElement===status)status.firstChild.textContent=text;
+            else{
+              status.replaceChildren(document.createTextNode(text));
+              if(control)status.append(control);
+              if(hadFocus)update.restoreFocus();
+            }
+            if(button?.getClientRects().length && (button===document.activeElement || hadFocus) &&
+               !document.querySelector('dialog[open],.iv-modal-overlay.iv-show'))
+              status.scrollIntoView?.({block:'nearest'});
+          };
+          update.restoreFocus=()=>{
+            if(button?.isConnected && !button.disabled && !button.closest('[inert],[hidden]'))
+              button.focus({preventScroll:true});
+          };
+          return update;
+        }
+        function reportButton(label,action) {
+          const button=document.createElement('button');
+          button.type='button';
+          button.className='ns-small';
+          button.textContent=label;
+          button.onclick=action;
+          return button;
+        }
+        function deliverReport(file,blob,report,allowed,coverage='') {
+          if(!allowed())return;
+          // Keep a single prepared file for a short, user-initiated retry. No
+          // second export request, conversion event or audit generation.
+          preparedDownload?.dispose();
+          let url, timer;
+          const expires=Date.now()+60000;
+          const retry=reportButton('Try download again',send);
+          const prepared=preparedDownload={dispose(){
+            if(preparedDownload!==prepared)return;
+            preparedDownload=null;
+            clearTimeout(timer);
+            if(document.activeElement===retry && allowed())report.restoreFocus();
+            retry.remove();
+            retry.onclick=null;
+            if(url)URL.revokeObjectURL(url);
+          }};
+          function send(){
+            if(preparedDownload!==prepared)return;
+            if(!allowed() || Date.now()>=expires){
+              prepared.dispose();
+              return report('The prepared file is no longer available. Check access and request a new report.');
+            }
+            const link=document.createElement('a');
+            let click, message;
+            try{
+              url ||= URL.createObjectURL(blob);
+              link.href=url;
+              link.download=file;
+              link.addEventListener('click',event=>{click=event;},{once:true});
+              document.body.appendChild(link);
+              link.click();
+              message=click?.defaultPrevented?'The download request was cancelled.':
+                click?'Download requested. Saving is unconfirmed.':'The browser did not confirm a download request.';
+            }catch{
+              message='The browser could not start the download.';
+            }finally{
+              link.remove();
+            }
+            if(preparedDownload===prepared && allowed())
+              report(message+' Check Downloads for '+file+'. If blocked, allow downloads for this site and try again. '+coverage,retry);
+          }
+          timer=setTimeout(prepared.dispose,60000);
+          send();
+        }
+        function describeExportCoverage(data){
+          const security=data.coverage_limitations?.security_events;
+          const sections=Object.values(data.derived_payloads||{}).filter(section=>section?.ok===false).length;
+          const notes=[];
+          if(!security||!Number.isSafeInteger(security.returned_events))
+            notes.push('Security event coverage unavailable.');
+          else notes.push('The security preview includes '+security.returned_events+
+            (security.returned_events===1?' event.':' events.')+
+            (security.truncated?' The preview was truncated. The separate security export covers retained database events only.':''));
+          if(security?.source_read_errors)notes.push('Some security events could not be read.');
+          if(sections)notes.push(sections+' report section'+(sections===1?' was':'s were')+' unavailable.');
+          if(data.workspace_files?.omitted?.length)notes.push('Some files or directories were omitted from the inventory.');
+          if(data.export_attestation?.sealed===false)notes.push('The export could not be sealed.');
+          return notes.join(' ');
+        }
+        async function workspaceReport(kind,button=document.activeElement) {
+          const full=kind==='full',audit=kind==='audit';
+          const allowed=reportAccess(audit?'audit.read':'exports.read',true);
+          if(activeExport)return;
+          const name=full?'Full workspace export':audit?'Workspace audit':'Proof packet';
+          if(!allowed()) {
+            if(!window.ivWorkspace?.stale&&!window.ivWorkspace?.checkingAccess)
+              reportStatus(button,name)('Check your workspace access before requesting this report.');
+            return;
+          }
+          const coverage=full?'Retained data includes up to 500 recent receipts and a bounded security preview (seven-day target, possible gaps). Separate support messages and attachments are excluded.':
+            'Current snapshot and up to 40 recent action receipts.'+(audit?'':' Includes operations and the release manifest.');
+          const report=reportStatus(button,name+' · All workloads');
+          const request=activeExport=new AbortController();
+          let deadline,response;
           try {
-            const e = await fetchAPI(API.auditEvidence, !0);
-            if (!e) throw new Error("No audit evidence returned.");
-            downloadJsonFile(`infraveil-audit-${Date.now()}.json`, e);
-            showToast("Audit evidence exported.", "success");
-          } catch (e) {
-            showToast(e.message || "Could not export audit evidence.", "error");
+            const confirmed=await ivConfirm('All workloads and servers in this workspace. '+coverage,{title:name,confirmText:'Download JSON'});
+            if(activeExport!==request || !allowed())return;
+            preparedDownload?.dispose();
+            if(!confirmed)return report('Cancelled. No report requested.');
+            const stop=message=>{
+              if(activeExport!==request)return;
+              activeExport=null;
+              request.abort();
+              report(message+' No download requested. The server may still have generated the report.');
+            };
+            report('Preparing report…',reportButton('Stop waiting',()=>stop('Stopped waiting.')));
+            // Keep the existing dashboard read deadline through the response
+            // body. A partial body must never be offered as a JSON export.
+            deadline=setTimeout(()=>stop('Report timed out. Check your connection before trying again.'),12000);
+            const result=await fetchAPI(full?API.exportData:audit?API.auditEvidence:API.proofPacket,true,{
+              rawJSON:full,signal:request.signal,onResponse:value=>{response=value;},
+            });
+            if(activeExport!==request || !allowed())return;
+            if(!result){
+              const wait=response?.headers?.get('Retry-After');
+              const reference=window.ivResponseReference?.(response);
+              const reason=response?.status===429 ?
+                'Export busy. Try again '+(/^[1-9][0-9]{0,4}$/.test(wait)?'in '+wait+' seconds.':'shortly.'):
+                response?.ok?'The report was unreadable. Request a new copy.':
+                response?.status>=500?'Report service unavailable (HTTP '+response.status+'). Try again later.':
+                'Report unavailable'+(response?' (HTTP '+response.status+')':'')+'. Check your connection and access before trying again.';
+              return report(reason+' No download requested.'+(reference?' Request '+reference+'.':''));
+            }
+            if(full&&(result.data?.export_type!=='infraveil-full-customer-data-export'||!result.data.export_attestation||
+              typeof result.data.export_attestation!=='object'||Array.isArray(result.data.export_attestation)||!(result.blob instanceof Blob)))
+              return report('The server returned an invalid export. No download requested. Request a new copy.');
+            const owner=full?result.data.client_id:audit?result.client_id:result.evidence?.client_id;
+            if(owner!==window.ivWorkspace.id)
+              return report('The report could not be matched to this workspace. No download requested. Refresh to check access.');
+            const file='infraveil-'+(full?'full-data-export':audit?'audit':'proof-packet')+'-'+Date.now()+'.json';
+            const blob=full?result.blob:new Blob([JSON.stringify(result,null,2)],{type:'application/json'});
+            deliverReport(file,blob,report,allowed,full?describeExportCoverage(result.data):coverage);
+          }catch{
+            if(activeExport===request && allowed())
+              report('The report could not be prepared. Check your connection and request a new copy.');
+          }finally{
+            clearTimeout(deadline);
+            if(activeExport===request)activeExport=null;
           }
         }
-        async function exportProofPacket() {
-          try {
-            const e = await fetchAPI(API.proofPacket, !0);
-            if (!e) throw new Error("No proof packet returned.");
-            downloadJsonFile(`infraveil-proof-packet-${Date.now()}.json`, e);
-            showToast("Proof packet exported.", "success");
-          } catch (e) {
-            showToast(e.message || "Could not export proof packet.", "error");
-          }
-        }
-        async function exportFullCustomerData() {
-          try {
-            const e = await fetchAPI(API.exportData, !0, { rawJSON: true });
-            if (!e?.data || e.data.export_type !== "infraveil-full-customer-data-export"
-                || !e.data.export_attestation || typeof e.data.export_attestation !== "object"
-                || Array.isArray(e.data.export_attestation) || !(e.blob instanceof Blob))
-              throw new Error("No customer data export returned.");
-            downloadJsonFile(`infraveil-full-data-export-${Date.now()}.json`, e.blob, true);
-            showToast("Full customer data export downloaded.", "success");
-          } catch (e) {
-            showToast(e.message || "Could not export customer data.", "error");
-          }
-        }
+        function exportAuditEvidence(button){return workspaceReport('audit',button);}
+        function exportProofPacket(button){return workspaceReport('proof',button);}
+        function exportFullCustomerData(button){return workspaceReport('full',button);}
         async function runLauncherDoctor() {
+          if(!APP_STATE.demo_mode)return window.ivNorthStar ? window.ivNorthStar.reviewDoctor() : showToast("Reload to check the current server before requesting diagnostics.","error");
+          if(!window.ivWorkspace?.allowed('fleet.manage')||window.ivWorkspace.stale||window.ivWorkspace.context?.synthetic)return;
+          const n = fleetSelectionState.currentLauncherHostId;
+          const host=(window.__launcherHosts||[]).find(item=>launcherHostIdentity(item)===n);
+          if(!n||!host)return showToast('Select a server in Servers before running Doctor.','error');
+          if(!await ivConfirm('Request a new diagnostic on '+(host.name||n)+'?',{title:'Run Doctor',confirmText:'Request diagnostic'}))return;
           if (lockRequiresBilling())
             return showToast("Activate billing before running launcher doctor.", "error");
           const e = async (e = "") => {
             try {
               const t = { "Content-Type": "application/json" };
               APP_STATE.demo_mode || (t["X-Infraveil-Approval"] = e);
-              const n = fleetSelectionState.currentLauncherHostId || launcherHostIdentity((window.__launcherHosts || [])[0]) || "";
+              if(window.ivWorkspace.stale||n!==fleetSelectionState.currentLauncherHostId)throw new Error('Selected server changed. Review the target again.');
               const o = await fetch("/client/api/launcher/command", {
                   method: "POST",
                   headers: t,
@@ -458,16 +603,21 @@
                 }
               });
         }
+        let registeringWorkload = false;
         async function createAgentNode() {
-          if (!window.ivWorkspace?.allowed("deployments.write") || window.ivWorkspace.stale) return;
+          if (registeringWorkload || !window.ivWorkspace?.allowed("deployments.write") || window.ivWorkspace.stale) return;
           if (APP_STATE.demo_mode) return showToast("Use a customer workspace to add workloads.", "info");
-          const name = (await window.ivPrompt("Choose a name for Fleet overview. Placement assigns an eligible server. You can attach an application after registration.", {
+          const source = getCurrentViewId();
+          const workspace = window.APP_CONFIG?.business_name || "this workspace";
+          const name = (await window.ivPrompt("Register a workload in " + workspace + ". It will appear in Fleet overview and Workloads. Placement assigns an eligible server. Attach your application after registration.", {
             title: "Add workload", confirmText: "Review workload",
           }))?.trim();
           if (!name) return;
           if (name.length > 80 || /[\x00-\x1F\x7F]/.test(name)) return showToast("Use a workload name up to 80 characters long.", "error");
           if (window.ivWorkspace.stale || window.ivDashboardAccess?.paused) return;
           showActionPrompt("Add workload", async (e) => {
+            if (registeringWorkload || !window.ivWorkspace.allowed("deployments.write")) return;
+            registeringWorkload = true;
             try {
               let t = await fetch("/client/api/agent/create", {
                 method: "POST",
@@ -480,21 +630,70 @@
                 }),
               });
               const n = await t.json().catch(() => ({}));
-              if (!t.ok || !n.success)
-                throw new Error(n.error || "Passkey approval failed or access denied");
+              if (!t.ok || n?.success !== true || typeof n.agent_id !== "string" || !n.agent_id.trim())
+                throw new Error(n?.error || "Registration unconfirmed. Check Workloads before trying again.");
               showToast("Workload registered. Waiting for its first report.", "success");
-              await updateDashboardData();
-              if (n.agent_id && !window.ivWorkspace.stale) {
+              if (!window.ivWorkspace.stale && getCurrentViewId()===source) {
                 window.ivWorkspacePresentation?.registered(n.agent_id, name);
               }
+              try { await updateDashboardData(); }
+              catch { showToast("Registered. Refresh Workloads to see the assignment.", "info"); }
             } catch (e) {
               showToast(e.message, "error");
+            } finally {
+              registeringWorkload = false;
             }
           });
         }
         let fleetReviewPending = false;
-        function reviewFleetTargets(title, kind, ids, { danger = false, detail = "", rowName = "" } = {}) {
-          if (!ids.length || ids.some(id => typeof id !== "string" || !id.trim())) {
+        const workloadDispatching = new Set();
+        function workloadRetryAt(agent) {
+          // A later diagnostic can be the most recent command while downloads
+          // still have to wait on this server. Prefer the scoped server value.
+          if (agent && Object.hasOwn(agent, "download_retry_at")) {
+            const when = agent.download_retry_at;
+            return Number.isSafeInteger(when) && when > 0 && when <= 8640000000000 ? when * 1000 : 0;
+          }
+          const receipt = agent?.current_command_receipt || agent?.last_command_receipt;
+          if (receipt?.status !== "failed" || !["restart","update"].includes(receipt.command) ||
+              (receipt.agent_id && receipt.agent_id !== agent.agent_id) ||
+              (receipt.target_id && receipt.target_id !== agent.agent_id) ||
+              (receipt.launcher_host_id && receipt.launcher_host_id !== agent.launcher_host_id) ||
+              !Number.isSafeInteger(receipt.retry_at) || receipt.retry_at > 8640000000000) return 0;
+          return receipt.retry_at * 1000;
+        }
+        function workloadRequestAllowed(ids, command) {
+          return !window.ivWorkspace?.stale && (!window.ivDashboardAccess?.paused || command==="stop") &&
+            (!window.ivWorkspace || window.ivWorkspace.allowed("workloads.control")) &&
+            !window.ivWorkspace?.context?.synthetic && !ids.some(id => workloadDispatching.has(id));
+        }
+// Review by command identity. Do not infer the scope or consequences from translated labels.
+function launcherReview(command, count) {
+  const target=count+(count===1?' server':' servers')
+  const effects={
+    'restart':['Restart launcher on '+target,'The launcher and its managed workloads restart. Requests to their services can fail while they restart.'],
+    'stop':['Stop launcher on '+target,'The launcher stops, interrupting its managed workloads and traffic. You may need access to the host to start it again.'],
+    'restart-agents':['Restart APIs on '+target,'All assigned workloads restart, including their managed services and workers. Requests may fail briefly. The launcher stays running.'],
+    'stop-agents':['Stop APIs on '+target,'All assigned workloads stop. Their services and traffic can stay offline until restarted. The launcher stays running.'],
+    'capacity-diagnostic':['Request diagnostic on '+target,'Request a capacity report from each selected launcher. Check Capacity audit for the returned measurements.'],
+    'clear-workspace':['Clear workspace on '+target,'Stop managed apps and remove local working files and runtime logs. Traffic may be interrupted. Registration and approvals remain. Apps may start again on sync. There is no undo.'],
+    'delete-server':['Delete '+target,'Remove the selected server registration and reassign eligible workloads. Unavailable targets may interrupt service or prevent removal. Keep at least one server registered.']
+  }
+  return Object.hasOwn(effects,command)?effects[command]:null
+}
+        function reviewFleetTargets(title, kind, ids, { danger = false, detail = "", rowName = "", applicationOnly = false, applicationHost = null, serverCommand = "", reviewedWorkload = null, serverSummary = "" } = {}) {
+          const role=window.ivWorkspace;
+          const capability=kind==="server"?"fleet.manage":title.startsWith("Delete")?"deployments.write":"workloads.control";
+          const current=()=>(!window.ivDashboardAccess?.paused || title.startsWith("Stop ")) && (!role || (!role.stale && role.allowed(capability)));
+          if(!current()){
+            showToast("Your role cannot change these targets.","error");
+            return false;
+          }
+          if (kind === "workload" && ids.some(id=>workloadDispatching.has(id))) {
+            showToast("A request for this workload is still in progress.", "info");
+            return false;
+          }
+          if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => typeof id !== "string" || !id.trim())) {
             showToast(`Select at least one ${kind}.`, "error");
             return false;
           }
@@ -509,7 +708,26 @@
             record.name,
           ]));
           dialog.querySelector("#fleet-action-title").textContent = title;
-          dialog.querySelector("#fleet-action-detail").textContent = detail || `Review ${ids.length} ${kind}${ids.length === 1 ? "" : "s"} before continuing.`;
+          const verb = title.split(" ")[0];
+          const serverReview = kind==="server" && !APP_STATE.demo_mode ? launcherReview(serverCommand,ids.length) : null;
+          if(serverReview && serverSummary)serverReview[1]=serverSummary+serverReview[1];
+          const selected = new Map(records.map(record=>[record.agent_id,record]));
+          if (kind==="workload" && ids.length===1 && reviewedWorkload?.agent_id===ids[0]) selected.set(ids[0],reviewedWorkload);
+          const hostNames = new Map();
+          for(const host of (window.__launcherHosts||[]))if(host.host_id&&host.name)hostNames.set(host.host_id,host.name);
+          if(reviewedWorkload?.launcher_host_id && reviewedWorkload.host_label)hostNames.set(reviewedWorkload.launcher_host_id,reviewedWorkload.host_label);
+          for(const id of ids){
+            const row=selected.get(id);
+            if(row?.launcher_host_id&&row.host_label&&!hostNames.has(row.launcher_host_id))hostNames.set(row.launcher_host_id,row.host_label);
+          }
+          const targetHosts = new Set(ids.map(id=>selected.get(id)?.launcher_host_id));
+          const commonHost = targetHosts.size===1 && hostNames.get([...targetHosts][0]);
+          const targetSummary = ids.length+" workload"+(ids.length===1?"":"s")+(commonHost?" on "+commonHost:"")+". ";
+          const retryAt = !applicationOnly && kind==="workload" && verb==="Restart" ?
+            ids.reduce((latest,id)=>Math.max(latest,workloadRetryAt(selected.get(id))),0) : 0;
+          const waiting = retryAt > Date.now();
+          const impact = kind !== "workload" ? "" : verb === "Restart" ? targetSummary+(ids.length===1?"The whole workload restarts.":"Each workload restarts.")+" All services and gateway traffic may be interrupted." : verb === "Stop" ? "Services and traffic may remain offline until you restart the workload." : verb === "Diagnose" ? "Request a diagnostic report. Open Recent operations for this workload to check the result." : "";
+          dialog.querySelector("#fleet-action-detail").textContent = serverReview?.[1] || detail || impact || `Review ${ids.length} ${kind}${ids.length === 1 ? "" : "s"} before continuing.`;
           dialog.querySelector("#fleet-action-targets").replaceChildren(...ids.map(id => {
             const item = document.createElement("li");
             const name = rowName || names.get(id) || (kind === "workload" && Object.hasOwn(agentNames, id) && agentNames[id]);
@@ -521,12 +739,35 @@
             const identity = document.createElement("code");
             identity.className = "block font-mono-cli text-sm";
             identity.textContent = id;
-            item.append(identity);
+            const record = selected.get(id);
+            if (kind === "workload") {
+              const server = document.createElement("span");
+              const hostName = applicationOnly && applicationHost ? applicationHost.name || applicationHost.id :
+                hostNames.get(record?.launcher_host_id) || record?.launcher_host_id;
+              server.textContent = " · " + (hostName || "Server name unavailable");
+              const earliest = workloadRetryAt(record);
+              if (!applicationOnly && verb === "Restart" && earliest > Date.now()) {
+                server.textContent += " · Download retry paused. Earliest retry " + new Date(earliest).toLocaleString();
+              }
+              item.append(server);
+            }
+            const details = document.createElement("details"), summary = document.createElement("summary");
+            summary.textContent = "Show ID"; details.append(summary,identity); item.append(details);
             return item;
           }));
           const confirm = dialog.querySelector("#fleet-action-continue");
+          const sample = !!role?.context?.synthetic;
+          confirm.hidden = sample;
+          confirm.disabled = sample || waiting;
+          if (waiting) dialog.querySelector("#fleet-action-detail").textContent +=
+            " Download retry paused. Close this review and try again after " + new Date(retryAt).toLocaleString() + ".";
+          const cancel = dialog.querySelector('[value="cancel"]');
+          if (cancel) cancel.textContent = sample ? "Close preview" : "Cancel";
+          if (sample) dialog.querySelector("#fleet-action-detail").textContent =
+            "Sample review only. No changes can be sent from this preview. " + (detail || impact);
           confirm.className = (danger ? "btn-danger" : "btn-primary") + " rounded-lg";
-          confirm.textContent = APP_STATE.demo_mode ? "Confirm" : "Continue to passkey";
+          confirm.textContent = (["Stop","Restart","Delete","Diagnose","Clear"].includes(verb) ? verb : "Confirm") + " " + ids.length + " " + (applicationOnly ? "application" : kind) + (ids.length===1?"":"s") + (APP_STATE.demo_mode ? "" : " · Continue to passkey");
+          if(serverReview)confirm.textContent=serverReview[0]+" · Continue to passkey";
           const source = document.activeElement;
           // The native dialog owns Escape even when a dashboard shortcut is listening.
           dialog.onkeydown = event => { if (event.key === "Escape") event.stopPropagation(); };
@@ -536,7 +777,7 @@
           return new Promise(resolve => dialog.addEventListener("close", () => {
             fleetReviewPending = false;
             if (source?.isConnected) source.focus({ preventScroll: true });
-            resolve(dialog.returnValue === "confirm");
+            resolve(!sample && !waiting && current() && dialog.returnValue === "confirm");
           }, { once: true }));
         }
         async function runFleetTargetRequests(ids, submit) {
@@ -603,69 +844,62 @@
                 ).ok
               )
                 throw new Error("Action denied");
-              (showToast("Node details updated!", "info"),
-                updateDashboardData());
+              // The compact status refresh omits the paged workload rows.
+              // Re-read the current query, including its filters and sort order.
+              void updateDashboardData();
+              if (getCurrentViewId() !== "deployments") return;
+              const origin = document.activeElement;
+              const restore = origin?.closest?.("[data-workload-row]")?.dataset.workloadRow === e;
+              const refreshed = await hydrateFleetSurface("deployments", { force: true });
+              if (getCurrentViewId() !== "deployments" || dashboardAccess.paused) return;
+              if (restore && (document.activeElement === document.body || document.activeElement === origin)) {
+                const target = origin.isConnected ? origin : ensureFleetSurfaceToolbar("deployments")?.querySelector("input");
+                target?.focus({ preventScroll: true });
+                // A rename can move the focused row across a sorted list.
+                if (target) {
+                  const box = target.getBoundingClientRect();
+                  const visible = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+                  if (!target.contains(visible)) target.scrollIntoView({ block: "center", inline: "nearest" });
+                }
+              }
+              showToast(refreshed ? "Workload details saved." : "Workload details saved. Inventory refresh failed.", refreshed ? "info" : "error");
             } catch (e) {
               showToast(e.message, "error");
             }
           });
         }
-        async function sendNodeCommand(e, t, rowName = "") {
-          if (!(await reviewFleetTargets(`Send ${t.toUpperCase()} to workload`, "workload", [e], { danger: t === "stop", rowName }))) return;
-          if (APP_STATE.demo_mode) {
-            const n = document.querySelector(
-              `[data-agent-id="${CSS.escape(e)}"] .agent-status`,
-            );
-            return (
-              n &&
-                ("restart" === t
-                  ? ((n.innerText = "RESTARTING..."),
-                    (n.className = "agent-status text-amber-400"))
-                  : "stop" === t
-                    ? ((n.innerText = "STOPPING..."),
-                      (n.className = "agent-status text-red-400"))
-                    : "maintain" === t &&
-                      ((n.innerText = "MAINTENANCE..."),
-                      (n.className = "agent-status text-blue-400"))),
-              void fetch("/client/api/agent/command", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ agent_id: e, command: t }),
-              })
-                .then((e) => e.json())
-                .then((e) => {
-                  e.success
-                    ? (showToast(`Demo: Command ${t} dispatched!`, "info"),
-                      updateDashboardData())
-                    : showToast(e.error || "Failed", "error");
-                })
-                .catch((e) => showToast(e.message, "error"))
-            );
-          }
-          showActionPrompt(
-            `Send ${t.toUpperCase()} signal to node`,
-            async (n) => {
-              try {
-                if (
-                  !(
-                    await fetch("/client/api/agent/command", {
-                      method: "POST",
-                      headers: {
-                        "Content-Type": "application/json",
-                        "X-Infraveil-Approval": n,
-                      },
-                      body: JSON.stringify({ agent_id: e, command: t }),
-                    })
-                  ).ok
-                )
-                  throw new Error("Action denied");
-                (showToast(`Command ${t} dispatched!`, "info"),
-                  updateDashboardData());
-              } catch (e) {
-                showToast(e.message, "error");
+        async function sendNodeCommand(e, t, rowName = "", reviewContext = null) {
+          if (!(await reviewFleetTargets(t === "doctor" ? "Diagnose workload" : t === "restart" ? "Restart workload" : t === "stop" ? "Stop workload" : `Send ${t} to workload`, "workload", [e], { danger: t === "stop", rowName, reviewedWorkload:reviewContext?.workload }))) return;
+          const submit = async (approval = "") => {
+            if (reviewContext && !(await reviewContext.revalidate())) return;
+            if (!workloadRequestAllowed([e], t)) return;
+            workloadDispatching.add(e);
+            const unconfirmed = "The command outcome is unconfirmed. Check recent operations before trying again.";
+            try {
+              const headers = { "Content-Type": "application/json" };
+              if (!APP_STATE.demo_mode) headers["X-Infraveil-Approval"] = approval;
+              const response = await fetch("/client/api/agent/command", {
+                method: "POST", headers, body: JSON.stringify({agent_id:e, command:t}),
+              });
+              const data = await response.json().catch(() => null);
+              if (window.ivWorkspace?.stale) return;
+              if (!response.ok) throw new Error(data?.error || unconfirmed);
+              if (data?.success !== true || typeof data.command_id !== "string" || !data.command_id.trim()) {
+                throw new Error(unconfirmed);
               }
-            },
-          );
+              if (reviewContext?.onReceipt) reviewContext.onReceipt(data.command_id);
+              else showToast("Command requested. Check recent operations for the result.", "info");
+              try { await updateDashboardData(); }
+              catch { showToast("Command requested. Refresh recent operations to check the result.", "info"); }
+            } catch (error) {
+              showToast(error.name === "NotAllowedError" ? "Passkey approval cancelled." :
+                error instanceof TypeError ? unconfirmed : error.message || unconfirmed, "error");
+            } finally {
+              workloadDispatching.delete(e);
+            }
+          };
+          if (APP_STATE.demo_mode) return submit();
+          showActionPrompt("Request workload command", submit);
         }
         async function sendLauncherCommand(e, hostId = fleetSelectionState.currentLauncherHostId || launcherHostIdentity(window.__launcherHosts?.[0])) {
           const t = launcherHostIdentity(hostId),
@@ -677,7 +911,21 @@
               "capacity-diagnostic": "Run capacity diagnostic",
               "clear-workspace": "Clear local launcher workspace",
             };
-          if (!(await reviewFleetTargets(n[e] || e, "server", [t], { danger: ["stop", "stop-agents", "clear-workspace"].includes(e) }))) return;
+          const scope=window.getFleetScope?.();
+          const selected=scope?.kind==="launcher" && scope.id===t;
+          const current=()=>{
+            const next=window.getFleetScope?.();
+            if(selected && (next?.kind!=="launcher" || next.id!==t)){
+              showToast("The selected server changed. Review the new target before continuing.","error");
+              return false;
+            }
+            return !window.ivWorkspace?.stale && !window.ivDashboardAccess?.paused;
+          };
+          if (!(await reviewFleetTargets(n[e] || e, "server", [t], { serverCommand:e,
+            danger: ["stop", "stop-agents", "clear-workspace"].includes(e),
+            rowName:selected && scope.label!==t ? scope.label : "",
+            detail:e==="clear-workspace" ? "This stops all workloads on this server and clears the local launcher workspace." : ""
+          })) || !current()) return;
           if (APP_STATE.demo_mode) {
             const o = document.getElementById("launcher-status-text"),
               r = document.getElementById("launcher-status-dot");
@@ -727,27 +975,25 @@
           showActionPrompt(
             n[e] || `Send ${e.toUpperCase()} signal to launcher host`,
             async (o) => {
+              if(!current())return;
               try {
-                if (
-                  !(
-                    await fetch("/client/api/launcher/command", {
+                const response=await fetch("/client/api/launcher/command", {
                       method: "POST",
                       headers: {
                         "Content-Type": "application/json",
                         "X-Infraveil-Approval": o,
                       },
                       body: JSON.stringify({ command: e, launcher_host_id: t }),
-                    })
-                  ).ok
-                )
-                  throw new Error("Action denied");
+                    });
+                const ticket=await readLauncherResult(response,e);
+                if(!ticket.count){showToast("No assigned workloads on this server.","info");await updateDashboardData();return;}
                 (showToast(
                   "capacity-diagnostic" === e
-                    ? `Capacity audit started for ${capacityAuditHostName((window.__launcherHosts || []).find((e) => launcherHostIdentity(e) === launcherHostIdentity(t)) || { name: "selected server" })}. Open Capacity Audit for the full report.`
-                    : `${n[e] || e} dispatched`,
+                    ? `Capacity audit requested for ${capacityAuditHostName((window.__launcherHosts || []).find((e) => launcherHostIdentity(e) === launcherHostIdentity(t)) || { name: "selected server" })}. The report will arrive separately.`
+                    : `${n[e] || e} queued.`,
                   "info",
                 ),
-                  markLauncherCommandPending([t], e),
+                  ticket.launcherReceipt && markLauncherCommandPending([t], e, ticket.launcherReceipt),
                   "capacity-diagnostic" === e && setTimeout(() => switchView("capacity-audit"), 250),
                   updateDashboardData());
               } catch (e) {

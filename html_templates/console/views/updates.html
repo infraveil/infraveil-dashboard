@@ -5,12 +5,12 @@
         <button type="button" data-ns-release="runtime" aria-controls="ns-release-runtime" aria-pressed="true">Runtime updates</button>
         <button type="button" data-ns-release="history" aria-controls="ns-release-history" aria-pressed="false">History</button>
       </div>
-      <button type="button" id="ns-open-approvals" class="ns-btn" hidden onclick="switchView('trust-receipts')"><i data-lucide="shield-check"></i>Open approvals</button>
+      <button type="button" id="ns-open-approvals" class="ns-btn" hidden onclick="window.ivNorthStar ? ivNorthStar.openOperations('review') : switchView('trust-receipts')"><i data-lucide="shield-check"></i>Open approvals</button>
     </div>
     <div id="ns-release-apps" class="ns-stack" hidden>
       <section id="ns-release-pending" class="ns-panel" hidden>
         <header class="ns-head"><h3 class="ns-title">Requested changes <span id="ns-release-count" class="ns-count">—</span></h3>
-        <button type="button" class="ns-link" onclick="switchView('trust-receipts')">Review changes <i data-lucide="arrow-right"></i></button></header>
+        <button type="button" class="ns-link" onclick="window.ivNorthStar ? ivNorthStar.openOperations('review') : switchView('trust-receipts')">Review changes <i data-lucide="arrow-right"></i></button></header>
         <div id="ns-release-request-list" class="ns-scroll" tabindex="0" role="region" aria-label="Latest requested changes"></div>
       </section>
       <section class="ns-panel">
@@ -121,7 +121,7 @@
             </div>
     </div>
     <section id="ns-release-history" class="ns-panel" hidden>
-      <header class="ns-head"><h3>Release history</h3></header>
+      <header class="ns-head"><h3>Runtime release history</h3><button class="ns-small" type="button" onclick="window.ivNorthStar ? ivNorthStar.openOperations('identities') : (switchView('trust-receipts'),document.querySelector('#view-trust-receipts [data-iv-local-key=evidence]')?.click())">Inspect release evidence</button></header>
       <div id="upd-changelog"></div>
     </section>
   </section>

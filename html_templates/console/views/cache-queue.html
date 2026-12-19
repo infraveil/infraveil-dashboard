@@ -1,10 +1,15 @@
 <section id="view-cache-queue" class="view-section hidden ns-workspace" aria-label="Cache and queue">
   <section id="cache-queue-grid" class="ns-panel ns-cache">
     <header class="ns-head">
-      <div><h2>Local package cache</h2><p>Inspect recovery copies and reports waiting to reach the control plane.</p></div>
-      <button type="button" class="ns-btn" onclick="runLauncherDoctor()" data-capability="fleet.manage"><i data-lucide="activity"></i>Run diagnostics</button>
+      <div><h2>Local package cache</h2><p>Inspect local recovery packages and the delivery of runtime reports.</p></div>
+      {% if not app_config.workspace_context.synthetic %}<button type="button" class="ns-btn" onclick="runLauncherDoctor()" data-capability="fleet.manage"><i data-lucide="activity"></i>Run diagnostics</button>{% endif %}
     </header>
-    <div id="cache-queue-summary" class="ns-strip"></div>
+<div class="cache-primer" aria-label="How to read cache and queue">
+  <section><h3>Recovery copies</h3><p>Local application packages retained by the agent. Inspect a workload to see whether a verified recovery or rollback copy is available.</p></section>
+  <section><h3>Queued reports</h3><p>Runtime reports waiting to reach Infraveil. A growing queue can indicate a connection or delivery problem.</p></section>
+  <section><h3>Dropped reports</h3><p>Reports lost when the local queue reached its limit. Delivery recovering does not restore those missing observations.</p></section>
+</div>
+<p class="cache-primer-note">These are the agents’ latest reports. Cache presence alone does not confirm a usable rollback. Local package copies do not back up application data.</p>    <div id="cache-queue-summary" class="ns-strip"></div>
     <div class="ns-tools">
       <label>Workloads<select id="cache-queue-filter" onchange="renderCacheQueue(window.__latestStatusPayload || {})" class="ink-input">
 <option value="all">All workloads</option>
@@ -12,21 +17,40 @@
 <option value="cached">Cached only</option>
 <option value="missing">No cache reported</option>
 </select></label>
-      <label>Queue warning threshold<input id="cache-queue-threshold" type="number" min="0" value="1" onchange="renderCacheQueue(window.__latestStatusPayload || {})" class="ink-input" placeholder="Queue warning threshold" /></label>
+      <label>Queue pressure starts at<input id="cache-queue-threshold" aria-describedby="cache-pressure-help" type="number" min="0" value="1" onchange="renderCacheQueue(window.__latestStatusPayload || {})" class="ink-input" placeholder="Queue warning threshold" /></label>
       <label>Order<select id="cache-queue-sort" onchange="renderCacheQueue(window.__latestStatusPayload || {})" class="ink-input">
 <option value="pressure">Sort by pressure</option>
 <option value="name">Sort by name</option>
 <option value="versions">Sort by versions</option>
 </select></label>
     </div>
-    <div class="ns-frame ns-scroll" tabindex="0" role="region" aria-label="Workload cache"><div class="ns-row-head" aria-hidden="true"><span>Workload</span><span>Recovery copy</span><span>Versions</span><span>Queued reports</span><span>Dropped</span><span>Details</span></div><div id="cache-queue-agent-list" class="ns-rows"><p class="ns-empty" role="status">Loading workload cache…</p></div></div>
-    <div class="ns-foot"><div class="ns-actions">
-      <button type="button" class="ns-link" onclick="switchView('runtime-evidence')">Runtime controls <i data-lucide="arrow-right"></i></button>
-      <button type="button" class="ns-link" onclick="switchView('console')">Agent logs <i data-lucide="arrow-right"></i></button>
-      <button type="button" class="ns-link" onclick="exportAuditEvidence()">Export audit</button>
+<p id="cache-pressure-help" class="cache-primer-note">Queue pressure shows workloads at or above this number of queued reports, or with any dropped reports.</p>    <div class="ns-frame ns-scroll" tabindex="0" role="region" aria-label="Workload cache"><div class="ns-row-head" aria-hidden="true"><span>Workload</span><span>Recovery copy</span><span>Versions</span><span>Queued reports</span><span>Dropped</span><span>Details</span></div><div id="cache-queue-agent-list" class="ns-rows"><p class="ns-empty" role="status">Loading workload cache…</p></div></div>
+<div class="ns-foot cache-tools">
+  <div class="cache-links" role="group" aria-label="Cache and queue troubleshooting">
+    <button type="button" onclick="switchView('runtime-evidence')">
+      <i data-lucide="server" aria-hidden="true"></i>
+      <span><strong>View server reports</strong><small>Check server status and agent reports.</small></span>
+    </button>
+    <button type="button" onclick="switchView('console')">
+      <i data-lucide="terminal" aria-hidden="true"></i>
+      <span><strong>Open agent logs</strong><small>Look for cache or delivery errors.</small></span>
+    </button>
+    <button type="button" onclick="exportAuditEvidence(this)">
+      <i data-lucide="download" aria-hidden="true"></i>
+      <span><strong>Export workspace audit</strong><small>Get a JSON snapshot and recent actions.</small></span>
+    </button>
+  </div>
+  <p data-report-status role="status"></p>
+  <details class="ns-danger-tools" data-capability="fleet.manage">
+    <summary><i data-lucide="wrench" aria-hidden="true"></i>Server maintenance<i data-lucide="chevron-down" aria-hidden="true"></i></summary>
+    <div class="cache-maintenance">
+      <div>
+        <h3 id="cache-clear-title">Clear local workspace</h3>
+        <p id="cache-clear-target" class="iv-caption" role="status">Choose a server in Servers to review this action.</p>
+        <p id="cache-clear-impact">Stops all managed workloads on the server and removes local working files and runtime logs. This cannot be undone.</p>
+      </div>
+      <button type="button" id="cache-clear-workspace" aria-describedby="cache-clear-title cache-clear-target cache-clear-impact" disabled class="btn-danger"><i data-lucide="trash-2" aria-hidden="true"></i>Review cleanup</button>
     </div>
-    <details class="ns-danger-tools" data-capability="fleet.manage"><summary>Maintenance</summary>
-      <button type="button" onclick="sendLauncherCommand('clear-workspace')" class="btn-danger">Clear local workspace</button>
-    </details></div>
-  </section>
+  </details>
+</div>  </section>
 </section>

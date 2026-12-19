@@ -1,4 +1,8 @@
 /* Protected Workloads inherits the approved dashboard tokens and typography. */
+.ns-demo-banner #connected-live-boundary[hidden], .ns-demo-banner #connected-vm-boundary[hidden] {display:none!important}
+.iv-northstar #dashboard-page-scroll .iv-evaluation .ns-protection-entry {display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding-top:var(--ns-inset);color:var(--text-muted);border-top:1px solid var(--panel-border)}
+.iv-evaluation .ns-protection-entry span {flex:1 1 250px;min-width:0;line-height:1.45}
+.iv-northstar #dashboard-page-scroll .iv-evaluation .ns-protection-entry .iv-button {white-space:normal;min-height:44px}
 .iv-protected { max-width: 1440px; margin: 0 auto; color: var(--text-main); }
 .iv-protected [hidden] { display: none !important; }
 .iv-protected h2 { margin: 4px 0 8px; font-size: clamp(24px,2.8vw,32px); line-height: 1.2; }
@@ -7,9 +11,34 @@
 .iv-protected p { line-height: 1.55; margin: 0; }
 .iv-protected .pw-muted { color: var(--text-muted); font-size: 13px; }
 .iv-protected .pw-eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--text-muted); }
-.pw-header,.pw-actions,.pw-section-heading,.pw-detail-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.pw-actions,.pw-section-heading,.pw-detail-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .pw-actions { justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
-.pw-header { align-items: flex-start; margin-bottom: 20px; }
+.iv-protected .pw-controls .pw-actions {align-items:stretch}
+/* The dashboard owns vertical scrolling. An overflow:auto wrapper on narrow
+   screens would pin the simulation label to a non-scrolling ancestor. */
+.iv-northstar #dashboard-page-scroll #view-protected-workloads {overflow:clip visible}
+.iv-protected .pw-sim-context {position:sticky;top:0;z-index:1;padding:8px 0;font-size:14px;background:var(--panel-bg);color:var(--text-muted)}
+.iv-protected .pw-sim-context strong {color:var(--text-main)}
+.iv-protected .pw-sim-context:has(#pw-context-detail[hidden]) {display:none}
+.iv-protected #pw-confirm-apply:disabled {pointer-events:none}
+.iv-northstar #dashboard-page-scroll .iv-protected .pw-sim-context {top:-28px}
+@media(max-width:680px){
+  .iv-northstar #dashboard-page-scroll .iv-protected .pw-sim-context {top:-18px}
+}
+.iv-protected :is(button,select,summary,[tabindex]) {scroll-margin-block-start:64px}
+#dashboard-page-scroll:has(#demo-expiry-warning:not([hidden])) .pw-sim-context {position:static}
+.iv-protected .pw-resources {align-items:center}
+.iv-protected .pw-resources :is(dt,dd) {margin:0;padding:0}
+.iv-protected #pw-attention {font:inherit;color:inherit}
+.iv-protected #pw-attention:enabled {color:var(--ns-action);text-decoration:underline}
+.iv-protected #pw-result {padding:12px 16px;margin:8px;border-radius:6px}
+.iv-protected #pw-result:focus {outline:2px solid var(--ns-action);outline-offset:0}
+.iv-protected #pw-confirm {overflow-wrap:anywhere;max-height:calc(100dvh - 32px);overflow:auto}
+@media(max-width:780px) {
+  .iv-protected .pw-summary > div > span {min-height:3em}
+  .iv-protected .pw-controls .pw-actions {display:grid;grid-template-columns:minmax(0,1fr);width:100%}
+}
+.iv-protected .pw-toolbar {margin:8px 0 16px}
 .pw-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; border: 1px solid var(--panel-border); border-radius: 8px; background: var(--panel-bg); color: var(--text-main); padding: 10px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .pw-button:hover:not(:disabled) { border-color: var(--accent); background: var(--hover-bg,var(--panel-bg)); }
 .pw-button:disabled { opacity: .5; cursor: not-allowed; }

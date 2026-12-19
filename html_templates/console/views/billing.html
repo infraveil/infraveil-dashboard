@@ -61,13 +61,13 @@
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div
-                class="acrylic-panel p-6 rounded-2xl flex flex-col justify-between h-40 min-w-0"
+                class="acrylic-panel p-6 rounded-2xl flex flex-col justify-between min-h-40 min-w-0"
               >
                 <div
                   class="text-[10px] uppercase tracking-widest font-bold"
                   style="color: var(--text-subtle)"
                 >
-                  Current Period Activity
+                  Gateway requests · Last 5 minutes
                 </div>
                 <div>
                   <div
@@ -75,10 +75,10 @@
                     class="text-3xl font-mono-cli"
                     style="color: var(--text-main)"
                   >
-                    0
+                    Unavailable
                   </div>
-                  <div class="text-xs mt-1" style="color: var(--text-muted)">
-                    Requests observed, not capped
+                  <div id="billing-request-window" class="text-xs mt-1" style="color: var(--text-muted)">
+                    {% if 'workspace.read' in app_config.workspace_context.capabilities %}All workloads · Unmetered · Awaiting reports{% else %}Your role does not include operational metrics.{% endif %}
                   </div>
                 </div>
               </div>
@@ -97,7 +97,7 @@
                     class="text-2xl md:text-3xl font-mono-cli break-words leading-tight"
                     style="color: var(--text-main)"
                   >
-                    Loading...
+                    {% if app_config.workspace_context.demo %}{{ 'Teams sample' if app_config.workspace_context.experience == 'teams' else 'Normal sample' if app_config.workspace_context.synthetic else 'Connected evaluation' }}{% else %}{{ 'Teams' if app_config.workspace_context.experience == 'teams' else 'Normal' }}{% endif %}
                   </div>
                   <div
                     id="billing-plan-meta"
@@ -119,13 +119,13 @@
                 </div>
                 <div class="flex items-center gap-3">
                   <div
-                    id="billing-status-icon-wrap"
-                    class="p-2 rounded bg-emerald-500/10 border border-emerald-500/20"
+                    id="billing-status-icon-wrap" hidden
+                    class="p-2 rounded"
                   >
                     <i
                       id="billing-status-icon"
-                      data-lucide="shield-check"
-                      class="w-6 h-6 text-emerald-500"
+                      data-lucide="clock"
+                      class="w-6 h-6"
                     ></i>
                   </div>
                   <div>
@@ -134,14 +134,14 @@
                       class="text-sm font-bold"
                       style="color: var(--text-main)"
                     >
-                      Account Secured
+                      Checking workspace status…
                     </div>
                     <div
                       id="billing-workspace-meta"
                       class="text-xs"
                       style="color: var(--text-muted)"
                     >
-                      Passkey protected
+                      Awaiting account details
                     </div>
                   </div>
                 </div>
@@ -234,46 +234,47 @@
                   class="text-[10px] uppercase tracking-widest font-bold mb-5"
                   style="color: var(--text-subtle)"
                 >
-                  Usage Breakdown
+                  Workspace activity
+                  <p class="teams-muted" id="billing-usage-window">{% if 'workspace.read' in app_config.workspace_context.capabilities %}Awaiting operational reports.{% else %}Your role does not include operational metrics.{% endif %}</p>
                 </div>
                 <div class="space-y-4">
                   <div class="flex items-center justify-between text-sm">
                     <span style="color: var(--text-muted)"
-                      >Network requests</span
+                      >Gateway requests · 5 min</span
                     ><span
                       id="billing-usage-network"
                       class="font-mono-cli text-white"
-                      >0</span
+                      >Unavailable</span
                     >
                   </div>
                   <div class="flex items-center justify-between text-sm">
                     <span style="color: var(--text-muted)"
-                      >Console log entries</span
+                      >Registered servers</span
                     ><span
-                      id="billing-usage-console"
+                      id="billing-usage-servers"
                       class="font-mono-cli text-white"
-                      >0</span
+                      >Unavailable</span
                     >
                   </div>
                   <div class="flex items-center justify-between text-sm">
-                    <span style="color: var(--text-muted)">Security events</span
+                    <span style="color: var(--text-muted)">Security events · 5 min</span
                     ><span
                       id="billing-usage-security"
                       class="font-mono-cli text-white"
-                      >0</span
+                      >Unavailable</span
                     >
                   </div>
                   <div class="flex items-center justify-between text-sm">
-                    <span style="color: var(--text-muted)">Active nodes</span
+                    <span style="color: var(--text-muted)">Connected workloads</span
                     ><span
                       id="billing-usage-nodes"
                       class="font-mono-cli text-white"
-                      >0</span
+                      >Unavailable</span
                     >
                   </div>
                 </div>
               </div>
-              <div class="acrylic-panel p-6 rounded-2xl">
+              <div class="acrylic-panel p-6 rounded-2xl payment-paths" {% if app_config.workspace_context.demo %}hidden{% endif %}>
                 <div
                   class="text-[10px] uppercase tracking-widest font-bold mb-5"
                   style="color: var(--text-subtle)"
@@ -286,7 +287,7 @@
                   >
                     <div class="text-sm font-semibold text-white">Card</div>
                     <div class="text-xs mt-1" style="color: var(--text-muted)">
-                      Review the workspace subscription quote below before card Checkout.
+                      The owner can review a quote before checkout when purchases are available.
                     </div>
                   </div>
                   <div
@@ -324,15 +325,14 @@
                     Scale Capacity
                   </div>
                   <h3 class="text-lg text-white mt-2">
-                    Buy more launcher and API capacity
+                    Server and workload capacity
                   </h3>
                   <p
                     class="text-sm mt-2 max-w-2xl"
                     style="color: var(--text-muted)"
                   >
-                    Launcher and API scale are tracked here so billing stays
-                    transparent. Provisioning still happens in the actual
-                    launcher and API surfaces, not from the billing page.
+                    <span data-capability="workspace.read">Manage inventory in Servers and Workloads.</span>
+                    {% if app_config.workspace_context.demo %}These are demo limits. No purchases or charges apply.{% else %}The workspace owner can review paid capacity under Plan &amp; billing.{% endif %}
                   </p>
                 </div>
                 <div class="grid sm:grid-cols-1 gap-3 min-w-0">
@@ -349,20 +349,20 @@
                   class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-4"
                 >
                   <div class="text-xs" style="color: var(--text-muted)">
-                    Launcher Capacity
+                    Servers
                   </div>
                   <div
                     id="billing-launcher-capacity"
                     class="text-2xl font-mono-cli text-white mt-1"
                   >
-                    0 / 2 capacity
+                    Awaiting capacity
                   </div>
                   <div
                     id="billing-launcher-capacity-meta"
                     class="text-xs mt-2"
                     style="color: var(--text-muted)"
                   >
-                    Additional launcher hosts are recurring $19/month capacity.
+                    Awaiting this workspace’s server allowance.
                   </div>
                   <button
                     onclick="openCapacityPurchase('launcher')"
@@ -375,21 +375,20 @@
                   class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-4"
                 >
                   <div class="text-xs" style="color: var(--text-muted)">
-                    API Capacity
+                    Workloads
                   </div>
                   <div
                     id="billing-api-capacity"
                     class="text-2xl font-mono-cli text-white mt-1"
                   >
-                    0 / 5 capacity
+                    Awaiting capacity
                   </div>
                   <div
                     id="billing-api-capacity-meta"
                     class="text-xs mt-2"
                     style="color: var(--text-muted)"
                   >
-                    Additional API backends are recurring $9/month capacity
-                    beyond the 5 included APIs.
+                    Awaiting this workspace’s workload allowance.
                   </div>
                   <button
                     onclick="openCapacityPurchase('api')"
@@ -400,114 +399,7 @@
                 </div>
               </div>
             </div>
-            <div id="billing-diagnostics-panel" class="acrylic-panel rounded-2xl p-6">
-              <div class="flex flex-col gap-5">
-                <div>
-                  <div
-                    class="text-[10px] uppercase tracking-widest font-bold"
-                    style="color: var(--text-subtle)"
-                  >
-                    Billing Diagnostics
-                  </div>
-                  <h3 class="text-lg text-white mt-2">
-                    What the workspace is actually connected to
-                  </h3>
-                  <p
-                    class="text-sm mt-2 max-w-3xl"
-                    style="color: var(--text-muted)"
-                  >
-                    This shows the exact Stripe catalog state the current
-                    workspace can see. If a product is missing here, the app
-                    cannot bill against it with the active Stripe keys.
-                  </p>
-                </div>
-                <div
-                  class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4"
-                >
-                  <div
-                    class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-4"
-                  >
-                    <div class="text-xs" style="color: var(--text-muted)">
-                      Professional
-                    </div>
-                    <div
-                      id="billing-diag-professional-state"
-                      class="text-lg font-mono-cli text-white mt-1"
-                    >
-                      Checking…
-                    </div>
-                    <div
-                      id="billing-diag-professional-meta"
-                      class="text-xs mt-2"
-                      style="color: var(--text-muted)"
-                    >
-                      Catalog status
-                    </div>
-                  </div>
-                  <div
-                    class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-4"
-                  >
-                    <div class="text-xs" style="color: var(--text-muted)">
-                      Launcher Add-On
-                    </div>
-                    <div
-                      id="billing-diag-launcher-state"
-                      class="text-lg font-mono-cli text-white mt-1"
-                    >
-                      Checking…
-                    </div>
-                    <div
-                      id="billing-diag-launcher-meta"
-                      class="text-xs mt-2"
-                      style="color: var(--text-muted)"
-                    >
-                      Catalog status
-                    </div>
-                  </div>
-                  <div
-                    class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-4"
-                  >
-                    <div class="text-xs" style="color: var(--text-muted)">
-                      API Add-On
-                    </div>
-                    <div
-                      id="billing-diag-api-state"
-                      class="text-lg font-mono-cli text-white mt-1"
-                    >
-                      Checking…
-                    </div>
-                    <div
-                      id="billing-diag-api-meta"
-                      class="text-xs mt-2"
-                      style="color: var(--text-muted)"
-                    >
-                      Catalog status
-                    </div>
-                  </div>
-                  <div
-                    class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-4"
-                  >
-                    <div class="text-xs" style="color: var(--text-muted)">
-                      Billing Portal
-                    </div>
-                    <div
-                      id="billing-diag-portal-state"
-                      class="text-lg font-mono-cli text-white mt-1"
-                    >
-                      Checking…
-                    </div>
-                    <div
-                      id="billing-diag-portal-meta"
-                      class="text-xs mt-2"
-                      style="color: var(--text-muted)"
-                    >
-                      Access status
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-  <section id="teams-billing" class="teams-card" data-capability="billing.read"><div class="teams-row"><div><h3>Workspace subscription</h3><p id="teams-billing-summary" class="teams-muted">Normal stays $99. Teams is $249 with 3 operators, then $25 per additional operator monthly.</p></div><button id="teams-billing-portal" class="teams-button">Manage invoices and payment</button></div><p id="teams-billing-message" role="status" aria-live="polite"></p>
+  <section id="teams-billing" class="teams-card" data-capability="billing.read"><div class="teams-row"><div><h3>Workspace subscription</h3><p id="teams-billing-summary" class="teams-muted">{% if app_config.workspace_context.demo %}No subscription or payment. Checkout and invoice management are unavailable in a demo.{% else %}Normal costs $99 per month. Teams costs $249 per month with three operators, plus $25 per additional operator each month.{% endif %}</p></div><button id="teams-billing-portal" class="teams-button" {% if app_config.workspace_context.demo %}hidden disabled{% endif %}>Manage invoices and payment</button></div><p id="teams-billing-message" role="status" aria-live="polite"></p>
     <section id="billing-offer-panel" class="teams-notice" hidden aria-labelledby="billing-offer-title">
       <h4 id="billing-offer-title">Normal trial and first-payment refund</h4>
       <p id="billing-offer-copy" class="teams-muted"></p>
@@ -517,12 +409,12 @@
     </section>
     <div id="teams-pending-billing" class="teams-notice" hidden><p id="teams-pending-billing-copy"></p><div class="teams-actions" data-capability="billing.purchase" data-live-only="true"><button id="teams-billing-resume" class="teams-button">Resume this change</button><button id="teams-billing-cancel-checkout" class="teams-button">Cancel unfinished Checkout</button></div></div>
     <form id="teams-capacity-form" class="teams-form" data-capability="billing.purchase" data-live-only="true"><div class="teams-grid">
-      <label>Workspace experience<select name="experience"><option value="standard">Normal Â· $99/month</option><option value="teams">Teams Â· $249/month</option></select></label>
+      <label>Workspace experience<select name="experience"><option value="standard">Normal · $99/month</option><option value="teams">Teams · $249/month</option></select></label>
       <label>Total operator capacity<input type="number" name="operators" min="1" max="1000" step="1" value="3" required></label>
-      <label>Additional servers Â· $19/month each<input type="number" name="extra_servers" min="0" max="1000" step="1" value="0" required></label>
-      <label>Additional workloads Â· $9/month each<input type="number" name="extra_workloads" min="0" max="1000" step="1" value="0" required></label>
-      <label>Protected Workloads Â· $39/month<select name="protected_workloads"><option value="false">Not included</option><option value="true">Four protected workloads Â· own hosting required</option></select></label>
-      <p id="teams-protected-billing-note" class="teams-muted">Checking add-on availability…</p>
+      <label>Additional servers · $19/month each<input type="number" name="extra_servers" min="0" max="1000" step="1" value="0" required></label>
+      <label>Additional workloads · $9/month each<input type="number" name="extra_workloads" min="0" max="1000" step="1" value="0" required></label>
+      <label id="teams-protected-option" hidden>Additional protected capacity<select name="protected_workloads" disabled><option value="false">Four included · no extra charge</option><option value="true">Four more · $39/month</option></select></label>
+      <p id="teams-protected-billing-note" class="teams-muted">Normal and Teams each include four protected workloads. Your server must support KVM.</p>
       </div><p class="teams-muted">Both plans include two servers and five workloads. A quote is not a purchase. Invitations never increase your bill. Downgrading to Normal requires resolving all other memberships and invitations first.</p><button type="submit" class="teams-button">Review price and timing</button></form>
     <div id="teams-quote" class="teams-notice" hidden><p id="teams-quote-copy"></p><div id="teams-quote-consent" class="teams-list" hidden></div><div class="teams-actions"><button id="teams-quote-confirm" class="teams-button primary">Approve this change with a passkey</button><button id="teams-quote-cancel" class="teams-button">Cancel quote</button></div></div>
   </section>

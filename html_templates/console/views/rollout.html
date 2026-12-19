@@ -4,11 +4,8 @@
           >
             <header class="ns-spread">
               <span>Choose default placement or assign apps to specific servers.</span>
-              <div class="ns-actions">
-                <button type="button" onclick="savePlacementPolicy()" class="ns-btn">Save defaults</button>
-                <button type="button" onclick="saveRolloutPlan()" class="btn-primary">Save placement</button>
-              </div>
             </header>
+            <p id="placement-sample-note" hidden>Sample data. Try reordering apps and review your draft here. Placement changes and maintenance require a connected or private workspace.</p>
 <section class="desk-panel" id="order-board"><header><h2>Startup sequence</h2><button type="button" id="order-load" class="btn-secondary">Load current sequence</button></header>
 <label>Sequence <select id="order-lane"><option value="launcher_order">Servers</option><option value="api_order">Workloads</option></select></label>
 <ol id="order-steps" aria-label="Startup order"></ol><p id="order-state" role="status">Load the saved order to adjust startup positions and delays.</p>
@@ -62,84 +59,36 @@
                   >
                     Test Placement
                   </div>
-                  <div class="text-sm mt-1" style="color: var(--text-muted)">
-                    Create temporary starter APIs to see how placement behaves
-                    across hosts.
+                </div>
+{% if (app_config|default({})).demo_mode|default(false) %}
+                <p class="text-sm">Test stacks require a private workspace. This demo can show existing assignments only.</p>
+{% else %}
+                <p class="text-sm" id="power-stack-help">Register servers and starter APIs in this workspace. Each uses a slot until you remove it. Placement can assign the APIs to any eligible server. New servers need to connect before they can run an app.</p>
+                <div class="grid gap-4" id="power-stack-form">
+                  <div class="grid gap-4 sm:grid-cols-2">
+                    <label>New servers<input required type="number" id="power-stack-host-count" min="1" max="15" value="1" class="ink-input w-full"></label>
+                    <label>Starter APIs<input required type="number" id="power-stack-count" min="1" max="15" value="3" class="ink-input w-full"></label>
                   </div>
-                </div>
-                <div class="grid grid-cols-3 gap-3">
-                  <label class="block"
-                    ><div
-                      class="text-[10px] uppercase tracking-widest mb-2"
-                      style="color: var(--text-subtle)"
-                    >
-                      Hosts
-                    </div>
-                    <input
-                      type="number"
-                      id="power-stack-host-count"
-                      min="1"
-                      max="15"
-                      value="2"
-                      class="ink-input w-full rounded-lg px-3 py-2 text-sm font-mono-cli"
-                  /></label>
-                  <label class="block"
-                    ><div
-                      class="text-[10px] uppercase tracking-widest mb-2"
-                      style="color: var(--text-subtle)"
-                    >
-                      APIs
-                    </div>
-                    <input
-                      type="number"
-                      id="power-stack-count"
-                      min="1"
-                      max="15"
-                      value="3"
-                      class="ink-input w-full rounded-lg px-3 py-2 text-sm font-mono-cli"
-                  /></label>
-                  <label class="block min-w-0"
-                    ><div
-                      class="text-[10px] uppercase tracking-widest mb-2"
-                      style="color: var(--text-subtle)"
-                    >
-                      Prefix
-                    </div>
-                    <input
-                      id="power-stack-prefix"
-                      value="stack"
-                      class="ink-input w-full min-w-0 rounded-lg px-3 py-2 text-sm font-mono-cli"
-                      placeholder="stack prefix"
-                  /></label>
-                </div>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <label>Name prefix<input required maxlength="24" id="power-stack-prefix" value="stack" class="ink-input w-full"></label>
 {% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('stack-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
-                  <select
-                    id="power-stack-placement-mode"
-                    class="ink-input w-full rounded-lg px-3 py-2 text-sm"
-                  >
+                  <label>Placement mode<select id="power-stack-placement-mode" class="ink-input w-full">
                     <option value="spread">Balance across hosts</option>
                     <option value="binpack">Fill one host first</option>
                     <option value="region-first">Prefer region first</option>
-                  </select>
-                  <input
-                    id="power-stack-region"
-                    placeholder="region"
-                    class="ink-input w-full rounded-lg px-3 py-2 text-sm"
-                  />
-                  <input
-                    id="power-stack-labels"
-                    placeholder="labels"
-                    class="ink-input w-full rounded-lg px-3 py-2 text-sm"
-                  />
+                  </select></label>
+                  <label>Preferred region (optional)<input id="power-stack-region" placeholder="Any region" class="ink-input w-full"></label>
+                  <label>Required labels (optional)<input id="power-stack-labels" placeholder="Separate labels with commas" class="ink-input w-full"></label>
+                  <button type="button" id="power-stack-submit" data-capability="fleet.manage" data-live-only="true"
+                    aria-describedby="power-stack-help" onclick="launchPowerStack()" class="btn-primary rounded-lg">
+                    Register test stack
+                  </button>
+                  <p id="power-stack-feedback" role="status" class="text-sm" hidden></p>
+                  <div id="power-stack-links" hidden>
+                    <button type="button" class="ns-link" data-stack-inventory="launcher">Find servers</button>
+                    <button type="button" class="ns-link" data-stack-inventory="deployments">Find workloads</button>
+                  </div>
                 </div>
-                <button
-                  onclick="launchPowerStack()"
-                  class="btn-primary w-full py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest flex justify-center items-center gap-2"
-                >
-                  <i data-lucide="layers-3" class="w-4 h-4"></i> Launch Test
-                  Stack
-                </button>
+{% endif %}
               </div>
             </div>
             </details>
@@ -209,6 +158,7 @@
                       </div>
                       <input
                         id="placement-max-apis"
+                        required
                         type="number"
                         min="1"
                         max="1000"
@@ -232,12 +182,16 @@
                       </option>
                     </select></label
                   >
+                  <p id="placement-policy-state" role="status"></p>
+                  <button type="button" onclick="savePlacementPolicy()" class="ns-btn">Save defaults for new apps</button>
                   <button
                     onclick="rebalancePlacement()"
-                    class="btn-primary w-full py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
+                    class="btn-secondary w-full"
                   >
-                    Apply Defaults Now
+                    Apply saved defaults to all apps
                   </button>
+                  <p class="text-sm">Applying defaults can change assignments across the entire workspace. It does not move files or confirm the previous process stopped.</p>
+                  <div id="placement-result" role="status" hidden></div>
                 </div>
               </div>
               <div id="rollout-step-2" hidden class="p-8 space-y-6 border-t border-white/10 rollout-step-content">
@@ -256,9 +210,6 @@
                     <button onclick="clearPlacementPlan()" class="btn-secondary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">
                       Reset Placement
                     </button>
-                    <button onclick="saveRolloutPlan()" class="btn-primary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">
-                      Save Server Priority
-                    </button>
                   </div>
                 </div>
                 <div>
@@ -274,13 +225,17 @@
                     App assignment
                   </div>
                   <div class="text-sm mt-1" style="color: var(--text-muted)">
-                    Only use this when a specific API must run on a specific
-                    server or start in a specific order.
+                    Assign an app to a specific server. Edit startup order and delays in Startup sequence above.
                   </div>
                 </div>
                 <div>
                   <div id="rollout-api-list" class="space-y-3"></div>
                 </div>
+              </div>
+              <div class="ns-actions">
+                <span id="assignment-status" role="status">Order and delays show saved values. Change them in Startup sequence.</span>
+                <button type="button" id="discard-assignments" onclick="discardAssignmentDraft()" class="btn-secondary" hidden>Discard assignment edits</button>
+                <button type="button" onclick="saveRolloutPlan()" class="btn-primary" disabled>Save server settings and assignments</button>
               </div>
             </div>
             <div
@@ -322,12 +277,12 @@
                     <div
                       class="flex items-center justify-between rounded-xl border border-white/10 bg-black/20 px-4 py-3"
                     >
-                      <span class="text-sm text-white"
+                      <span id="placement-enable-failover-label" class="text-sm text-white"
                         >Automatic backup recovery (unavailable)</span
                       >
                       <label class="toggle-switch toggle-switch-sm"
                         ><input
-                          id="placement-enable-failover"
+                          id="placement-enable-failover" aria-labelledby="placement-enable-failover-label"
                           type="checkbox"
                           disabled aria-describedby="placement-failover-note" /><span class="toggle-track"></span
                       ></label>
@@ -335,12 +290,12 @@
                     <div
                       class="flex items-center justify-between rounded-xl border border-white/10 bg-black/20 px-4 py-3"
                     >
-                      <span class="text-sm text-white"
+                      <span id="placement-auto-failover-label" class="text-sm text-white"
                         >Move APIs after lost contact (unavailable)</span
                       >
                       <label class="toggle-switch toggle-switch-sm"
                         ><input
-                          id="placement-auto-failover"
+                          id="placement-auto-failover" aria-labelledby="placement-auto-failover-label"
                           type="checkbox"
                           disabled aria-describedby="placement-failover-note" /><span class="toggle-track"></span
                       ></label>
@@ -348,12 +303,12 @@
                     <div
                       class="flex items-center justify-between rounded-xl border border-white/10 bg-black/20 px-4 py-3"
                     >
-                      <span class="text-sm text-white"
+                      <span id="placement-rebalance-recovery-label" class="text-sm text-white"
                         >Move APIs back automatically (unavailable)</span
                       >
                       <label class="toggle-switch toggle-switch-sm"
                         ><input
-                          id="placement-rebalance-recovery"
+                          id="placement-rebalance-recovery" aria-labelledby="placement-rebalance-recovery-label"
                           type="checkbox"
                           disabled aria-describedby="placement-failover-note" /><span class="toggle-track"></span
                       ></label>

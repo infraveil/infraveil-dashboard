@@ -1,81 +1,427 @@
+// The dashboard already owns transport, role checks, scope and polling. Only
+// consume reads accepted by its stream coordinator, never a raw fetch response.
+;(function pipelineOverview(){
+  const by=id=>document.getElementById(id)
+  const root=by('pipeline-observations')
+  if(!root || !document.body?.classList.contains('iv-signed'))return
+  const view='pipeline-logs'
+  const feed=by('pipeline-log-feed')
+  const stack=by('pipeline-log-stack-filter'), agent=by('pipeline-log-agent-filter')
+  const policy=by('pipeline-log-decision-filter'), search=by('pipeline-log-search'), status=by('pl-status')
+  const modes={agent:'Workloads',stack:'Stacks',route:'Routes',event:'Events'}
+  const count=value=>Number.isSafeInteger(value)&&value>=0
+  const num=value=>count(value)?value.toLocaleString():'—'
+  const tally=(n,s)=>num(n)+' '+s+(n===1?'':'s')
+  const set=(id,value)=>{if(by(id).textContent!==value)by(id).textContent=value}
+  const paint=(id,html)=>{
+    const node=by(id)
+    if(!node.firstChild)delete node.dataset.liveIdentity
+    window.ivLiveContent(node,html,id)
+  }
+  const name=id=>Object.hasOwn(agentNames,id)&&agentNames[id]||id||'Unknown workload'
+  const scope=()=>window.getFleetScopeLabel?.()||'Entire fleet'
+  const allowed=()=>getCurrentViewId()===view && window.ivWorkspace?.canView(view) &&
+    !window.ivDashboardAccess?.paused && !window.ivWorkspace.stale && !window.ivWorkspace.checkingAccess
+  const numberStatus=row=>{
+    const value=Number(row.http_status)
+    return Number.isInteger(value)&&value>=100&&value<=599?value:0
+  }
+  const normalize=value=>{
+    const key=String(value||'').toLowerCase().replace(/[_ -]/g,'')
+    return ['allow','block','ratelimit','deceive'].includes(key)?key:'unknown'
+  }
+  const decision=row=>normalize(row.final_decision||row.decision)
+  const blanks=()=>({allow:0,block:0,ratelimit:0,deceive:0,unknown:0})
+  const labels={allow:'Allowed',block:'Blocked',ratelimit:'Rate limited',deceive:'Decoy',unknown:'Unclassified'}
+  const pageSize=8
+  let source=null,mode='',page=1,drill=null,showMore=false,sequence=0,groups=[],priorKeys=new Map()
+  let lastFilter='',chartRows=[]
+  // Preserve a still-present target across polling and reorder operations.
+  function patchRows(id,markup,fallback){
+    const list=by(id),active=list.contains(document.activeElement)?document.activeElement:null
+    window.ivStableLogRows(list,markup)
+    if(active&&document.activeElement!==active&&document.activeElement===document.body)
+      (active.isConnected?active:by(fallback)).focus({preventScroll:true})
+  }
+  function range(summary){
+    const start=summary?.window_start,end=summary?.as_of
+    const date=stamp=>new Date(stamp*1000)
+    if(![start,end].every(stamp=>Number.isFinite(stamp)&&Number.isFinite(date(stamp).getTime()))||end<start)
+      return 'Receipt time unavailable'
+    const clock=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true,timeZoneName:'short'})
+    return clock.formatRange(date(start),date(end))+' · Current minute partial'
+  }
+  function outcomeCounts(pipeline){
+    if(!pipeline?.available||!count(pipeline.requests)||!pipeline.outcomes)return null
+    const result=blanks()
+    for(const [key,value] of Object.entries(pipeline.outcomes)){
+      if(!count(value))return null
+      result[normalize(key)]+=value
+    }
+    return Object.values(result).reduce((a,b)=>a+b,0)===pipeline.requests?result:null
+  }
+  function showOutcomes(summary){
+    const current=summary?.available===true
+    const pipeline=current&&summary.pipeline, outcomes=outcomeCounts(pipeline)
+    const buckets=current&&Array.isArray(summary.buckets)?summary.buckets:[]
+    set('pl-window',(source?.synthetic?'Sample · ':'')+scope()+(buckets.length?' · Received '+range(summary):''))
+    const metric=(label,value)=>'<div><dt>'+label+'</dt><dd>'+num(value)+'</dd></div>'
+    const empty=!current?'Policy totals are unavailable for this scope.':
+      !buckets.length?'No workloads selected.':
+      pipeline?.available?'The reported policy counts do not reconcile.':'No pipeline executions reported in this window.'
+    paint('pl-outcomes',outcomes?'<dl>'+metric('Pipeline requests',pipeline.requests)+
+      Object.entries(labels).map(([key,label])=>metric(label,outcomes[key])).join('')+'</dl>':
+      '<p>'+empty+'</p>')
+    by('pl-gateway').hidden=!buckets.length
+    if(!buckets.length)return
+    const coverage=num(summary.reported_minutes)+' of '+num(buckets.length)+' gateway minutes reported'
+    const keys=['allowed','blocked','limited','decoy','unknown']
+    const totals=keys.map(key=>buckets.every(b=>count(b[key]))?buckets.reduce((n,b)=>n+b[key],0):null)
+    const valid=totals.every(count)&&totals.reduce((a,b)=>a+b,0)===summary.requests
+    const describe=valid&&summary.requests>0?Object.values(labels).map((s,i)=>s+' '+num(totals[i])).join(' · '):''
+    const gateway=summary.requests>0?'Gateway · '+tally(summary.requests,'request'):'No gateway request totals reported'
+    paint('pl-gateway','<span><strong>'+gateway+'</strong>'+(describe?' · '+describe:'')+'</span>'+
+      '<span>'+coverage+(summary.reported_minutes<buckets.length?' · Missing minutes are unknown':'')+'</span>')
+  }
+  function showRanks(summary){
+    const stacks=(summary?.available&&summary.scope_dimension==='all'&&summary.pipeline?.available&&summary.pipeline.stacks||[])
+      .filter(r=>r?.id&&count(r.requests))
+    const workloads=(summary?.available&&summary.busiest_workloads||[]).filter(r=>r?.agent_id&&count(r.events))
+    const length=Math.max(stacks.length,workloads.length), limit=showMore?length:3
+    by('pl-ranks').hidden=!length
+    by('pl-stacks').parentElement.hidden=!stacks.length
+    by('pl-workloads').parentElement.hidden=!workloads.length
+    set('pl-security-total',tally(summary?.events,'event')+' across '+tally(summary?.affected_workloads,'workload')+' · Select a workload for its pipeline view.')
+    paint('pl-stacks',stacks.slice(0,limit).map(s=>'<div class="pl-rank"><code>'+escapeHtml(s.id)+'</code><b>'+num(s.requests)+'</b></div>').join(''))
+    patchRows('pl-workloads',workloads.slice(0,limit).map(r=>target(r.agent_id,num(r.events))).join(''),'pl-detail-title')
+    by('pl-more').hidden=length<=3
+    by('pl-more').setAttribute('aria-expanded',String(showMore))
+    set('pl-more',showMore?'Show fewer':'Show up to '+num(length)+' per list')
+  }
+  function target(id,badge){
+    return '<button type="button" class="pl-rank" data-iv-row-key="'+escapeHtml(id)+'" data-pl-target="'+escapeHtml(id)+'"><span>'+
+      escapeHtml(name(id))+'</span><span>'+badge+' <i aria-hidden="true"></i></span></button>'
+  }
+  function updateSources(){
+    if(!source?.scope_required)return
+    const current=window.ivFleetSurfaceReadState(view)
+    const inventory=current==='current'?fleetSurfaceViewState(view).payloads.agents:null
+    const info=inventory?.page,items=inventory?.items||[]
+    const active=by('pl-targets').contains(document.activeElement)
+    if(!inventory){
+      by('pl-targets').replaceChildren()
+      set('pl-source-count',current==='unavailable'?'Inventory unavailable. Try another search.':'Looking up workloads…')
+    }else{
+      // Reuse the scoped inventory page that the dashboard already authorized.
+      patchRows('pl-targets',items.map(a=>target(a.agent_id,'View events')).join(''),'pl-find')
+      const start=(info.number-1)*info.size
+      set('pl-source-count',items.length?num(start+1)+'–'+num(start+items.length)+' of '+tally(info.total_items,'workload'):'No matching workloads.')
+    }
+    if(active&&document.activeElement===document.body)by('pl-find').focus({preventScroll:true})
+    by('pl-source-prev').disabled=!info?.has_previous
+    by('pl-source-next').disabled=!info?.has_next
+  }
+  function receive(payload){
+    source=payload
+    showOutcomes(source.overview)
+    showRanks(source.overview)
+    const {retention,window:batch}=source
+    const partial=!!(retention?.malformed_rows||retention?.read_failures)
+    const notice=[
+      partial?'Partial results. Some retained records could not be read.':'',
+      batch?.has_more?'Filters cover the latest '+num(batch.returned)+' of '+num(batch.available)+' rows in this read.':''
+    ].filter(Boolean).join(' ')
+    set('pl-coverage',notice)
+    by('pl-coverage').dataset.partial=String(partial)
+    by('pl-coverage').hidden=!notice
+    by('pl-jump').hidden=false
+    set('pl-jump',source.scope_required?'Choose workload for events':'View events')
+    by('pl-scope').hidden=!source.scope_required
+    by('pl-content').hidden=!!source.scope_required
+    if(source.scope_required){
+      set('pipeline-retained-range',scope()+' · '+tally(source.fleet_size,'workload')+' in workspace')
+      updateSources()
+    }
+  }
+  function readState(kind,failed){
+    if(kind==='inventory')updateSources()
+    if(kind==='telemetry'&&failed&&!source)
+      paint('pl-outcomes','<p>Policy decisions and retained events are unavailable.</p>')
+  }
+  function options(select,values,label,format){
+    const selected=select.value
+    // A disappearing option must not silently broaden an investigation.
+    if(selected&&!values.includes(selected))values.push(selected)
+    const options=[[label,''],...values.map(key=>[format(key),key])]
+    if(select.options.length===options.length&&options.every(([title,key],i)=>
+      select.options[i].value===key&&select.options[i].text===title))return
+    if(select===document.activeElement)return
+    select.replaceChildren(...options.map(([title,key])=>new Option(title,key,false,key===selected)))
+  }
+  function matches(rows){
+    const distinct=key=>Array.from(new Set(rows.map(r=>r[key]).filter(Boolean))).sort()
+    options(stack,distinct('stack_name'),'All stacks',key=>key)
+    options(agent,distinct('agent_id'),'All workloads',name)
+    const term=search.value.toLowerCase().trim()
+    const filter=JSON.stringify([term,stack.value,agent.value,policy.value,status.value])
+    if(filter!==lastFilter){lastFilter=filter;page=1}
+    by('pl-reset').hidden=!(term||stack.value||agent.value||policy.value||status.value)
+    return rows.filter(row=>(!stack.value||stack.value===row.stack_name)&&(!agent.value||agent.value===row.agent_id)&&
+      (!policy.value||policy.value===decision(row))&&(!status.value||Number(status.value)===Math.floor(numberStatus(row)/100))&&
+      (!term||JSON.stringify(row).toLowerCase().includes(term)))
+  }
+  function dimension(row,kind){
+    if(kind==='agent')return row.agent_id||''
+    if(kind==='stack')return row.stack_name||''
+    return JSON.stringify([row.method||'',String(row.path||'').split(/[?#]/,1)[0]])
+  }
+  function caption(key,kind){
+    if(kind==='agent')return name(key)
+    if(kind==='stack')return key||'Unreported stack'
+    const [method,path]=JSON.parse(key)
+    return [method,path||'Unreported path'].filter(Boolean).join(' ')
+  }
+  function stats(rows,identified=rows.every(row=>row.request_id&&row.agent_id)){
+    const unique=new Map()
+    // A request can produce one row per stack. Only merge the same identifier
+    // within a workload. Unidentified records are kept as separate rows.
+    if(identified)for(const row of rows)unique.set(JSON.stringify([row.agent_id,row.request_id]),row)
+    const counts=blanks(),requests=identified?[...unique.values()]:rows
+    let errors=0,reported=0,peak=null
+    for(const row of requests){
+      counts[decision(row)]++
+      const code=numberStatus(row)
+      if(code)reported++
+      if(code>=500)errors++
+    }
+    for(const row of rows){
+      const risk=row.risk_score??row.stack_risk_score
+      if(Number.isFinite(risk))peak=peak===null?risk:Math.max(risk,peak)
+    }
+    return {...counts,errors,reported,peak,identified,total:requests.length}
+  }
+  function groupRows(rows,identified){
+    const entries=new Map(),keys=new Map()
+    for(const row of rows){
+      const key=dimension(row,mode)
+      if(!entries.has(key))entries.set(key,[])
+      entries.get(key).push(row)
+    }
+    const items=Array.from(entries,([key,items])=>{
+      const identity=JSON.stringify([mode,key])
+      const id=priorKeys.get(identity)||'pl-group-'+(++sequence)
+      keys.set(identity,id)
+      return {key,id,label:caption(key,mode),...stats(items,identified)}
+    })
+    priorKeys=keys
+    return items.sort((a,b)=>b.errors-a.errors||
+      (b.block+b.ratelimit+b.deceive)-(a.block+a.ratelimit+a.deceive)||b.total-a.total||a.label.localeCompare(b.label))
+  }
+  function showGroups(rows,summary){
+    groups=groupRows(rows,summary.identified)
+    const pages=Math.max(1,Math.ceil(groups.length/pageSize))
+    const focused=document.activeElement
+    const selected=by('pl-group-rows').contains(focused)?focused:null
+    const position=selected?groups.findIndex(g=>g.id===selected.id):-1
+    if(position!==-1)page=Math.floor(position/pageSize)+1
+    page=Math.min(Math.max(1,page),pages)
+    const first=(page-1)*pageSize,visible=groups.slice(first,first+pageSize)
+    const headings=[modes[mode],summary.identified?'Requests':'Rows','Allowed','Blocked','Limited','Decoy','HTTP 5xx']
+    paint('pl-head',headings.map(head=>'<span>'+head+'</span>').join('')+'<i></i>')
+    const cell=(value,index,signal='')=>'<span class="'+(signal&&value?signal:'')+'"><small>'+headings[index]+'</small>'+num(value)+'</span>'
+    const markup=visible.map(g=>{
+      const notes=[]
+      if(g.unknown)notes.push(num(g.unknown)+' unclassified')
+      if(g.reported!==g.total)notes.push(num(g.reported)+' HTTP statuses')
+      const units=g.identified?'requests':'rows'
+      const description=[g.label,num(g.total)+' '+units,num(g.allow)+' allowed',num(g.block)+' blocked',
+        num(g.ratelimit)+' rate limited',num(g.deceive)+' decoy',g.reported?num(g.errors)+' HTTP 5xx':'HTTP status unavailable',...notes]
+      return '<button class="pl-grid" type="button" id="'+g.id+'" aria-label="Inspect '+escapeHtml(description.join(' · '))+'">'+
+        '<span><strong>'+escapeHtml(g.label)+'</strong>'+(notes.length?'<span class="micro">'+notes.join(' · ')+'</span>':'')+'</span>'+
+        cell(g.total,1)+cell(g.allow,2)+cell(g.block,3,'amber')+cell(g.ratelimit,4,'amber')+cell(g.deceive,5,'amber')+
+        cell(g.reported?g.errors:null,6,'red')+'<i aria-hidden="true"></i></button>'
+    }).join('')
+    const before=selected?.getBoundingClientRect().top
+    patchRows('pl-group-rows',markup,'pl-results')
+    if(selected?.isConnected&&document.activeElement===selected)
+      by('dashboard-page-scroll').scrollTop+=selected.getBoundingClientRect().top-before
+    set('pl-page',num(first+1)+'–'+num(first+visible.length)+' of '+num(groups.length)+' '+modes[mode].toLowerCase()+' · HTTP 5xx first')
+    by('pl-prev').disabled=page===1
+    by('pl-next').disabled=page===pages
+    by('pl-prev').hidden=by('pl-next').hidden=pages===1
+  }
+  function showStats(rows,summary,limit,events){
+    const details=[
+      '<strong>'+tally(summary.total,summary.identified?'request':'row')+'</strong>',
+      num(rows.length)+' of '+num(_pipelineLogs.length)+' loaded '+(_pipelineLogs.length===1?'row':'rows'),
+      tally(new Set(rows.map(r=>r.stack_name).filter(Boolean)).size,'stack'),
+      num(summary.block)+' blocked',
+      summary.reported?'<span class="'+(summary.errors?'red':'')+'">'+num(summary.errors)+' HTTP 5xx of '+num(summary.reported)+' '+(summary.reported===1?'status':'statuses')+'</span>':'HTTP statuses unavailable'
+    ]
+    if(summary.unknown)details.push(num(summary.unknown)+' unclassified')
+    if(summary.peak!==null)details.push('Peak risk '+summary.peak.toLocaleString())
+    if(events&&rows.length>limit)details.push('Showing latest '+num(limit))
+    paint('pipeline-log-stats',rows.length?details.map(s=>'<span>'+s+'</span>').join(''):
+      _pipelineLogs.length?'No matches in '+tally(_pipelineLogs.length,'loaded row'):'' )
+    by('pl-errors').hidden=!(summary.errors||status.value==='5')
+    by('pl-errors').setAttribute('aria-pressed',String(status.value==='5'))
+    set('pl-retention',summary.identified?'Counts use one request per workload and request ID across the matching rows.':'Request IDs are incomplete. Counts use rows.')
+  }
+  function render(scroll){
+    if(!source||source.logs!==_pipelineLogs){reset();return}
+    if(source.scope_required){
+      feed.replaceChildren()
+      by('pl-group-rows').replaceChildren()
+      return
+    }
+    const result=matches(_pipelineLogs)
+    // A quiet stream can grow busy. Group it unless an operator already
+    // chose a view or began inspecting individual records.
+    if(!mode&&_pipelineLogs.length>12)
+      mode=feed.contains(document.activeElement)||feed.scrollTop||expandedPipelineLogIds.size?'event':'agent'
+    const active=mode||'event',events=active==='event'||!!drill
+    const rows=drill?result.filter(row=>dimension(row,drill.mode)===drill.key):result
+    const limit=getLogLimitValue('pipeline-log-limit',500),summary=stats(rows)
+    for(const item of root.querySelectorAll('[data-pl-mode]'))
+      item.setAttribute('aria-pressed',String(item.dataset.plMode===(events?'event':active)))
+    by('pl-drill').hidden=!drill
+    by('pl-limit').hidden=!events
+    if(drill){
+      by('pl-back').querySelector('span').textContent='Back to '+modes[drill.mode].toLowerCase()
+      set('pl-selected',caption(drill.key,drill.mode))
+    }
+    by('pl-groups').hidden=events||!rows.length
+    feed.hidden=!events||!rows.length
+    by('pl-empty').hidden=!!rows.length
+    retainedTraceRange('pipeline-retained-range',rows,'Matching events',scope())
+    showStats(rows,summary,limit,events)
+    chartRows=rows
+    if(by('pl-charts').open)window.renderPipelineVisualizations?.(rows)
+    if(!rows.length){
+      set('pl-empty',_pipelineLogs.length?'No retained events match this selection.':'No retained events were returned for this scope.')
+      feed.replaceChildren()
+      by('pl-group-rows').replaceChildren()
+    }else if(events){
+      renderPipelineEventRows(feed,rows,limit,scroll)
+    }else{
+      feed.replaceChildren()
+      showGroups(rows,summary)
+    }
+  }
+  function clearSelection(){
+    mode='';page=1;drill=null;status.value=''
+  }
+  function reset(){
+    clearSelection()
+    source=null;groups=[];priorKeys.clear();showMore=false;lastFilter='';chartRows=[]
+    by('pl-content').hidden=by('pl-scope').hidden=by('pl-gateway').hidden=by('pl-ranks').hidden=true
+    by('pl-jump').hidden=by('pl-coverage').hidden=true
+    set('pl-coverage','')
+    for(const id of ['pl-workloads','pl-targets','pl-group-rows','pipeline-log-feed','pipeline-log-stats'])
+      by(id).replaceChildren()
+    for(const id of ['pl-stacks','pl-gateway'])paint(id,'')
+    set('pl-selected','')
+    set('pipeline-retained-range','')
+    set('pl-window','')
+    paint('pl-outcomes','<p>Loading policy decisions…</p>')
+    for(const chart of root.querySelectorAll('.iv-chart-stage'))chart.replaceChildren()
+  }
+  function focusResult(target){
+    const node=target||by('pl-results')
+    node.focus({preventScroll:true})
+    node.scrollIntoView({block:'nearest',behavior:'instant'})
+  }
+  by('pl-modes').addEventListener('click',event=>{
+    const button=event.target.closest('[data-pl-mode]')
+    if(!button||!allowed())return
+    mode=button.dataset.plMode;page=1;drill=null;renderPipelineLogs()
+  })
+  by('pl-group-rows').addEventListener('click',event=>{
+    const id=event.target.closest('button')?.id,group=groups.find(item=>item.id===id)
+    if(!group||!allowed())return
+    drill={mode,key:group.key,id}
+    renderPipelineLogs()
+    feed.scrollTop=0
+    focusResult(by('pl-back'))
+  })
+  by('pl-back').onclick=()=>{
+    if(!drill||!allowed())return
+    const {id}=drill
+    drill=null;renderPipelineLogs();focusResult(by(id))
+  }
+  by('pl-reset').onclick=()=>{
+    stack.value=agent.value=policy.value=search.value=status.value=''
+    page=1;renderPipelineLogs();search.focus()
+  }
+  by('pl-errors').onclick=()=>{
+    status.value=status.value==='5'?'':'5'
+    renderPipelineLogs()
+    if(by('pl-errors').hidden)status.focus()
+  }
+  by('pl-jump').onclick=()=>{
+    const target=by(source?.scope_required?'pl-find':'pl-detail-title')
+    target.focus({preventScroll:true})
+    target.scrollIntoView({block:'start',behavior:'instant'})
+  }
+  for(const [id,delta] of [['prev',-1],['next',1]]){
+    by('pl-'+id).onclick=()=>{
+      page+=delta;renderPipelineLogs()
+      focusResult(by('pl-group-rows').firstElementChild)
+    }
+    by('pl-source-'+id).onclick=()=>{
+      if(!allowed()||!source?.scope_required)return
+      ivMoveFleetInventoryPage(view,delta);updateSources()
+    }
+  }
+  by('pl-find').oninput=event=>{
+    if(!allowed()||!source?.scope_required)return
+    ivQueueFleetInventoryQuery(view,event.target.value)
+    updateSources()
+  }
+  root.addEventListener('click',event=>{
+    const target=event.target.closest('[data-pl-target]')
+    if(!target||!allowed())return
+    const id=target.dataset.plTarget
+    if(target.closest('#pl-targets')&&!window.ivFleetSurfacePayload(view)?.agents.some(a=>a.agent_id===id))return
+    inspectRuntimeWorkload(id,view)
+  })
+  by('pl-more').onclick=()=>{showMore=!showMore;showRanks(source?.overview)}
+  by('pl-charts').addEventListener('toggle',event=>{
+    if(event.currentTarget.open&&allowed())window.renderPipelineVisualizations?.(chartRows)
+  })
+  for(const event of ['iv:fleet-scope-change','infraveil:workspace-stale','infraveil:preview-role-changing','infraveil:session-expired'])
+    window.addEventListener(event,reset)
+  window.ivPipelineOverview=Object.freeze({receive,render,reset,clearSelection,readState})
+})()
         async function fetchPipelineLogs() {
           const generation = window.__ivFleetScopeGeneration || 0,
             view = getCurrentViewId(),
-            payload = await fetchAPI(`${API.pipelineLogs}${window.ivMacroAgentQuery?.("pipeline-logs") || ""}`, true);
-          if (generation !== (window.__ivFleetScopeGeneration || 0) || view !== getCurrentViewId()) return false;
+            endpoint = `${API.pipelineLogs}${window.ivMacroAgentQuery?.("pipeline-logs") || ""}`,
+            read = view==="pipeline-logs" ? beginStreamRead(view,endpoint) : null,
+            payload = await (read ? read.promise : fetchAPI(endpoint,true));
+          if (generation !== (window.__ivFleetScopeGeneration || 0) || view !== getCurrentViewId() || (read&&!read.current())) return false;
           if (!Array.isArray(payload?.logs)) {
             setTelemetryReadState("pipeline-logs", true);
             return false;
           }
           _pipelineLogs = payload.logs;
+          window.ivPipelineOverview?.receive(payload);
+          if (!window.ivPipelineOverview) showLogCoverage("pipeline-logs", payload);
           setTelemetryReadState("pipeline-logs", false);
           renderPipelineLogs();
           return true;
         }
         function clearPipelineAnalytics() {
-          APP_STATE.demo_mode
-            ? clearPipelineAnalyticsDirect()
-            : showActionPrompt("Clear pipeline analytics", async (e) => {
-                clearPipelineAnalyticsDirect(e);
-              });
-        }
-        async function clearPipelineAnalyticsDirect(e = "") {
-          const t = document.getElementById("pipeline-log-feed"),
-            n = document.getElementById("pipeline-log-stats"),
-            o = document.getElementById("pipeline-analytics-status");
-          (t &&
-            (t.innerHTML =
-              '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Clearing pipeline analytics...</div>'),
-            n && (n.innerHTML = ""),
-            o && (o.innerHTML = "Clearing request-derived analytics..."));
-          try {
-            const n = { "Content-Type": "application/json" };
-            !APP_STATE.demo_mode && e && (n["X-Infraveil-Approval"] = e);
-            if (
-              !(
-                await fetch(API.pipelineLogsClear, {
-                  method: "POST",
-                  headers: n,
-                  body: JSON.stringify({}),
-                })
-              ).ok
-            )
-              throw new Error("Failed to clear pipeline analytics");
-            ((_pipelineLogs = []),
-              (_securityInsights = _securityInsights
-                ? {
-                    ..._securityInsights,
-                    summary: {
-                      ...(_securityInsights.summary || {}),
-                      network_events: 0,
-                      top_routes: [],
-                      top_methods: [],
-                      top_countries: [],
-                      hot_ips: [],
-                      custom_signals: [],
-                      custom_dimensions: [],
-                      fingerprints: [],
-                      pattern_detections: [],
-                      risk_distribution: [],
-                      decision_distribution: [],
-                      stack_activity: [],
-                    },
-                  }
-                : null),
-              renderLearningInsights(),
-              renderPipelineLogs(),
-              t &&
-                (t.innerHTML = `<div class="p-4 text-center text-xs" style="color: var(--text-subtle)"><i data-lucide="check-circle" class="w-6 h-6 mx-auto mb-2 text-emerald-500"></i>${APP_STATE.demo_mode ? "Demo: Pipeline analytics cleared." : "Pipeline analytics cleared."}</div>`),
-              lucide.createIcons());
-          } catch (e) {
-            (t &&
-              (t.innerHTML =
-                '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Pipeline analytics clear failed.</div>'),
-              showToast(
-                e.message || "Failed to clear pipeline analytics",
-                "error",
-              ));
-          }
+          return clearLogView("pipeline-logs", API.pipelineLogsClear, "Clear workspace analytics?",
+            "Clear retained pipeline analytics for all workloads? Gateway request records will be kept.",
+            {}, () => {
+              _pipelineLogs = [];
+              expandedPipelineLogIds.clear();
+              document.getElementById("pipeline-log-feed").replaceChildren();
+              document.getElementById("pipeline-log-stats").replaceChildren();
+              window.ivPipelineOverview?.reset();
+              document.getElementById("pipeline-retained-range")?.replaceChildren();
+            });
         }
         function togglePipelineLogDetails(e) {
           const t = document.getElementById(`pipeline-log-detail-${e}`),
@@ -88,6 +434,7 @@
               : (t.classList.add("hidden"),
                 expandedPipelineLogIds.delete(e),
                 n && (n.style.transform = "rotate(0deg)")));
+          syncLogDisclosure(t);
         }
         function formatPipelineLogTime(e) {
           const t = String(e || "").trim();
@@ -101,31 +448,135 @@
                 second: "2-digit",
               });
         }
+        // Allocate opaque IDs from the previous read. A hash can collide and
+        // identical events can occur more than once in a single timestamp.
+        let logRowSequence = 0;
+        const logIdentities = new Map();
+        function identifyLogRows(feed, entries, identity) {
+          const before = logIdentities.get(feed), current = new Map();
+          for (const entry of entries) {
+            const key = JSON.stringify(identity(entry));
+            if (!current.has(key)) current.set(key, []);
+            const ids = current.get(key);
+            entry.rowKey = before?.get(key)?.[ids.length] || `${feed}-${++logRowSequence}`;
+            ids.push(entry.rowKey);
+          }
+          logIdentities.set(feed, current);
+        }
+        const logClock = new Intl.DateTimeFormat(undefined, {
+          month:"short", day:"numeric", year:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit", timeZoneName:"short",
+        });
+        function logTime(value) {
+          const date = new Date(value);
+          if (!value || !Number.isFinite(date.getTime())) return "Time unknown";
+          return `<time datetime="${date.toISOString()}" title="${date.toISOString()}">${escapeHtml(logClock.format(date))}</time>`;
+        }
+        const logDay=new Intl.DateTimeFormat(undefined,{
+          weekday:"long",month:"short",day:"numeric",year:"numeric",timeZoneName:"short",
+        });
+        function markLogDays(feed){
+          // Group the actual displayed order, after filtering and pagination.
+          // Keep the disclosure and its details in their original DOM slots so
+          // crossing midnight never changes a row key or replaces a focused node.
+          let previous="";
+          for(const row of feed.children){
+            const stamp=row.querySelector("time[datetime]")?.dateTime;
+            const at=stamp && new Date(stamp);
+            const day=at && Number.isFinite(at.getTime()) ?
+              [at.getFullYear(),at.getMonth(),at.getDate(),at.getTimezoneOffset()].join("/") : "";
+            const old=row.querySelector(".iv-log-day");
+            if(day && day!==previous){
+              const heading=old||document.createElement("h4");
+              const label=logDay.format(at);
+              if(!old){
+                heading.className="iv-log-day";
+                row.append(heading);
+              }
+              if(heading.textContent!==label)heading.textContent=label;
+            }else old?.remove();
+            previous=day;
+          }
+        }
+        function showLogCoverage(view, payload) {
+          const root = document.getElementById("view-" + view);
+          if (!root) return;
+          let notice = root.querySelector("[data-log-coverage]");
+          const retention = payload?.retention || {};
+          const messages = [];
+          if (retention.malformed_rows || retention.read_failures)
+            messages.push("Partial results. Some retained records could not be read.");
+          if (payload?.window?.has_more)
+            messages.push(`Filters apply to the latest ${payload.window.returned} of ${payload.window.available} retained records.`);
+          if (!messages.length) { notice?.remove(); return; }
+          if (!notice) {
+            notice = document.createElement("p");
+            notice.className = "iv-telemetry-scope-note";
+            notice.dataset.logCoverage = "";
+            notice.setAttribute("role", "status");
+            root.prepend(notice);
+          }
+          const text = messages.join(" ");
+          if (notice.textContent !== text) notice.textContent = text;
+        }
+        document.addEventListener("keydown", event => {
+          const trigger = event.target.closest?.('.operator-log-row [role="button"][aria-controls]');
+          if (!trigger || (event.key !== "Enter" && event.key !== " ")) return;
+          event.preventDefault();
+          if (!event.repeat) trigger.click();
+        });
+        function syncLogDisclosure(detail) {
+          detail?.previousElementSibling?.setAttribute("aria-expanded", String(!detail.classList.contains("hidden")));
+        }
+        const feedAnchorPositions=new WeakMap();
         function captureFeedScroll(e) {
           if (!e) return null;
-          const t = e.getBoundingClientRect(),
-            n = Array.from(e.children).find(
-              (e) => e.id && e.getBoundingClientRect().bottom > t.top,
-            );
+          const t = e.getBoundingClientRect();
+          const visible=row=>{
+            if(!row?.id || row.parentElement!==e)return false;
+            const rect=row.getBoundingClientRect();
+            return rect.bottom>t.top && rect.top<t.bottom;
+          };
+          // An identical event can be inserted ahead of the inspected line.
+          // Its occurrence key is not a useful anchor for that inspection.
+          const focused=e.contains(document.activeElement)?document.activeElement:null;
+          const selected=focused?.closest?.(".operator-log-row");
+          const inspected=visible(selected) ? selected :
+            Array.from(e.querySelectorAll('[aria-expanded="true"][aria-controls]'),
+              node=>node.closest(".operator-log-row")).find(visible);
+          const n=inspected||Array.from(e.children).find(visible);
+          const line=n?.querySelector('[role="button"][aria-controls]')||n;
+          const previous=feedAnchorPositions.get(e);
+          const offset=line ? line.getBoundingClientRect().top-t.top : null;
+          // Some browsers round scrollTop to whole CSS pixels, while line
+          // heights are fractional. Retain the original offset across inserts
+          // unless the operator scrolled, resized or selected another row.
+          const same=previous && previous.row===n && previous.top===e.scrollTop &&
+            previous.width===e.clientWidth && Math.abs(previous.offset-offset)<1;
           return {
+            focused,
             top: e.scrollTop,
             left: e.scrollLeft,
-            pinnedToTop: e.scrollTop <= 2,
+            pinnedToTop: e.scrollTop <= 2 && !focused && !inspected,
             anchorId: n?.id || "",
-            anchorOffset: n ? n.getBoundingClientRect().top - t.top : null,
+            anchorOffset: same ? previous.offset : offset,
           };
         }
         function restoreFeedScroll(e, t) {
           if (!(e && t)) return;
+          feedAnchorPositions.delete(e);
+          if (t.focused && e.contains(t.focused) && document.activeElement===document.body)
+            t.focused.focus({preventScroll:true});
           if (t.pinnedToTop) {
             e.scrollTop = 0;
             e.scrollLeft = t.left;
             return;
           }
           const n = t.anchorId ? document.getElementById(t.anchorId) : null;
-          if (n && null !== t.anchorOffset) {
+          if (n && e.contains(n) && null !== t.anchorOffset) {
             const o = e.getBoundingClientRect();
-            e.scrollTop += n.getBoundingClientRect().top - o.top - t.anchorOffset;
+            const line=n.querySelector('[role="button"][aria-controls]')||n;
+            e.scrollTop += line.getBoundingClientRect().top - o.top - t.anchorOffset;
+            feedAnchorPositions.set(e,{row:n,top:e.scrollTop,width:e.clientWidth,offset:t.anchorOffset});
           } else e.scrollTop = t.top;
           e.scrollLeft = t.left;
         }
@@ -140,6 +591,7 @@
               .trim();
           if (!(e && t && n && o && r)) return;
           const pipelineScroll = captureFeedScroll(e);
+          if (window.ivPipelineOverview) return window.ivPipelineOverview.render(pipelineScroll);
           const a = Array.from(
               new Set(
                 (_pipelineLogs || []).map((e) => e.stack_name).filter(Boolean),
@@ -167,6 +619,7 @@
               const n = t.final_decision || t.decision || t.stack_decision || "unknown";
               return ((e[n] = (e[n] || 0) + 1), e);
             }, {});
+          retainedTraceRange("pipeline-retained-range",d,"Matching retained stages",c?agentNames[c]||c:undefined);
           if (
             ((t.innerHTML = [
               _renderMetricCard(
@@ -205,11 +658,14 @@
               restoreFeedScroll(e, pipelineScroll),
               void lucide.createIcons()
             );
+          renderPipelineEventRows(e,d,pipelineLimit,pipelineScroll);
+        }
+        function renderPipelineEventRows(e,d,pipelineLimit,pipelineScroll) {
+          identifyLogRows("pipeline-log", _pipelineLogs, row=>[row.request_id,row.agent_id,row.time,row.path,row.stack_name,row.phase]);
           const pipelineRows = document.createDocumentFragment();
           (
             d.slice(0, pipelineLimit).forEach((t, n) => {
-              const o =
-                  `pipeline-log-${hashCode(JSON.stringify([t.time || "", t.agent_id || "", t.stack_name || "", t.method || "", t.path || "", t.stack_decision || t.decision || ""]))}`,
+              const o = t.rowKey,
                 r = expandedPipelineLogIds.has(o),
                 s = t.final_decision || t.decision || t.stack_decision || "unknown",
                 a =
@@ -222,7 +678,16 @@
               ((i.id = o),
                 (i.className = "operator-log-row pipeline-log-row"),
                 (i.style.borderColor = "var(--table-border)"),
-                (i.innerHTML = `\n                    <div class="px-5 py-4 cursor-pointer" onclick="togglePipelineLogDetails('${o}')">\n                        <div class="grid grid-cols-[140px_1fr_140px_120px_24px] gap-4 items-center text-xs">\n                            <span class="font-mono-cli" style="color: var(--text-subtle)">${escapeHtml(formatPipelineLogTime(t.time))}</span>\n                            <div class="min-w-0">\n                                <div class="font-bold truncate" style="color: var(--text-main)">${escapeHtml(t.stack_name || "Unnamed Stack")}</div>\n                                <div class="operator-log-line truncate" style="color: var(--text-muted)">${escapeHtml(t.method)} ${escapeHtml(t.path)} · ${escapeHtml(agentNames[t.agent_id] || t.agent_id || "Unknown Node")}</div>\n                            </div>\n                            <span class="font-mono-cli ${a}">${escapeHtml(s)}</span>\n                            <span class="font-mono-cli" style="color: var(--text-muted)">risk ${t.risk_score ?? t.stack_risk_score ?? 0}</span>\n                            <i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${r ? "rotate-180" : ""}" id="pipeline-log-icon-${o}"></i>\n                        </div>\n                    </div>\n                    <div id="pipeline-log-detail-${o}" class="${r ? "" : "hidden"} px-5 py-4 border-t" style="border-color: var(--table-border)">\n                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Request</div>\n                                <pre class="operator-code-block text-blue-300">${escapeHtml(JSON.stringify({ method: t.method, path: t.path, agent: agentNames[t.agent_id] || t.agent_id, ip: t.ip }, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Decision</div>\n                                <pre class="operator-code-block text-amber-300">${escapeHtml(JSON.stringify({ decision: s, reason: t.final_reason || t.decision_reason || "", stack_decision: t.stack_decision, stack_reason: t.stack_reason, risk_score: t.risk_score ?? t.stack_risk_score ?? 0, phase: t.phase || "" }, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Low-Level Logs</div>\n                                <pre class="operator-code-block text-emerald-300">${escapeHtml(JSON.stringify(t.logs || [], null, 2))}</pre>\n                            </div>\n                        </div>\n                    </div>\n                `),
+                (i.innerHTML = `\n                    <div class="px-5 py-4 cursor-pointer" role="button" tabindex="0" aria-expanded="${r}" aria-controls="pipeline-log-detail-${o}" onclick="togglePipelineLogDetails('${o}')">\n                        <div class="grid grid-cols-[140px_1fr_140px_120px_24px] gap-4 items-center text-xs">\n                            <span class="font-mono-cli" style="color: var(--text-subtle)">${logTime(t.time)}</span>\n                            <div class="min-w-0">\n                                <div class="font-bold truncate" style="color: var(--text-main)">${escapeHtml(t.stack_name || "Unnamed Stack")}</div>\n                                <div class="operator-log-line truncate" style="color: var(--text-muted)">${escapeHtml(t.method)} ${escapeHtml(t.path)} · ${escapeHtml(agentNames[t.agent_id] || t.agent_id || "Unknown Node")}</div>\n                            </div>\n                            <span class="font-mono-cli ${a}">Policy · ${escapeHtml(s)}<br><span style="color:var(--text-main)">HTTP ${Number(t.http_status)>=100&&Number(t.http_status)<=599?Number(t.http_status):"unknown"}</span></span>\n                            <span class="font-mono-cli" style="color: var(--text-muted)">risk ${t.risk_score ?? t.stack_risk_score ?? 0}</span>\n                            <i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${r ? "rotate-180" : ""}" id="pipeline-log-icon-${o}"></i>\n                        </div>\n                    </div>\n                    <div id="pipeline-log-detail-${o}" class="${r ? "" : "hidden"} px-5 py-4 border-t" style="border-color: var(--table-border)">\n                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Request</div>\n                                <pre class="operator-code-block text-blue-300">${escapeHtml(JSON.stringify({ http_status:t.http_status??"unknown", method: t.method, path: t.path, agent: agentNames[t.agent_id] || t.agent_id, ip: t.ip }, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Decision</div>\n                                <pre class="operator-code-block text-amber-300">${escapeHtml(JSON.stringify({ decision: s, reason: t.final_reason || t.decision_reason || "", stack_decision: t.stack_decision, stack_reason: t.stack_reason, risk_score: t.risk_score ?? t.stack_risk_score ?? 0, phase: t.phase || "" }, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Low-Level Logs</div>\n                                <pre class="operator-code-block text-emerald-300">${escapeHtml(JSON.stringify(t.logs || [], null, 2))}</pre>\n                            </div>\n                        </div>\n                    </div>\n                `),
+                (() => {
+                  if(!t.request_id || !window.ivWorkspace?.canView("network"))return;
+                  const link=document.createElement("button");
+                  link.type="button";link.className="ns-small";link.textContent="Find this gateway request";
+                  // dataset accepts the original value, unlike an HTML string attribute.
+                  link.dataset.runtimeTrace=JSON.stringify("request:"+t.request_id);
+                  link.dataset.workload=t.agent_id;
+                  i.lastElementChild.prepend(link);
+                })(),
                 pipelineRows.appendChild(i));
             }),
             window.ivStableLogRows(e, pipelineRows),
@@ -240,12 +705,24 @@
               : (t.classList.add("hidden"),
                 expandedConsoleIds.delete(e),
                 n && (n.style.transform = "rotate(0deg)")));
+          syncLogDisclosure(t);
         }
         function renderConsole(e = null) {
           const t = document.getElementById("console-feed");
           if (!t) return;
           const consoleScroll = captureFeedScroll(t);
-          e && (_consoleLogs = normalizeConsoleEntries(e));
+          const badge=document.getElementById("log-integrity-text");
+          if(badge && badge.dataset.scope!==String(window.__ivFleetScopeGeneration||0)){
+            badge.dataset.scope=String(window.__ivFleetScopeGeneration||0);
+            if(window.ivWorkspace?.context?.synthetic)badge.innerText="Sample logs";
+            else verifyLogIntegrity();
+          }
+          if (e) {
+            _consoleLogs = normalizeConsoleEntries(e);
+            starLogSummaries?.remember(_consoleLogs,e);
+            showLogCoverage("console", e);
+          }
+          identifyLogRows("agent-log", _consoleLogs, row => [row.agent_id,row.timestamp,row.content,row.rawLevel]);
           const n = (document.getElementById("console-search")?.value || "")
               .toLowerCase()
               .trim(),
@@ -262,23 +739,11 @@
               return `${e.displayName} ${e.rawLevel} ${e.cleanContent} ${e.agent_id}`
                 .toLowerCase()
                 .includes(n);
-            }),
-            dedupedLogs = [];
-          a.forEach((e) => {
-            const t = `${e.agent_id}|${e.rawLevel}|${String(e.cleanContent || "")
-                .replace(/\s+/g, " ")
-                .trim()}`,
-              n = dedupedLogs[dedupedLogs.length - 1],
-              o = n
-                ? Math.abs(new Date(n.timestamp).getTime() - new Date(e.timestamp).getTime())
-                : Number.POSITIVE_INFINITY;
-            if (n && n._dedupeKey === t && o <= 9e4)
-              n.repeatCount = (n.repeatCount || 1) + 1;
-            else dedupedLogs.push(Object.assign({}, e, { _dedupeKey: t, repeatCount: 1 }));
-          });
-          if (0 === dedupedLogs.length) {
+            });
+          const visible = starLogSummaries ? starLogSummaries.fold("console",a,s) : a.slice(0,s);
+          if (!visible.length) {
             if (
-              (renderConsoleSummary(_consoleLogs, []),
+              (renderConsoleSummary([], []),
               window.renderRuntimeVisualizations?.([]),
               consoleClearedNoticeActive)
             )
@@ -287,12 +752,12 @@
             return;
           }
           ((consoleClearedNoticeActive = !1),
-            renderConsoleSummary(_consoleLogs, dedupedLogs),
-            window.renderRuntimeVisualizations?.(dedupedLogs));
+            renderConsoleSummary(a, visible),
+            window.renderRuntimeVisualizations?.(visible));
           const i = document.createDocumentFragment();
-          (dedupedLogs.slice(0, s).forEach((e) => {
+          (visible.forEach((e) => {
             const t = e.displayName,
-              r = "log-" + hashCode(e.agent_id + e.timestamp + e.content),
+              r = e.rowKey,
               s = e.rawLevel,
               a = e.isError,
               l = e.isWarn,
@@ -338,24 +803,19 @@
               w = escapeHtml(y),
               _ = escapeHtml(f),
               T = escapeHtml(h),
-              A =
-                e.repeatCount && e.repeatCount > 1
-                  ? `<span class="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest" style="color: var(--text-subtle)">x${e.repeatCount}</span>`
-                  : "",
               k = document.createElement("div");
-            ((k.id = e.uniqueId),
+            ((k.id = r),
               k.setAttribute(
                 "data-search-content",
                 (e.content + " " + e.agent_id + " " + t).toLowerCase(),
               ),
               k.setAttribute("data-agent-id", e.agent_id));
-            const E = !n || k.getAttribute("data-search-content").includes(n);
-            (E || (k.style.display = "none"),
+            (
               (k.className =
                 "operator-log-row group text-xs console-log-item"),
               (k.style.borderColor = "var(--table-border)"),
-              (k.innerHTML = `\n                    <div class="grid grid-cols-[9rem_6rem_4rem_minmax(0,1fr)_2rem] gap-3 px-6 py-2.5 cursor-pointer items-start" onclick="${b ? `toggleConsoleDetails('${r}')` : ""}">\n                        <div class="font-mono-cli text-[10px] whitespace-nowrap" style="color: var(--text-subtle)">${new Date(e.timestamp).toLocaleTimeString()}</div>\n                        <div class="font-bold truncate pr-2 ${g}" title="${x}">${x}</div>\n                        <div><span class="px-2 py-0.5 rounded text-[9px] font-bold border ${u}">${p}</span></div>\n                        <div class="min-w-0 font-mono-cli flex items-start gap-2 ${m}">\n                            <span class="operator-log-line leading-relaxed" title="${w}">${_}</span>${A}\n                        </div>\n                        <div class="text-right">\n                            ${b ? `<i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${v ? "rotate-180" : ""}" id="console-icon-${r}"></i>` : ""}\n                        </div>\n                    </div>\n                    ${b ? `\n                    <div id="console-detail-${r}" class="${v ? "" : "hidden"} border-t p-4 font-mono-cli text-[10px]" style="border-color: var(--table-border)">\n                        <pre class="operator-code-block ${m}">${T}</pre>\n                    </div>\n                    ` : ""}\n                `),
-              i.appendChild(k));
+              (k.innerHTML = `\n                    <div class="grid grid-cols-[9rem_6rem_4rem_minmax(0,1fr)_2rem] gap-3 px-6 py-2.5 cursor-pointer items-start" ${b ? `role="button" tabindex="0" aria-expanded="${v}" aria-controls="console-detail-${r}"` : ""} onclick="${b ? `toggleConsoleDetails('${r}')` : ""}">\n                        <div class="font-mono-cli text-[10px] whitespace-nowrap" style="color: var(--text-subtle)">${logTime(e.timestamp)}</div>\n                        <div class="font-bold truncate pr-2 ${g}" title="${x}">${x}</div>\n                        <div><span class="px-2 py-0.5 rounded text-[9px] font-bold border ${u}">${p}</span></div>\n                        <div class="min-w-0 font-mono-cli flex items-start gap-2 ${m}">\n                            <span class="operator-log-line leading-relaxed" title="${w}">${_}</span>\n                        </div>\n                        <div class="text-right">\n                            ${b ? `<i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${v ? "rotate-180" : ""}" id="console-icon-${r}"></i>` : ""}\n                        </div>\n                    </div>\n                    ${b ? `\n                    <div id="console-detail-${r}" class="${v ? "" : "hidden"} border-t p-4 font-mono-cli text-[10px]" style="border-color: var(--table-border)">\n                        <pre class="operator-code-block ${m}">${T}</pre>\n                    </div>\n                    ` : ""}\n                `),
+              starLogSummaries?.label(k,e), i.appendChild(k));
           }),
             window.ivStableLogRows(t, i),
             restoreFeedScroll(t, consoleScroll),
@@ -398,11 +858,497 @@
               }))
             : [];
         }
+// Pure reader shared by Overview and Request history. A rate needs the
+// denominator and the status counts for the same scope, time and buckets.
+function httpProfile(input, volumes, start) {
+  const ok=n=>Number.isSafeInteger(n)&&n>=0
+  if(!input||input.start!==start||!Array.isArray(input.buckets)||!volumes.length||
+     input.buckets.length!==volumes.length||volumes.length>90)return null
+  let total=0,known=0,bad=0,ok2=0,client=0,unavailable=0
+  const values=[]
+  for(const [i,r] of input.buckets.entries()){
+    if(!r||![volumes[i],r.known,r['2xx'],r['4xx'],r['5xx'],r['503']].every(ok)||
+        r.known>volumes[i]||r['503']>r['5xx']||r['2xx']+r['4xx']+r['5xx']>r.known)return null
+    total+=volumes[i]
+    known+=r.known
+    bad+=r['5xx']
+    client+=r['4xx']
+    ok2+=r['2xx']
+    unavailable+=r['503']
+    values.push({failed:r['5xx'],errors_503:r['503'],client:r['4xx']})
+  }
+  if(!ok(total)||!known)return null
+  const times=input.success_timings,upper=input.p95_upper_ms,lower=input.p95_lower_ms
+  let p95=''
+  if(ok(times)&&times>0&&times<=ok2&&ok(lower)){
+    const bounds=[0,10,25,50,100,250,500,1000,2500,5000,10000]
+    const i=bounds.indexOf(lower)
+    if(i>=0&&((i===bounds.length-1&&upper===null)||(ok(upper)&&bounds[i+1]===upper))){
+      const ms=upper||lower
+      p95=(upper?'≤ ':'> ')+(ms>=1000?(ms/1000).toLocaleString()+' s':ms.toLocaleString()+' ms')
+    }
+  }
+  const complete=known===total
+  const rate=complete?(bad===0?'0%':bad===total?'100%':bad/total<.0001?'<0.01%':bad/total>.9999?'>99.99%':
+    (100*bad/total).toLocaleString(undefined,{maximumFractionDigits:2})+'%'):''
+  return {values,total,known,bad,client,ok2,unavailable,complete,rate,p95,times}
+}
+// Signed-in gateway history. The demo keeps its original template, reads and renderer.
+const starTraffic = (() => {
+  const by = id => document.getElementById(id);
+  const root = by("view-network");
+  if (!root?.hasAttribute("data-gateway-history")) return null;
+
+  const feed = by("network-feed"), search = by("network-search"), filter = by("network-focus-filter");
+  const volume = by("gt-volume"), manage = by("gt-manage"), failures = by("gt-failures");
+  const num = n => n.toLocaleString();
+  const count = (n, label) => num(n) + " " + label + (n === 1 ? "" : "s");
+  const put = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+  const esc = escapeHtml;
+  const valid = n => Number.isSafeInteger(n) && n >= 0;
+  const clock = new Intl.DateTimeFormat(undefined, {
+    hour:"numeric", minute:"2-digit", second:"2-digit", hour12:true, timeZoneName:"short"
+  });
+  const dates = new Intl.DateTimeFormat(undefined, {
+    month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit",
+    second:"2-digit", hour12:true, timeZoneName:"short"
+  });
+  const label = () => window.getFleetScopeLabel?.() || "Current scope";
+  const chevron = '<span class="gt-arrow" aria-hidden="true"></span>';
+  const warning = '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M8.6 3a1.65 1.65 0 0 1 2.8 0l7 12A1.65 1.65 0 0 1 17 17.5H3A1.65 1.65 0 0 1 1.6 15zM10 7.5V11m0 3h.01"/></svg>';
+
+  // Receipt totals cover the selected sources, irrespective of which 50
+  // workloads the detail pager is currently reading. Unreported minutes are gaps.
+  function received(payload) {
+    const minutes = payload?.buckets;
+    if (payload?.available !== true || !Array.isArray(minutes) || minutes.length !== 15 ||
+        payload.bucket_seconds !== 60 || payload.window_seconds !== 900 ||
+        !valid(payload.window_start) || !Number.isFinite(payload.as_of) ||
+        payload.as_of < payload.window_start + 840 || payload.as_of >= payload.window_start + 900 ||
+        !Number.isFinite(new Date(payload.as_of * 1000).getTime())) return null;
+    let requests = 0, denied = 0, reported = 0;
+    for (const [index, minute] of minutes.entries()) {
+      if (minute?.start !== payload.window_start + index * 60 || typeof minute.reported !== "boolean" ||
+          !valid(minute.requests) || !valid(minute.denied) || minute.denied > minute.requests ||
+          (!minute.reported && minute.requests)) return null;
+      if (minute.reported) reported++;
+      requests += minute.requests;
+      denied += minute.denied;
+    }
+    if (!valid(requests) || requests !== payload.requests || denied !== payload.denied ||
+        reported !== payload.reported_minutes) return null;
+    const through = clock.format(payload.as_of * 1000);
+    const name = (payload.synthetic ? "Sample · " : "") + label();
+    const summary = reported
+      ? `<strong>${num(requests)}</strong> received · <strong>${num(denied)}</strong> blocked or limited`
+      : "No volume reports";
+    const profile=httpProfile(payload.http,minutes.map(m=>m.requests),payload.window_start);
+    const peak=Math.max(...minutes.map(m=>m.requests));
+    const volumeBars=minutes.map((minute,index)=>{
+      const m=profile?.values[index];
+      const height=minute.requests?Math.max(4,Math.round(100*minute.requests/peak)):0;
+      const time=clock.format(minute.start*1000);
+      const epoch=String(minute.start);
+      const line=minute.reported?num(minute.requests)+' requests · '+num(minute.denied)+' blocked or limited'+
+        (profile?.complete?' · '+num(m.failed)+' server errors · '+num(m.client)+' client errors':''):'No report';
+      return `<span class="gt-minute${minute.reported?'':' gt-gap'}" data-minute="${epoch}" data-readout="${esc(time+' · '+line)}">
+        <i style="height:${height}%"></i>${m?.failed?'<b></b>':''}</span>`;
+    }).join('');
+    const metric=(text,value,tone='')=>`<div class="gt-measure ${tone}"><span>${text}</span><strong>${esc(value)}</strong></div>`;
+    const detail=profile?.complete?
+      metric('Server errors',num(profile.bad)+' · '+profile.rate,profile.bad?'gt-failed':'')+
+      metric('Client errors',num(profile.client),profile.client?'gt-client':''):
+      metric('Peak per minute',num(peak))+
+      (profile?metric('With status',num(profile.known)+' / '+num(requests)):metric('Minutes reported',reported+' / 15'));
+    const note=reported+' of 15 minutes reported'+(reported<15?' · Gaps unknown':'')+' · Current minute partial'+
+      (profile?.p95?' · p95 of '+num(profile.times)+' timed successes':!profile&&reported?' · No status breakdown for totals':'');
+    return `<div class="gt-activity"><strong>${esc(name)} · 15 min</strong><span>${summary}</span></div>
+      ${reported?`<div class="gt-meter">
+        <div class="gt-trend">
+          <div class="gt-bars" tabindex="0" role="group" aria-label="Requests by minute. Use left and right arrows to inspect." data-until="${esc(through)}">${volumeBars}</div>
+          <div class="gt-time"><span>${esc(clock.format(payload.window_start*1000))}</span><span>${esc(through)}</span></div>
+        </div>${detail}${profile?.p95?metric('2xx p95',profile.p95):''}
+      </div>`:''}
+      <div class="gt-coverage" data-note="${esc(note)}"><span>${esc(note)}</span>${reported?'':'<span>As of '+esc(through)+'</span>'}</div>`;
+  }
+
+  let totalsAt = 0, totalsScope = "", meta = null, mode = "routes", selected = null;
+  let savedPosition = null, priorQuery = "", priorFilter = "all", priorLimit = Infinity;
+  const page = by("dashboard-page-scroll");
+  const routes = new Map(), requests = new Map();
+
+  function inspectMinute(item) {
+    volume.querySelector('.gt-minute.is-current')?.classList.remove('is-current');
+    const label=volume.querySelector('.gt-coverage');
+    const strip=volume.querySelector('.gt-bars');
+    if(!strip||!label)return;
+    if(item)item.classList.add('is-current');
+    label.textContent=item?.dataset.readout||label.dataset.note;
+    strip.setAttribute('aria-label',item?.dataset.readout||'Requests by minute. Use left and right arrows to inspect.');
+  }
+  volume.addEventListener('pointerover',e=>{
+    const item=e.target.closest('.gt-minute');
+    if(item)inspectMinute(item);
+  });
+  volume.addEventListener('pointerout',e=>{
+    if(e.target.closest('.gt-bars')&&!e.relatedTarget?.closest?.('.gt-bars')&&e.pointerType!=='touch')inspectMinute();
+  });
+  volume.addEventListener('focusin',e=>{if(e.target.matches('.gt-bars'))inspectMinute(e.target.lastElementChild)});
+  volume.addEventListener('focusout',()=>inspectMinute());
+  volume.addEventListener('keydown',e=>{
+    if(!e.target.matches('.gt-bars'))return;
+    const bars=Array.from(e.target.children), i=bars.findIndex(x=>x.classList.contains('is-current'));
+    if(e.key==='Escape')return inspectMinute();
+    const keys={Home:0,End:bars.length-1,ArrowLeft:i-1,ArrowRight:i+1};
+    if(!Object.hasOwn(keys,e.key))return;
+    e.preventDefault();
+    inspectMinute(bars[Math.min(bars.length-1,Math.max(0,keys[e.key]))]);
+  });
+
+  function notice(message) {
+    const node = document.createElement("p");
+    node.className = "gt-empty";
+    node.setAttribute("role","status");
+    node.textContent = message;
+    return node;
+  }
+
+  async function observe(read) {
+    manage.hidden = !canClearLogView("network");
+    if (manage.hidden) manage.open = false;
+    read.promise.then(data => {
+      if (!read.current() || meta || Array.isArray(data?.logs)) return;
+      if (!feed.querySelector(".gt-empty[data-unavailable]")) {
+        const message = notice("Retained requests unavailable.");
+        message.dataset.unavailable = "";
+        feed.replaceChildren(message);
+      }
+    });
+    const params = window.ivDesk?.sourceParams?.("network");
+    if (!params || !params.has("scope_kind") || !read.current()) return;
+    params.delete("source_page");
+    const key = String(params);
+    if (key === totalsScope && performance.now() - totalsAt < DASHBOARD_FULL_RECONCILE_MS) return;
+    if (key !== totalsScope) put(volume, "Reading gateway activity…");
+    volume.setAttribute("aria-busy", "true");
+    const signal = AbortSignal.any([read.controller.signal, AbortSignal.timeout(12000)]);
+    const payload = await fetchAPI("/client/api/observations/traffic?" + params, true, {signal});
+    if (!read.current()) return;
+    const text = received(payload);
+    totalsAt = performance.now();
+    totalsScope = key;
+    if (text) {
+      if (volume.innerHTML !== text) {
+        const strip=volume.querySelector(".gt-bars");
+        const restore=strip && strip===document.activeElement;
+        const when=restore?strip.querySelector(".is-current")?.dataset.minute:null;
+        volume.innerHTML=text;
+        if(restore) {
+          volume.querySelector(".gt-bars")?.focus({preventScroll:true});
+          if(when)inspectMinute([...volume.querySelectorAll(".gt-minute")].find(el=>el.dataset.minute===when));
+        }
+      }
+    } else put(volume, label() + " · Recent gateway totals unavailable.");
+    volume.setAttribute("aria-busy", "false");
+  }
+
+  function forget() {
+    totalsScope = "";
+    meta = selected = savedPosition = null;
+    routes.clear();
+    requests.clear();
+    manage.open = false;
+    by("gt-selection").hidden = true;
+    for (const id of ["gt-count","gt-sorting","network-summary-bar","network-retained-range"]) by(id).replaceChildren();
+    put(failures, "5xx failures");
+    put(volume, "Reading gateway activity…");
+    volume.setAttribute("aria-busy", "true");
+  }
+  for (const event of ["iv:fleet-scope-change", "infraveil:workspace-stale", "infraveil:session-expired"])
+    window.addEventListener(event, forget);
+
+  const decisions = new Map([
+    ["allow", "Allowed"], ["block", "Blocked"], ["ratelimit", "Rate limited"],
+    ["rate_limit", "Rate limited"], ["deceive", "Decoy"]
+  ]);
+  function describe(row) {
+    const details = row.details || {}, telemetry = details.telemetry || {};
+    const raw = String(details.endpoint || details.path || "/unknown");
+    const path = raw.split("?", 1)[0] || raw, method = String(details.method || "Unknown method");
+    const source = String(row.category || "").replace(/^NODE-/, "");
+    const name = Object.hasOwn(agentNames, source) ? agentNames[source] : source === "NETWORK" || !source ? "Unknown workload" : source;
+    const decision = String(telemetry.decision || "").trim().toLowerCase();
+    const policy = decisions.get(decision) || decision || "Unreported";
+    const denied = policy === "Blocked" || policy === "Rate limited";
+    const code = valid(telemetry.status) && telemetry.status >= 100 && telemetry.status <= 599 ? telemetry.status : null;
+    const family = code ? Math.floor(code / 100) + "xx" : "unknown";
+    const at = new Date(row.time || "").getTime();
+    const incomplete = telemetry.transport==="truncated-http"
+    return {row, method, raw, path, name, source, code, family, policy, denied, at, incomplete,
+      key:JSON.stringify([source, method, path])};
+  }
+  function matches(item, query, choice) {
+    if (choice === "blocked" && !item.denied) return false;
+    if (choice === "honeypot" && !/\/\.env|\/wp-login\.php|\/phpmyadmin\/|\/\.git\/config/i.test(item.path)) return false;
+    if (choice === "stacked" && !item.row.details?.telemetry?.stack_runs?.length) return false;
+    if ((choice.endsWith("xx") || choice === "unknown") && choice !== item.family) return false;
+    if (!query) return true;
+    if (query.startsWith("request:")) return String(item.row.request_id || "").toLowerCase() === query.slice(8);
+    if (query.startsWith("route:")) return matchesGatewayPath(search.value.trim().slice(6), item.raw);
+    return [item.source, item.name, item.method, item.raw, item.row.request_id, item.policy,
+      item.code ? "HTTP " + item.code : "", JSON.stringify(item.row.details)].join(" ").toLowerCase().includes(query);
+  }
+
+  function group(items) {
+    const groups = new Map();
+    for (const item of items) {
+      let g = groups.get(item.key);
+      if (!g) {
+        g = {first:item, size:0, failed:0, client:0, denied:0, missing:0, incomplete:0, codes:new Map(), policies:new Map()};
+        groups.set(item.key, g);
+      }
+      g.size++;
+      if (item.family === "5xx") g.failed++;
+      if (item.family === "4xx") g.client++;
+      if (item.family === "unknown") g.missing++;
+      if (item.denied) g.denied++;
+      if (item.incomplete) g.incomplete++;
+      g.codes.set(item.code, (g.codes.get(item.code) || 0) + 1);
+      g.policies.set(item.policy, (g.policies.get(item.policy) || 0) + 1);
+    }
+    return [...groups.values()].sort((a,b) => b.failed - a.failed || b.client - a.client ||
+      b.denied - a.denied || b.missing - a.missing || b.size - a.size ||
+      a.first.path.localeCompare(b.first.path) || a.first.source.localeCompare(b.first.source));
+  }
+  function stamp(item) {
+    if (!Number.isFinite(item.at)) return "Time unknown";
+    return `<time datetime="${new Date(item.at).toISOString()}">${esc(clock.format(item.at))}</time>`;
+  }
+  function http(code, total, incomplete=false, policy="") {
+    const type = incomplete ? "client" : !code ? "missing" : code >= 500 ? "failed" : code >= 400 ? "client" : "neutral";
+    const status = code ? "HTTP " + code : "No HTTP status";
+    const note = incomplete ? "Incomplete response" : policy==="Decoy" ? "Decoy response" : code >= 500 ? "Server error" : code >= 400 ? "Client error" :
+      code >= 300 ? "Redirect" : code >= 200 ? "Success" : code ? "Informational" : "";
+    return `<span class="iv-request-outcome gt-${type}">${code >= 500 ? warning : ""}${status}${
+      total ? " × " + num(total) : note ? " · " + note : ""}</span>`;
+  }
+  function route(item, codes, raw = false) {
+    return `<span class="gt-identity"><span class="gt-target"><span class="gt-path"><span class="gt-method">${esc(item.method)}</span>
+      <bdi>${esc(raw ? item.raw : item.path)}</bdi></span>${codes}</span><span class="gt-source">${esc(item.name)}</span></span>`;
+  }
+  function gateway(text, denied) {
+    return `<span class="gt-policy${denied ? " gt-client" : ""}"><span>Policy</span> ${esc(text)}</span>`;
+  }
+  function groupRow(g) {
+    const sorted = [...g.codes].sort(([a,n], [b,m]) => Math.floor(b / 100) - Math.floor(a / 100) || m - n || a - b);
+    const codes = sorted.slice(0,3).map(([code,total]) => http(code,total)).join("");
+    const extra = sorted.length > 3 ? "<span>+" + count(sorted.length - 3, "code") + "</span>" : "";
+    const impact = g.failed ? num(g.failed) + " of " + num(g.size) + " failed" :
+      g.client ? count(g.client, "client error") + " in " + num(g.size) :
+      g.missing ? num(g.missing) + " of " + num(g.size) + " unreported" : count(g.size, "request");
+    const tone = g.failed ? "gt-failed" : g.incomplete || g.client || g.missing ? "gt-client" : "";
+    const policy = g.policies.size === 1 ? g.first.policy : g.denied ?
+      num(g.denied) + " blocked or limited" : "Mixed decisions";
+    return `<button type="button" class="gt-row gt-group" data-gt-route="${g.rowKey}" aria-controls="network-feed">
+      ${route(g.first,'<span class="gt-codes">'+codes+extra+'</span>')}
+      <span class="gt-impact ${tone}">${impact}${g.incomplete ? " · "+num(g.incomplete)+" incomplete" : ""}</span>
+      ${gateway(policy,g.denied)}
+      <span class="gt-see">View ${num(g.size)} ${chevron}</span>
+    </button>`;
+  }
+  function detail(item) {
+    const row = item.row, data = row.details || {}, telemetry = data.telemetry || {};
+    const block = (title, value, absent) =>
+      `<section><h4>${title}</h4><pre>${value == null || value === "" ? absent : esc(JSON.stringify(value,null,2))}</pre></section>`;
+    const fields = [["Received",row.time],["Request ID",row.request_id],["Workload",item.source],
+      ["Server",row.launcher_host_id],["Gateway report",telemetry.gateway_observation],["Gateway response",item.code?"HTTP "+item.code:"No status reported"],
+      ["Upstream response",valid(telemetry.upstream_status)&&telemetry.upstream_status===item.code?
+        "HTTP "+item.code:"No confirmed status"],["IP",data.ip],["User agent",data.user_agent]];
+    return `<dl>${fields.filter(([,v])=>v).map(([key,value])=>`<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>
+      <div class="gt-data">${block("Request payload",data.payload,"No payload reported")}
+      ${block("Transmitted headers",data.headers,"No headers reported")}
+      ${block("Pipeline telemetry",Object.keys(telemetry).length ? telemetry : null,"No telemetry reported")}</div>
+      ${block("Stack runs",telemetry.stack_runs?.length ? telemetry.stack_runs : null,"No stack runs reported")}`;
+  }
+  function requestRow(item) {
+    const id = item.row.rowKey, open = expandedNetworkIds.has(id);
+    return `<button type="button" role="button" class="gt-row gt-request" aria-expanded="${open}" aria-controls="net-detail-${id}" data-gt-request="${id}">
+      ${route(item,http(item.code,null,item.incomplete,item.policy),true)}${gateway(item.policy,item.denied)}${stamp(item)}
+      <span class="gt-arrow" id="net-icon-${id}" aria-hidden="true"></span>
+    </button><div id="net-detail-${id}" class="gt-details${open ? "" : " hidden"}">${open ? detail(item) : ""}</div>`;
+  }
+  function showSummary(all, target, matched, shown) {
+    const total = family => all.filter(item=>item.family === family).length;
+    const failed = total("5xx"), unknown = total("unknown");
+    failures.classList.toggle("gt-failed", failed > 0);
+    failures.setAttribute("aria-pressed", String(filter.value === "5xx"));
+    put(failures, "5xx failures · " + num(failed));
+    const counts = [count(all.length,"saved example")];
+    if (total("2xx")) counts.push(num(total("2xx")) + " HTTP 2xx");
+    const incompleteResponses = all.filter(row=>row.incomplete).length;
+    if (incompleteResponses) counts.push(num(incompleteResponses)+" incomplete");
+    if (total("4xx")) counts.push(count(total("4xx"), "client error"));
+    const denied = all.filter(item=>item.denied).length;
+    if (denied) counts.push(num(denied) + " blocked or limited");
+
+    if (unknown) counts.push(num(unknown) + " without status");
+    put(by("network-summary-bar"), counts.join(" · "));
+
+    const times = target.map(item=>item.at).filter(Number.isFinite);
+    const span = times.length ? dates.formatRange(Math.min(...times), Math.max(...times)) : "Time unknown";
+    const source = meta?.source_page;
+    const windowInfo = meta?.window;
+    const scope = [];
+    if (meta?.synthetic) scope.push("Sample requests");
+    if (source?.has_previous || source?.has_next)
+      scope.push("Group " + num(source.number) + " of " + num(Math.ceil(source.sources / source.size)));
+    if (target.length) scope.push(span + (times.length !== target.length ? " · Some times unknown" : ""));
+    if (matched > shown) scope.push("Latest " + num(shown) + " of " + num(matched) + " matches");
+    const incomplete = meta?.retention?.malformed_rows || meta?.retention?.read_failures;
+    if (windowInfo?.has_more || incomplete || meta?.retention?.scan_truncated) scope.push("Partial results");
+    if (windowInfo?.has_more && valid(windowInfo.available))
+      scope.push("Latest " + num(all.length) + " of " + num(windowInfo.available) + " found");
+    if (incomplete) scope.push("Some records could not be read");
+    if(meta?.retention?.scan_truncated)scope.push("Recent data only · Read limit reached");
+    if(!scope.length)scope.push("No saved examples in this group.");
+    put(by("network-retained-range"), scope.join(" · "));
+  }
+  function updateMode() {
+    by("gt-routes").setAttribute("aria-pressed",String(mode === "routes"));
+    by("gt-requests").setAttribute("aria-pressed",String(mode === "requests"));
+    by("gt-selection").hidden = !selected;
+    if (selected) put(by("gt-focus"), selected.name + " · " + selected.method + " " + selected.path);
+  }
+  function render(payload) {
+    const query = search.value.trim().toLowerCase(), choice = filter.value;
+    const limit = getLogLimitValue("network-limit", 0);
+    const changed = priorQuery !== search.value || choice !== priorFilter || limit !== priorLimit;
+    if (changed) {
+      if (priorQuery !== search.value) {
+        if (query.startsWith("request:")) mode = "requests";
+        else if (selected || query.startsWith("route:")) mode = "routes";
+        selected = savedPosition = null;
+      }
+      priorQuery = search.value;
+      priorFilter = choice;
+      priorLimit = limit;
+    }
+    let position = changed ? null : captureFeedScroll(feed);
+    if (payload) {
+      if (meta && meta.source_page?.number !== payload.source_page?.number) {
+        if (selected) mode = "routes";
+        selected = savedPosition = position = null;
+      }
+      _networkLogs = sanitizeTraceLogList(payload.logs);
+      meta = {source_page:payload.source_page, window:payload.window, retention:payload.retention, synthetic:payload.synthetic};
+    }
+    if (networkClearedNoticeActive && !_networkLogs.length) return;
+    if (_networkLogs.length) networkClearedNoticeActive = false;
+    by("gt-reset").hidden = !query && choice === "all" && !Number.isFinite(limit);
+    updateMode();
+    if (!meta && !_networkLogs.length) return;
+    identifyLogRows("net", _networkLogs, row => [row.request_id,row.category,row.time,row.details]);
+    const newest = item => Number.isFinite(item.at) ? item.at : -Infinity;
+    const all = _networkLogs.map(describe).sort((a,b)=>newest(b)-newest(a));
+    const matching = all.filter(item=>matches(item,query,choice));
+    const visible = matching.slice(0, limit);
+    const target = selected ? visible.filter(item=>item.key === selected.key) : visible;
+    showSummary(all, target, matching.length, visible.length);
+    const grouped = mode === "routes";
+    const rows = grouped ? group(target) : target;
+    if (grouped) identifyLogRows("net-route", rows, g=>[g.first.key]);
+    routes.clear();
+    requests.clear();
+    const output = document.createDocumentFragment();
+    for (const item of rows) {
+      const node = document.createElement("div");
+      node.className = "operator-log-row net-log-row";
+      node.id = grouped ? item.rowKey : item.row.rowKey;
+      if (grouped) routes.set(node.id,item.first);
+      else requests.set(node.id,item);
+      node.innerHTML = grouped ? groupRow(item) : requestRow(item);
+      output.append(node);
+    }
+    if (!rows.length) {
+      output.append(notice(!all.length ? "No retained requests in this group." :
+        selected ? "No requests for this route in the current window." :
+        "No loaded requests match these filters."));
+    }
+    put(by("gt-count"), (grouped ? count(rows.length,"route") + " · " : "") + count(target.length,"request"));
+    put(by("gt-sorting"), grouped ? "Most 5xx failures first" : "Newest first");
+    window.ivStableLogRows(feed,output);
+    if (!grouped) markLogDays(feed);
+    if (position) restoreFeedScroll(feed,position);
+    else feed.scrollTop = 0;
+    if (position?.focused && !position.focused.isConnected && document.activeElement === document.body)
+      feed.focus({preventScroll:true});
+  }
+  function show(modeName) {
+    selected = savedPosition = null;
+    mode = modeName;
+    render();
+    feed.scrollTop = 0;
+  }
+  by("gt-routes").onclick = () => show("routes");
+  by("gt-requests").onclick = () => show("requests");
+  failures.onclick = () => {
+    filter.value = filter.value === "5xx" ? "all" : "5xx";
+    render();
+  };
+  by("gt-reset").onclick = () => {
+    by("network-limit").value = "0";
+    resetRequestFilters();
+    search.focus({preventScroll:true});
+  };
+  by("gt-back").onclick = () => {
+    const key = selected?.key, position = savedPosition;
+    show("routes");
+    if (position) {
+      restoreFeedScroll(feed,position);
+      if (page) page.scrollTop = position.pageTop;
+    }
+    const id = [...routes].find(([,item])=>item.key === key)?.[0];
+    const button = id ? by(id)?.firstElementChild : by("gt-routes");
+    button?.focus({preventScroll:true});
+    button?.scrollIntoView({block:"nearest"});
+  };
+  feed.addEventListener("click", event => {
+    const trigger = event.target.closest(".gt-row");
+    if (!trigger) return;
+    if (trigger.dataset.gtRoute) {
+      const item = routes.get(trigger.dataset.gtRoute);
+      if (!item) return;
+      savedPosition = {...captureFeedScroll(feed), pageTop:page?.scrollTop || 0};
+      selected = {key:item.key, name:item.name, method:item.method, path:item.path};
+      mode = "requests";
+      render();
+      feed.scrollTop = 0;
+      by("gt-back").focus({preventScroll:true});
+      if (feed.getBoundingClientRect().bottom > window.innerHeight)
+        by("gt-selection").scrollIntoView({block:"start",behavior:"instant"});
+      return;
+    }
+    const id = trigger.dataset.gtRequest, item = requests.get(id);
+    if (!item) return;
+    const panel = by("net-detail-" + id);
+    if (panel && !panel.childElementCount) panel.innerHTML = detail(item);
+    toggleNetDetails(id);
+    if (expandedNetworkIds.has(id) && panel.getBoundingClientRect().top >
+        Math.min(window.innerHeight,feed.getBoundingClientRect().bottom) - 100)
+      trigger.scrollIntoView({block:"start",behavior:"instant"});
+  });
+  return {render,observe};
+})();
         function renderNetwork(e = null) {
+          if (starTraffic) return starTraffic.render(e);
           const t = document.getElementById("network-feed");
           if (!t) return;
           const networkScroll = captureFeedScroll(t);
-          e && (_networkLogs = sanitizeTraceLogList(e?.logs));
+          if (e) {
+            _networkLogs = sanitizeTraceLogList(e.logs);
+            showLogCoverage("network", e);
+          }
+          identifyLogRows("net", _networkLogs, row => [row.request_id,row.category,row.time,row.details]);
           const n = (document.getElementById("network-search")?.value || "")
               .toLowerCase()
               .trim(),
@@ -411,15 +1357,13 @@
           if (!_networkLogs.length) {
             if ((renderNetworkSummary([], []), networkClearedNoticeActive))
               return;
-            return (
-              (t.innerHTML = '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">No requests match this scope.</div>'),
-              void updateNetworkChart(Array(30).fill(0), 0)
-            );
+            t.innerHTML = '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">No requests match this scope.</div>';
+            return;
           }
           networkClearedNoticeActive = !1;
           const s = _networkLogs.filter((e) => {
             const t = e.details || {},
-              r = t.endpoint || "/unknown",
+              r = t.endpoint || t.path || "/unknown",
               s = t.telemetry || {},
               a = Array.isArray(s.stack_runs) ? s.stack_runs : [],
               i = ["block", "ratelimit"].includes(String(s.decision || "").toLowerCase()),
@@ -428,29 +1372,36 @@
                 /\/\.env|\/wp-login\.php|\/phpmyadmin\/|\/\.git\/config/i.test(
                   r,
                 );
+            if (n.startsWith("request:"))return String(e.request_id||"").toLowerCase()===n.slice(8);
+            if (n.startsWith("route:")){
+              const pattern=document.getElementById("network-search").value.trim().slice(6);
+              return matchesGatewayPath(pattern,r);
+            }
             if ("blocked" === o && !i) return !1;
             if ("honeypot" === o && !c) return !1;
             if ("stacked" === o && !l) return !1;
             if (!n) return !0;
-            return `${e.category} ${t.method || "POST"} ${r} ${JSON.stringify(t)}`
+            return `${agentNames[String(e.category).replace("NODE-", "")] || ""} ${e.category} ${t.method || "POST"} ${r} ${JSON.stringify(t)}`
               .toLowerCase()
               .includes(n);
           });
-          renderNetworkSummary(_networkLogs, s);
+          renderNetworkSummary(s, s.slice(0,r));
+          if (!s.length) {
+            t.innerHTML = '<div class="p-4">No requests match this search and filter. <button class="btn-secondary px-3 py-2" onclick="resetRequestFilters()">Reset filters</button></div>';
+            return;
+          }
           const a = document.createDocumentFragment();
           (s.slice(0, r).forEach((e) => {
             const t = e.details || {},
               n = t.method || "POST",
-              o = t.endpoint || "/unknown",
+              o = t.endpoint || t.path || "/unknown",
               r = "GET" === n ? "text-emerald-400" : "text-gray-300",
               s = e.category.replace("NODE-", ""),
               i = agentNames[s] || e.category,
-              l =
-                "net-" +
-                hashCode(e.time + e.category + JSON.stringify(e.details || {})),
+              l = e.rowKey,
               c = expandedNetworkIds.has(l),
               d = document.createElement("div");
-            ((d.id = e.uniqueId),
+            ((d.id = l),
               d.setAttribute(
                 "data-search-content",
                 (i + " " + n + " " + o + " " + JSON.stringify(t)).toLowerCase(),
@@ -458,27 +1409,49 @@
               (d.className =
                 "operator-log-row group text-xs net-log-row"),
               (d.style.borderColor = "var(--table-border)"),
-              (d.innerHTML = `\n                    <div class="flex px-6 py-2.5 cursor-pointer items-start gap-3" onclick="toggleNetDetails('${l}')">\n                        <div class="w-40 font-mono-cli text-[10px]" style="color: var(--text-subtle)">${new Date(e.time).toLocaleTimeString()}</div>\n                        <div class="w-24 font-bold shrink-0" style="color: var(--text-muted)">${escapeHtml(i)}</div>\n                        <div class="flex-1 min-w-0 font-mono-cli flex items-start gap-2">\n                            <span class="${r} font-bold shrink-0">${escapeHtml(n)}</span>\n                            <span class="operator-log-line text-gray-300 leading-4">${escapeHtml(o)}</span>\n                        </div>\n                        <div class="w-8 text-right shrink-0"><i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${c ? "rotate-180" : ""}" id="net-icon-${l}"></i></div>\n                    </div>\n                    <div id="net-detail-${l}" class="${c ? "" : "hidden"} border-t p-4 font-mono-cli text-[10px]" style="border-color: var(--table-border)">\n                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Request Payload</div>\n                                <pre class="operator-code-block text-blue-300">${null == t.payload || "" === t.payload ? "(no payload)" : escapeHtml(JSON.stringify(t.payload, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Transmitted Headers</div>\n                                <pre class="operator-code-block text-emerald-300">${escapeHtml(JSON.stringify(t.headers, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Pipeline Telemetry</div>\n                                <pre class="operator-code-block text-amber-300">${t.telemetry && 0 !== Object.keys(t.telemetry).length ? escapeHtml(JSON.stringify(t.telemetry, null, 2)) : "(no telemetry)"}</pre>\n                            </div>\n                        </div>\n                        <div class="mt-4">\n                            <div class="text-gray-500 uppercase tracking-widest font-bold mb-2">Stack Runs</div>\n                            ${t.telemetry && Array.isArray(t.telemetry.stack_runs) && 0 !== t.telemetry.stack_runs.length ? `<div class="space-y-3">${t.telemetry.stack_runs.map((e) => `\n                                    <div class="rounded-lg border p-3" style="border-color: var(--table-border); background: rgba(255,255,255,0.03)">\n                                        <div class="flex items-center justify-between gap-3">\n                                            <div class="text-[11px] font-bold text-indigo-300">${escapeHtml(e.name || "Unnamed Stack")}</div>\n                                            <div class="text-[10px]" style="color: var(--text-subtle)">${escapeHtml(e.phase || "phase")} / ${escapeHtml(e.decision || "allow")}</div>\n                                        </div>\n                                        <div class="text-[10px] mt-1" style="color: var(--text-subtle)">reason: ${escapeHtml(e.decision_reason || "(none)")} / risk: ${e.risk_score ?? 0}</div>\n                                        <pre class="operator-code-block text-amber-300 mt-2">${escapeHtml(JSON.stringify(e.logs || [], null, 2))}</pre>\n                                    </div>\n                                `).join("")}</div>` : '<div class="text-[10px]" style="color: var(--text-subtle)">(no stack run logs)</div>'}\n                        </div>\n                    </div>\n                `),
+              (d.innerHTML = `\n                    <div class="flex px-6 py-2.5 cursor-pointer items-start gap-3" role="button" tabindex="0" aria-expanded="${c}" aria-controls="net-detail-${l}" onclick="toggleNetDetails('${l}')">\n                        <div class="w-40 font-mono-cli text-[10px]" style="color: var(--text-subtle)">${logTime(e.time)}</div>\n                        <div class="w-24 font-bold shrink-0" style="color: var(--text-muted)">${escapeHtml(i)}</div>\n                        <div class="flex-1 min-w-0 font-mono-cli flex items-start gap-2">\n                            <span class="${r} font-bold shrink-0">${escapeHtml(n)}</span>\n                            <span class="operator-log-line text-gray-300 leading-4">${escapeHtml(o)}</span>\n                        </div>\n                        <div class="w-8 text-right shrink-0"><i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${c ? "rotate-180" : ""}" id="net-icon-${l}"></i></div>\n                    </div>\n                    <div id="net-detail-${l}" class="${c ? "" : "hidden"} border-t p-4 font-mono-cli text-[10px]" style="border-color: var(--table-border)">\n                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Request Payload</div>\n                                <pre class="operator-code-block text-blue-300">${null == t.payload || "" === t.payload ? "(no payload)" : escapeHtml(JSON.stringify(t.payload, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Transmitted Headers</div>\n                                <pre class="operator-code-block text-emerald-300">${escapeHtml(JSON.stringify(t.headers, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Pipeline Telemetry</div>\n                                <pre class="operator-code-block text-amber-300">${t.telemetry && 0 !== Object.keys(t.telemetry).length ? escapeHtml(JSON.stringify(t.telemetry, null, 2)) : "(no telemetry)"}</pre>\n                            </div>\n                        </div>\n                        <div class="mt-4">\n                            <div class="text-gray-500 uppercase tracking-widest font-bold mb-2">Stack Runs</div>\n                            ${t.telemetry && Array.isArray(t.telemetry.stack_runs) && 0 !== t.telemetry.stack_runs.length ? `<div class="space-y-3">${t.telemetry.stack_runs.map((e) => `\n                                    <div class="rounded-lg border p-3" style="border-color: var(--table-border); background: rgba(255,255,255,0.03)">\n                                        <div class="flex items-center justify-between gap-3">\n                                            <div class="text-[11px] font-bold text-indigo-300">${escapeHtml(e.name || "Unnamed Stack")}</div>\n                                            <div class="text-[10px]" style="color: var(--text-subtle)">${escapeHtml(e.phase || "phase")} / ${escapeHtml(e.decision || "allow")}</div>\n                                        </div>\n                                        <div class="text-[10px] mt-1" style="color: var(--text-subtle)">reason: ${escapeHtml(e.decision_reason || "(none)")} / risk: ${e.risk_score ?? 0}</div>\n                                        <pre class="operator-code-block text-amber-300 mt-2">${escapeHtml(JSON.stringify(e.logs || [], null, 2))}</pre>\n                                    </div>\n                                `).join("")}</div>` : '<div class="text-[10px]" style="color: var(--text-subtle)">(no stack run logs)</div>'}\n                        </div>\n                    </div>\n                `),
               (() => {
                 const result = document.createElement("span"); result.className = "iv-request-outcome";
                 const telemetry = t.telemetry || {}, status = Number(telemetry.status);
                 result.textContent = `${telemetry.decision || "Outcome unknown"}${status >= 100 && status <= 599 ? ` · HTTP ${status}` : " · HTTP status not reported"}`;
                 d.querySelector(".flex-1.min-w-0")?.appendChild(result);
+                const exact=document.createElement("p");
+                exact.textContent="Received · "+(e.time||"Time unknown");
+                d.lastElementChild.prepend(exact);
               })(),
               a.appendChild(d));
           }),
             window.ivStableLogRows(t, a),
+            markLogDays(t),
             restoreFeedScroll(t, networkScroll),
             lucide.createIcons());
         }
-        async function fetchInternalNetworkLogs() {
-          try {
-            const e = await freshFetch(API.internalNetwork);
-            if (!e.ok) throw new Error();
-            renderInternalNetwork(await e.json());
-          } catch (e) {
-            showToast("Failed to load internal trace", "error");
+        function resetRequestFilters() {
+          document.getElementById("network-search").value = "";
+          document.getElementById("network-focus-filter").value = "all";
+          renderNetwork();
+        }
+        let lastControlRead = "";
+        function controlReadState(ok) {
+          const notice = document.getElementById("control-read-state");
+          if (ok) lastControlRead = logClock.format(new Date());
+          if (!notice) return;
+          notice.hidden = ok;
+          if (ok) return;
+          notice.querySelector("span").textContent = "Control traffic unavailable. " +
+            (lastControlRead ? "Showing the last read from " + lastControlRead : "No confirmed reading yet.");
+          if (!lastControlRead) {
+            document.getElementById("internal-network-summary-bar").replaceChildren();
+            document.getElementById("internal-network-feed").replaceChildren();
           }
+        }
+        async function fetchInternalNetworkLogs() {
+          if(getCurrentViewId()!=="internal-network")return;
+          const read=beginStreamRead("internal-network",API.internalNetwork);
+          const payload=await read.promise;
+          if(!read.current())return;
+          if(Array.isArray(payload?.logs))renderInternalNetwork(payload);
+          else controlReadState(false);
         }
         function renderInternalNetwork(e = null) {
           const t = document.getElementById("internal-network-feed"),
@@ -486,8 +1459,15 @@
               document.getElementById("internal-network-search")?.value || ""
             ).toLowerCase();
           if (!t) return;
+          if (!e && !lastControlRead && document.getElementById("control-read-state")?.hidden===false)return;
           const internalNetworkScroll = captureFeedScroll(t);
           e && (_internalNetworkLogs = sanitizeTraceLogList(e?.logs));
+          if (e) {
+            controlReadState(true);
+            showLogCoverage("internal-network", e);
+            starLogSummaries?.remember(_internalNetworkLogs,e);
+          }
+          identifyLogRows("inet", _internalNetworkLogs, row => [row.request_id,row.category,row.time,row.details]);
           const o = getSelectValue("internal-network-method-filter", "all"),
             r = getLogLimitValue("internal-network-limit", 120);
           if (!_internalNetworkLogs.length) {
@@ -496,6 +1476,10 @@
               internalNetworkClearedNoticeActive)
             )
               return;
+            if(starLogSummaries && lastControlRead) {
+              t.innerHTML = '<div class="p-4">No retained control calls were returned for this scope.</div>';
+              return;
+            }
             return void (t.innerHTML =
               '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Waiting for internal traffic...</div>');
           }
@@ -505,19 +1489,24 @@
               r = String(t.method || "GET").toUpperCase(),
               s = t.endpoint || t.path || "/unknown";
             if ("all" !== o && r !== o) return !1;
+            if (starLogSummaries && !starLogSummaries.accept(t)) return false;
             if (!n) return !0;
             return `${r} ${s} ${JSON.stringify(t)}`.toLowerCase().includes(n);
           });
-          renderInternalSummary(_internalNetworkLogs, s);
+          const controlRows = starLogSummaries ? starLogSummaries.fold("internal-network",s,r) : s.slice(0,r);
+          renderInternalSummary(s,controlRows);
+          if (!s.length) {
+            if(starLogSummaries) t.innerHTML = '<div class="p-4">No loaded calls match the current filters.</div>';
+            else t.innerHTML = '<div class="p-4">No control traffic matches this search and method.</div>';
+            return;
+          }
           const a = document.createDocumentFragment();
-          (s.slice(0, r).forEach((e) => {
+          (controlRows.forEach((e) => {
             const t = e.details || {},
               n = t.method || "GET",
               o = t.endpoint || t.path || "/unknown",
               r = "GET" === n ? "text-emerald-400" : "text-gray-300",
-              s =
-                "inet-" +
-                hashCode(e.time + e.category + JSON.stringify(e.details || {})),
+              s = e.rowKey,
               i = expandedInternalNetworkIds.has(s),
               l = document.createElement("div");
             ((l.id = s),
@@ -528,7 +1517,8 @@
               (l.className =
                 "operator-log-row group text-xs internal-net-log-row"),
               (l.style.borderColor = "var(--table-border)"),
-              (l.innerHTML = `\n                    <div class="flex px-6 py-2.5 cursor-pointer items-start gap-3" onclick="toggleInternalNetDetails('${s}')">\n                        <div class="w-40 font-mono-cli text-[10px]" style="color: var(--text-subtle)">${new Date(e.time).toLocaleTimeString()}</div>\n                        <div class="w-24 font-bold shrink-0" style="color: var(--text-muted)">INTERNAL</div>\n                        <div class="flex-1 min-w-0 font-mono-cli flex items-start gap-2">\n                            <span class="${r} font-bold shrink-0">${escapeHtml(n)}</span>\n                            <span class="operator-log-line text-gray-300 leading-4">${escapeHtml(o)}</span>\n                        </div>\n                        <div class="w-8 text-right shrink-0"><i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${i ? "rotate-180" : ""}" id="inet-icon-${s}"></i></div>\n                    </div>\n                    <div id="inet-detail-${s}" class="${i ? "" : "hidden"} border-t p-4 font-mono-cli text-[10px]" style="border-color: var(--table-border)">\n                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Payload</div>\n                                <pre class="operator-code-block text-blue-300">${null == t.payload || "" === t.payload ? "(no payload)" : escapeHtml(JSON.stringify(t.payload, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Headers</div>\n                                <pre class="operator-code-block text-emerald-300">${escapeHtml(JSON.stringify(t.headers || {}, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Meta</div>\n                                <pre class="operator-code-block text-amber-300">${escapeHtml(JSON.stringify({ path: t.path || o, query: t.query || null, url: t.url || o, ip: t.ip || "" }, null, 2))}</pre>\n                            </div>\n                        </div>\n                    </div>\n                `),
+              (l.innerHTML = `\n                    <div class="flex px-6 py-2.5 cursor-pointer items-start gap-3" role="button" tabindex="0" aria-expanded="${i}" aria-controls="inet-detail-${s}" onclick="toggleInternalNetDetails('${s}')">\n                        <div class="w-40 font-mono-cli text-[10px]" style="color: var(--text-subtle)">${logTime(e.time)}</div>\n                        <div class="w-24 font-bold shrink-0" style="color: var(--text-muted)">INTERNAL</div>\n                        <div class="flex-1 min-w-0 font-mono-cli flex items-start gap-2">\n                            <span class="${r} font-bold shrink-0">${escapeHtml(n)}</span>\n                            <span class="operator-log-line text-gray-300 leading-4">${escapeHtml(o)}</span>\n                        </div>\n                        <div class="w-8 text-right shrink-0"><i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${i ? "rotate-180" : ""}" id="inet-icon-${s}"></i></div>\n                    </div>\n                    <div id="inet-detail-${s}" class="${i ? "" : "hidden"} border-t p-4 font-mono-cli text-[10px]" style="border-color: var(--table-border)">\n                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Payload</div>\n                                <pre class="operator-code-block text-blue-300">${null == t.payload || "" === t.payload ? "(no payload)" : escapeHtml(JSON.stringify(t.payload, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Headers</div>\n                                <pre class="operator-code-block text-emerald-300">${escapeHtml(JSON.stringify(t.headers || {}, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Meta</div>\n                                <pre class="operator-code-block text-amber-300">${escapeHtml(JSON.stringify({ path: t.path || o, query: t.query || null, url: t.url || o, ip: t.ip || "" }, null, 2))}</pre>\n                            </div>\n                        </div>\n                    </div>\n                `),
+              starLogSummaries?.describe(l,t), starLogSummaries?.label(l,e),
               window.ivEnhanceControlTrace?.(l, t), a.appendChild(l));
           }),
             window.ivStableLogRows(t, a),
@@ -546,6 +1536,7 @@
               : (t.classList.add("hidden"),
                 expandedNetworkIds.delete(e),
                 (n.style.transform = "rotate(0deg)")));
+          syncLogDisclosure(t);
         }
         function toggleInternalNetDetails(e) {
           const t = document.getElementById(`inet-detail-${e}`),
@@ -558,6 +1549,7 @@
               : (t.classList.add("hidden"),
                 expandedInternalNetworkIds.delete(e),
                 n && (n.style.transform = "rotate(0deg)")));
+          syncLogDisclosure(t);
         }
         function updateWorkloadBulkActions() {
           const e = document.getElementById("workload-bulk-actions"),
@@ -576,6 +1568,10 @@
             );
             if (e.checked) checkedOnPage++;
           });
+          const hidden = r - checkedOnPage;
+          if (hidden > 0) t.textContent += " · " + hidden + " outside this list. Clear selection or restore the full list.";
+          const toggle = e.querySelector(".ns-bulk-toggle");
+          if (toggle) toggle.disabled = hidden > 0;
           n &&
             ((n.checked = !!o.length && checkedOnPage === o.length),
             (n.indeterminate = checkedOnPage > 0 && checkedOnPage < o.length));
@@ -596,38 +1592,46 @@
           updateWorkloadBulkActions();
           window.dispatchEvent(new Event("iv:fleet-checks-change"));
         }
-        async function sendSelectedNodeCommand(e, ids = fleetSelectionState.selectedWorkloadIds) {
-          const t = [...ids];
-          if (!(await reviewFleetTargets(`Send ${e.toUpperCase()} to selected workloads`, "workload", t, { danger: e === "stop" }))) return;
-          const n = async (n = "") => {
+        async function sendSelectedNodeCommand(command, selection = fleetSelectionState.selectedWorkloadIds, stillEligible) {
+          const ids = [...selection];
+          const title = command === "doctor" ? "Diagnose workloads" : command === "restart" ? "Restart workloads" : "Stop workloads";
+          if (!(await reviewFleetTargets(title, "workload", ids, {danger: command === "stop"}))) return;
+          const submit = async (approval = "") => {
+            if (!workloadRequestAllowed(ids, command)) return;
+            if (stillEligible && !stillEligible()) {
+              showToast("The failed targets changed. Review the latest results before retrying.", "error");
+              return;
+            }
+            ids.forEach(id => workloadDispatching.add(id));
+            const unknown = "The batch outcome is unconfirmed. Check recent operations before requesting it again.";
             try {
-              const o = { "Content-Type": "application/json" };
-              APP_STATE.demo_mode || (o["X-Infraveil-Approval"] = n);
-              const r = await fetch("/client/api/agent/command-batch", {
-                method: "POST",
-                headers: o,
-                body: JSON.stringify({ agent_ids: t, command: e }),
+              const headers = { "Content-Type": "application/json" };
+              if (!APP_STATE.demo_mode) headers["X-Infraveil-Approval"] = approval;
+              const response = await fetch("/client/api/agent/command-batch", {
+                method:"POST", headers, body:JSON.stringify({agent_ids:ids, command}),
               });
-              const s = await r.json().catch(() => ({}));
-              if (!r.ok) throw new Error(s.error || "Action denied");
-              await updateDashboardData();
-              showToast(
-                `${e} sent to ${s.target_count || t.length} workload${1 === (s.target_count || t.length) ? "" : "s"} as one batch.`,
-                "success",
-              );
-            } catch (e) {
-              showToast(
-                e.message || "Could not send workload command.",
-                "error",
-              );
+              const data = await response.json().catch(() => null);
+              if (window.ivWorkspace?.stale) return;
+              if (!response.ok) throw new Error(data?.error || unknown);
+              if (data?.success !== true || !Array.isArray(data.command_ids) || data.command_ids.length !== ids.length ||
+                  data.command_ids.some(id => typeof id !== "string" || !id.trim()) || new Set(data.command_ids).size !== ids.length ||
+                  (data.target_count !== undefined && data.target_count !== ids.length)) throw new Error(unknown);
+              for (const id of ids) fleetSelectionState.selectedWorkloadIds.delete(id);
+              updateWorkloadBulkActions();
+              window.dispatchEvent(new Event("iv:fleet-checks-change"));
+              window.ivTrackWorkloadBatch?.(command, ids, data.command_ids);
+              showToast(command + " requested for " + ids.length + (ids.length===1 ? " workload." : " workloads."), "info");
+              try { await updateDashboardData(); }
+              catch { showToast("Batch requested. Refresh recent operations to check the results.", "info"); }
+            } catch (error) {
+              showToast(error.name === "NotAllowedError" ? "Passkey approval cancelled." :
+                error instanceof TypeError ? unknown : error.message || unknown, "error");
+            } finally {
+              ids.forEach(id => workloadDispatching.delete(id));
             }
           };
-          APP_STATE.demo_mode
-            ? n()
-            : showActionPrompt(
-                `Send ${e.toUpperCase()} to ${t.length} selected workload${1 === t.length ? "" : "s"}`,
-                async (e) => n(e),
-              );
+          if (APP_STATE.demo_mode) return submit();
+          showActionPrompt(title, submit);
         }
         async function deleteSelectedWorkloads() {
           const ids = [...fleetSelectionState.selectedWorkloadIds];
@@ -697,7 +1701,7 @@
             controlLines: s.length,
             securityLines: Number(fleetSignals.security_events ?? a.length),
             commandReceipts: Number(inventory.receipts ?? i.length),
-            launcherCapabilities: [...new Set(t.flatMap((e) => e.runtime_status?.capabilities || []))],
+            launcherCapabilities: [...new Set(t.flatMap((e) => e.runtime_status?.launcher_capabilities || e.runtime_status?.capabilities || []))],
             agentCapabilities: [...new Set(n.flatMap((e) => e.runtime_status?.capabilities || e.runtime_status?.agent_capabilities || []))],
           };
         }
@@ -707,13 +1711,37 @@
         function actionRow(e, t, n, o) {
           return `<button data-view="${escapeHtml(e)}" onclick="switchView(this.dataset.view)" class="w-full text-left rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] px-4 py-3 transition"><div class="flex items-start justify-between gap-3"><div><div class="text-xs text-white font-semibold">${escapeHtml(t)}</div><div class="text-[11px] mt-1 leading-relaxed" style="color: var(--text-muted)">${escapeHtml(n)}</div></div><span class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">${escapeHtml(o)}</span></div></button>`;
         }
-        function capabilityList(e) {
-          return e.length ? e.slice(0, 12).map((e) => `<div class="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-xs text-white/85 font-mono-cli break-words">${escapeHtml(e)}</div>`).join("") : '<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-4 py-4 text-xs" style="color: var(--text-muted)">No live capability report yet. Connect the launcher and wait for heartbeat.</div>';
+        function capabilityList(e, rows) {
+          const stamp=Math.max(0,...(rows||[]).map(row=>Number(row.runtime_status_at)||0));
+          const asOf=stamp?"Last report · "+new Date(stamp*1000).toLocaleString():"No report time available";
+          if(!e.length)return `<p class="ns-empty">Capabilities were not reported. ${escapeHtml(asOf)}. Check connection status separately.</p>`;
+          const names={"nonce-backed-machine-requests":"Replay protection for machine requests","candidate-agent-rollback":"Restore a previous agent after a failed update"};
+          return `<p>${escapeHtml(asOf)}</p>`+e.map(key=>`<details class="ns-item" data-iv-row-key="cap:${escapeHtml(String(key))}"><summary>${escapeHtml(names[key]||String(key).replace(/[-_]/g," "))}</summary><code>${escapeHtml(String(key))}</code></details>`).join("");
         }
-        function runtimeCopy(e, t = "Value") {
+        async function runtimeCopy(e, t = "Value", source = null) {
           const n = String(e || "");
-          if (!n) return showToast(`${t} is empty`, "error");
-          navigator.clipboard?.writeText(n).then(() => showToast(`${t} copied`, "success")).catch(() => showToast(`Could not copy ${t.toLowerCase()}`, "error"));
+          const feedback = source?.closest?.("#trust-identity-list .iv-card-actions")?.querySelector("[data-copy-status]");
+          const attempt = {};
+          if (feedback) {
+            clearTimeout(feedback.dismissCopy);
+            feedback.pendingCopy = attempt;
+            feedback.textContent = "Copying…";
+          }
+          const show = (message, kind) => {
+            if (!feedback) return showToast(message,kind);
+            if (!feedback.isConnected || feedback.pendingCopy !== attempt) return;
+            feedback.textContent = message;
+            if (kind === "success") feedback.dismissCopy = setTimeout(() => {
+              if (feedback.pendingCopy===attempt) feedback.textContent = "";
+            }, 2400);
+          };
+          if (!n) return show(`${t} is empty`, "error");
+          try {
+            await navigator.clipboard.writeText(n);
+          } catch {
+            return show(`Could not copy ${t.toLowerCase()}.`+(feedback?" Select the value in technical details.":""), "error");
+          }
+          show(`${t} copied`, "success");
         }
         function runtimeEvidenceAttribute(value) {
           // JSON preserves control characters; HTML escaping keeps the value in one data attribute.
@@ -734,42 +1762,63 @@
           event.preventDefault();
           const value = runtimeEvidenceValue(copy ? copy.dataset.runtimeCopy : trace.dataset.runtimeTrace);
           if (value === null) return showToast("This value is unavailable. Refresh and try again.", "error");
-          if (copy) runtimeCopy(value, copy.dataset.runtimeCopyLabel || "Value");
-          else openRequestTraceFor(value);
+          if (copy) runtimeCopy(value, copy.dataset.runtimeCopyLabel || "Value", copy);
+          else if (trace.dataset.workload) openRequestTraceFor(value, trace.dataset.workload, trace.dataset.host);
+          else showToast("This route has no workload target. Refresh the report.", "error");
         }
         document.addEventListener("click", handleRuntimeEvidenceClick);
-        function openAgentLogs(e) {
-          if (e && window.setGlobalFleetScope) {
-            const agent = (window.__latestStatusPayload?.agents || []).find((item) => item.agent_id === e);
-            window.setGlobalFleetScope({
-              kind: "agent",
-              id: e,
-              hostId: agent?.host_id || agent?.launcher_host_id || "",
-              label: agent?.name || agentNames[e] || e,
-            });
-          }
-          switchView("app-logs");
+        function inspectRuntimeWorkload(id, view, hostHint = "", nameHint = "") {
+          if (!id || id === "all" || !window.ivWorkspace?.canView(view) ||
+              window.ivWorkspace.stale || window.ivWorkspace.checkingAccess || !window.ivDesk?.openScope) return;
+          const agent = (window.__macroStatusPayload?.agents || []).find(item => item.agent_id === id) ||
+            (window.__latestStatusPayload?.agents || []).find(item => item.agent_id === id) ||
+            (window.__latestStatusPayload?.overview?.rows || []).find(item => item.agent_id === id);
+          const scope = window.getFleetScope?.();
+          const host = agent?.launcher_host_id || agent?.host_id || hostHint ||
+            (scope?.kind === "agent" && scope.id === id ? scope.hostId : "");
+          const label = agent?.name || nameHint || (Object.hasOwn(agentNames, id) && agentNames[id]) || id;
+          if (view === "app-logs") window.ivDesk.clearLogWindow?.();
+          window.ivDesk.openScope("agent", id, label, host, view);
         }
-        function openRequestTraceFor(e) {
+        function openAgentLogs(e) {
+          inspectRuntimeWorkload(e, "app-logs");
+        }
+        function matchesGatewayPath(pattern,path) {
+          const actual=String(path).split("?")[0];
+          if (!actual.startsWith("/")) return false;
+          return pattern==="*" || pattern==="/*" || (pattern.endsWith("/*") ? actual.startsWith(pattern.slice(0,-1)) : pattern===actual);
+        }
+        function openRequestTraceFor(e, id, host) {
+          if (!window.ivWorkspace?.canView("network") || window.ivWorkspace.stale || window.ivWorkspace.checkingAccess) return;
+          document.getElementById("network-focus-filter").value="all";
           const t = document.getElementById("network-search");
-          t && e && (t.value = e);
-          switchView("network");
+          if (t) t.value = e || "";
+          if (id) inspectRuntimeWorkload(id, "network", host);
+          else switchView("network");
           shouldRenderHeavyView("network") && renderNetwork();
         }
         function openPipelineFor(e) {
-          const t = document.getElementById("pipeline-log-agent-filter");
-          t && e && (t.value = e);
-          switchView("pipeline-logs");
-          refreshPipelineAnalytics();
+          if (!e || e === "all" || !window.ivWorkspace?.canView("pipeline-logs") ||
+              window.ivWorkspace.stale || window.ivWorkspace.checkingAccess) return;
+          for (const key of ["agent-filter","stack-filter","decision-filter","search"])
+            document.getElementById("pipeline-log-"+key).value="";
+          window.ivPipelineOverview?.clearSelection();
+          inspectRuntimeWorkload(e, "pipeline-logs");
         }
         function sendSingleAgentCommand(e, t) {
           return sendNodeCommand(e, t);
         }
         function copyTrustSummary() {
-          const e = window.__latestStatusPayload || {},
+          const e = window.ivFleetSurfacePayload?.("trust-receipts");
+          const list = document.getElementById("trust-identity-list");
+          if (!e || !list || window.ivWorkspace?.stale || window.ivWorkspace?.checkingAccess ||
+              !window.ivWorkspace?.canView?.("trust-receipts")) return;
+          const displayed = new Set(Array.from(list.querySelectorAll("[data-iv-row-key]"), el => el.dataset.ivRowKey)),
             t = [
-              ...(e.launcher_hosts || []).map((e) => `launcher ${e.name || e.host_id}: source=${e.runtime_status?.launcher_source_hash || ""} host=${e.runtime_status?.host_fingerprint || ""}`),
-              ...(e.agents || []).map((e) => `agent ${e.name || e.agent_id}: agent_source=${e.runtime_status?.agent_source_hash || ""} host=${e.runtime_status?.host_fingerprint || ""} contract=${e.payload_hash || e.runtime_status?.payload_hash || ""}`),
+              ...(e.launcher_hosts || []).filter(row=>displayed.has("host:"+row.host_id))
+                .map(row=>`Server ${row.name || row.host_id} · source=${row.runtime_status?.launcher_source_hash || "not reported"} host=${row.runtime_status?.host_fingerprint || "not reported"}`),
+              ...(e.agents || []).filter(row=>displayed.has("agent:"+(row.agent_id||row.id)))
+                .map(row=>`Agent ${row.name || row.agent_id} · source=${row.runtime_status?.agent_source_hash || "not reported"} host=${row.runtime_status?.host_fingerprint || "not reported"} assigned=${row.payload_hash || "not assigned"} reported=${row.runtime_status?.payload_hash || "not reported"}`),
             ].join("\n");
           runtimeCopy(t, "Trust summary");
         }
@@ -778,8 +1827,8 @@
           return [
             ["Machine Identity", `${t.launcherProof}/${t.launcherCount} launchers · ${t.agentProof}/${t.agentCount} agents`, "Launcher/agent source hashes, runtime versions, host fingerprints, platform data, and signed sync."],
             ["Reported service contracts", `${t.payloadProof}/${t.agentCount} workloads`, "Recorded contract identities, not current process liveness. Check Workloads for fresh app health."],
-            ["Processes", `${t.supervisedServices} services · ${t.processLines} signals`, "Startup, stdout, stderr, exits, health failures, restart counts, and manifest mode."],
-            ["Requests", `${t.requestLines} requests`, "Method, path, headers, payload preview, and telemetry from live traffic."],
+            ["Processes", `${t.supervisedServices} service${t.supervisedServices===1?"":"s"}`, "Supervised services in the selected inventory."],
+            ["Gateway requests · entire fleet", Number.isFinite(_opsState?.fleet_intelligence?.summary?.requests)?`${t.requestLines} request${t.requestLines===1?"":"s"}`:"No summary", "Fleet intelligence · "+(_opsState?.fleet_intelligence?.window_minutes?"last "+_opsState.fleet_intelligence.window_minutes+" minutes":"window unavailable")+". Open Gateway requests for scoped records."],
             ["Security", `${t.securityLines} events`, "Honeypots, suspicious paths, rate limits, geo rules, blocks, and policy outcomes."],
             ["Actions", `${t.commandReceipts} receipts`, "Restart, stop, doctor, workspace clear, recovery actions, and action receipts."],
             ["Cache", `${t.cacheProof}/${t.agentCount} caches`, "Encrypted local cache and known-good payload fallback state."],
@@ -805,8 +1854,8 @@
             ["Action Receipts", n.commandReceipts, "Recent controlled actions with receipts."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
           o && (o.innerHTML = evidenceChains(e).map((e) => evidenceCard(e[0], e[1], e[2])).join(""));
-          s && (s.innerHTML = capabilityList(n.launcherCapabilities));
-          a && (a.innerHTML = capabilityList(n.agentCapabilities));
+          if(s)window.ivStableLogRows(s,capabilityList(n.launcherCapabilities,e.launcher_hosts));
+          if(a)window.ivStableLogRows(a,capabilityList(n.agentCapabilities,e.agents));
           const hosts=document.getElementById("ns-runtime-hosts");
           if(hosts){
             const agents=e?.agents||[];
@@ -844,7 +1893,7 @@
         }
         function renderRuntimeSurfacePending(view) {
           const config = {
-            "cache-queue": { summary: "cache-queue-summary", lists: ["cache-queue-agent-list"], titles: ["Encrypted Cache", "Cached Versions", "Queued Events", "Dropped Events"] },
+            "cache-queue": { summary: "cache-queue-summary", lists: ["cache-queue-agent-list"], titles: ["Cache reported", "Saved versions", "Queued reports", "Dropped reports"] },
             "process-supervisor": { summary: "process-supervisor-summary", lists: ["process-supervisor-service-list", "process-supervisor-manifest-list"], titles: ["Services", "Restarts", "Health Failures", "Mounts"] },
             "gateway-routes": { summary: "gateway-routes-summary", lists: ["gateway-route-list"], titles: ["Gateways", "Routes", "Services", "Requests"] },
           }[view];
@@ -855,6 +1904,31 @@
             const list = document.getElementById(id);
             if (list) list.innerHTML = `<div role="status" class="rounded-xl border border-dashed border-white/10 px-4 py-4 text-xs" style="color: var(--text-muted)">${unavailable ? "Received workload data is unavailable for the selected scope. Retry when access or the connection is restored." : "Loading received workload data for the selected scope."}</div>`;
           });
+        }
+        function bindCacheMaintenance(ready=true) {
+          const action=document.getElementById("cache-clear-workspace"), description=document.getElementById("cache-clear-target");
+          if(!action || !description)return;
+          const scope=window.getFleetScope?.();
+          const allowed=()=>window.ivWorkspace?.allowed("fleet.manage") && !window.ivWorkspace.stale && !window.ivDashboardAccess?.paused;
+          const target=ready && allowed() && scope?.kind==="launcher" && scope.id;
+          action.disabled=!target;
+          if (document.body?.classList?.contains("iv-signed")) {
+            const server=scope?.kind==="launcher" && scope.id;
+            const text=!allowed() ? "Server maintenance is unavailable with the current workspace access."
+              : !server ? "In Servers, open a server and choose “Focus this server”."
+              : !target ? window.ivFleetSurfaceReadState?.("cache-queue")==="unavailable"
+                ? "Server inventory is unavailable. Restore access or retry to review this action."
+                : "Waiting for the selected server’s workload inventory."
+              : "Selected server · "+(scope.label || scope.id);
+            if (description.textContent!==text) description.textContent=text;
+          } else description.textContent=target
+            ? "This stops all workloads on "+(scope.label || "the selected server")+" and clears the local launcher workspace. Review the server before continuing."
+            : "Select a server in Servers before clearing a local workspace. This affects every workload on that server.";
+          action.onclick=()=>{
+            const current=window.getFleetScope?.();
+            if(!target || !allowed() || current?.kind!=="launcher" || current.id!==target)return;
+            sendLauncherCommand("clear-workspace",target);
+          };
         }
         function cacheQueueRows(e) {
           const t = document.getElementById("cache-queue-filter")?.value || "all",
@@ -884,32 +1958,41 @@
               i = runtimeReportedCount(t.event_queue_size),
               c = runtimeReportedCount(t.event_drop_count);
             const id=e.agent_id || e.id || "";
-            const tone=n.known_good_available===true || n.rollback_available===true?"good":n.cache_present||n.encrypted?"warn":"idle";
+            const canControl=window.ivWorkspace?.allowed?.("workloads.control") && !window.ivWorkspace.stale;
+            const age=workloadReportAge(e.runtime_status_at || e.runtime_heartbeat_at,workloadEvidenceClock());
+            const stale=(n.cache_present || n.encrypted || n.known_good_available || n.rollback_available) &&
+              (e.operator_stopped || e.status!=="online" || age===null || age>=70);
+            const tone=stale?"warn":n.known_good_available===true || n.rollback_available===true?"good":n.cache_present||n.encrypted?"warn":"idle";
             return `<details class="ns-item" data-iv-row-key="cache:${escapeHtml(id)}">
               <summary class="ns-row">
                 <span class="ns-object"><span class="ns-glyph"><i data-lucide="database"></i></span><span><strong>${escapeHtml(r)}</strong>
                 <small>${n.cached_at?"Cached "+escapeHtml(new Date(1000*Number(n.cached_at)).toLocaleString()):"No cache timestamp"}</small></span></span>
-                <span class="ns-state" data-tone="${tone}">${escapeHtml(a)}</span>
-                <span class="ns-cell" data-label="Versions">${runtimeReportedCount(n.version_count,n.cached_versions)}</span>
+                <span class="ns-state" data-tone="${tone}">${stale?"Cache report stale":escapeHtml(a)}</span>
+                <span class="ns-cell" data-label="Versions">${runtimeReportedCount(null,n.cached_versions)}</span>
                 <span class="ns-cell" data-label="Queued reports">${i}</span>
                 <span class="ns-cell" data-label="Dropped" data-tone="${Number(c)>0?"warn":"idle"}">${c}</span>
                 <span class="ns-disclose">Inspect</span>
               </summary>
               <div class="ns-reveal">
-                <p>Runtime contract · <code>${escapeHtml(String(s))}</code></p>
+                <p>Assigned package · <code>${escapeHtml(e.payload_hash || "Not reported")}</code></p>
+                <p>Reported package · <code>${escapeHtml(t.payload_hash || n.active_payload_hash || "Not reported")}</code></p>
+                ${stale?"<p>The last cache report cannot confirm a usable rollback copy now. Wait for a fresh agent report before taking action.</p>":
+                  tone==="warn"?"<p>The agent reported cached files but did not confirm a usable, verified recovery package. Promotion alone does not guarantee a second copy. "+(canControl?"Run diagnostics before clearing any cache.":"Ask an operator to run diagnostics.")+"</p>":
+                  n.known_good_available && !n.rollback_available?"<p>The verified copy matches the running package. No different rollback package is reported.</p>":""}
                 ${recovery.phase ? `<div class="iv-assurance-item mt-3"><div><strong>${escapeHtml(recovery.phase === "blocked" ? "Automatic retries paused" : recovery.phase === "repairing" ? "Verifying recovery" : "Retrying runtime")} · ${Number(recovery.attempts || 0)}/${Number(recovery.limit || 3)} attempts</strong><span>${escapeHtml(recovery.cause || "Failure details not reported")}</span><span>${escapeHtml(recovery.repair?.detail || "")}</span><span>${escapeHtml(recovery.next_action || "Inspect Agent logs before retrying.")}</span></div></div>` : ""}
               ${allocation.ports ? `<div class="iv-detail-grid mt-3">${Object.entries(allocation.ports).map(([role, port]) => `<div><span>${escapeHtml(role === "gateway" ? "Gateway port" : role.replace("service:", "Service · "))}</span><code>${Number(port.assigned)}${port.changed ? ` · preferred ${Number(port.preferred)}` : ""}</code></div>`).join("")}</div>` : ""}
                 <div class="ns-actions">
-                  <button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'restart')" class="ns-small">Restart workload</button>
-                <button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'doctor')" class="ns-small">Diagnose</button>
+                ${canControl?`<button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'restart')" class="ns-small">Restart workload</button>
+                <button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'doctor')" class="ns-small">Diagnose</button>`:""}
                 <button type="button" data-workload="${escapeHtml(id)}" onclick="openAgentLogs(this.dataset.workload)" class="ns-small">Logs</button>
-                <button data-runtime-copy="${runtimeEvidenceAttribute(String(s))}" data-runtime-copy-label="Runtime contract hash" class="ns-small">Copy Hash</button>
+                ${s!=="not reported"?`<button data-runtime-copy="${runtimeEvidenceAttribute(String(s))}" data-runtime-copy-label="Package hash" class="ns-small">Copy ${e.payload_hash?"assigned":"reported"} hash</button>`:""}
                 </div>
               </div></details>`;
           });
         }
         function renderCacheQueue(e) {
           e = runtimeSurfacePayload("cache-queue", e);
+          bindCacheMaintenance(!!e);
           if (!e) return renderRuntimeSurfacePending("cache-queue");
           const t = document.getElementById("cache-queue-summary");
           if (!t) return;
@@ -922,19 +2005,38 @@
             cachedAgents = Number(inventory.cache_proof ?? s),
             cachedVersions = Number(inventory.cached_versions ?? r);
           t.innerHTML = [
-            ["Encrypted Cache", `${cachedAgents}/${n.agentCount}`, "Agents with encrypted runtime cache reported."],
-            ["Cached Versions", cachedVersions.toLocaleString(), "Stored runtime versions; health verification is separate."],
-            ["Queued Events", n.queuedEvents, "Telemetry events waiting to post."],
-            ["Dropped Events", n.droppedEvents, "Telemetry dropped under backpressure."],
+            ["Cache reported", `${cachedAgents}/${n.agentCount}`, "Workloads reporting local cache files; a usable recovery copy requires separate verification."],
+            ["Saved versions", cachedVersions.toLocaleString(), "Stored runtime versions; health verification is separate."],
+            ["Queued reports", n.queuedEvents, "Runtime reports waiting for delivery to Infraveil."],
+            ["Dropped reports", n.droppedEvents, "Reports removed when the local delivery queue reached its limit."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
           const rows = cacheQueueRows(e);
-          a && window.ivStableLogRows(a, rows.join("") || `<div class="rounded-xl border border-dashed border-white/10 px-4 py-4 text-xs" style="color: var(--text-muted)">${o.length ? "No received workload rows match the current filters." : "No workload recovery reports have been received for this scope."}</div>`);
+          if(a){
+            a.dataset.matches=String(rows.length);
+            window.ivStableLogRows(a,rows.join("")||'<div class="ns-empty">No matching workloads on this page. <button class="ns-small" type="button" data-cache-reset>Reset filters</button></div>');
+            const reset=a.querySelector("[data-cache-reset]");
+            if(reset)reset.onclick=()=>{
+              document.getElementById("cache-queue-filter").value="all";
+              document.getElementById("cache-queue-threshold").value="1";
+              const field=ensureFleetSurfaceToolbar("cache-queue")?.querySelector("input");
+              if(field){field.value="";field.dispatchEvent(new Event("input",{bubbles:true}));}
+              renderCacheQueue(e);
+            };
+            updateFleetSurfaceToolbar("cache-queue");
+          }
           lucide.createIcons();
         }
         function agentRuntimeState(e) {
           const t = e?.runtime_status || {},
             n = e?.runtime || {};
           return { ...n, ...t, manifest: t.manifest || e?.manifest || n.manifest || {}, payload_cache: t.payload_cache || e?.payload_cache || n.payload_cache || {} };
+        }
+        function processResidentMemory(service) {
+          const bytes = service.process_rss_bytes;
+          if (!service.observation_current || service.alive !== true || service.source !== "runtime" ||
+              !Number.isSafeInteger(service.pid) || service.pid <= 0 ||
+              !Number.isSafeInteger(bytes) || bytes <= 0) return "";
+          return bytes < 104858 ? "<0.1 MiB" : (bytes / 1048576).toFixed(1) + " MiB";
         }
         function processSupervisorServices(e) {
           const t = agentRuntimeState(e),
@@ -953,7 +2055,10 @@
               pid: !stopped && current ? service.pid : 0,
               last_reported_pid: service.pid,
               observation_current: !stopped && current,
-              display_state: stopped ? String(e?.status).toLowerCase()==="stopping" ? "Stopping" : "Stopped (operator)" : !current ? "Report stale / unavailable" : service.healthy === false ? "Unhealthy" : service.alive === true ? "Alive" : service.status || "Stopped",
+              display_state: stopped ? String(e?.status).toLowerCase()==="stopping" ? "Stopping" : "Stopped (operator)" :
+                !current ? "Report stale / unavailable" :
+                t.payload_mode==="process" && awaitingFirstHttpCheck(service) ? "Awaiting first HTTP check" :
+                service.healthy === false ? "Unhealthy" : service.alive === true ? "Alive" : service.status || "Stopped",
               source: !stopped && current ? "runtime" : "runtime-history",
               report_note: stopped || !current ? `Retained report, not current process evidence. ${evidence.ageText}` : "",
               runtime_mode: service.runtime || (Array.isArray(n.services) ? n.services.find(row=>row.name===service.name)?.runtime : null) || e?.runtime_profile || t.payload_mode || n.mode || "-",
@@ -969,6 +2074,20 @@
             health_failures: 0,
             runtime_mode: o.runtime || n.mode || t.mode || "-",
           }));
+        }
+        function openProcessHistory(button) {
+          const {workload,host,label} = button.dataset;
+          if (!workload || !window.ivWorkspace?.canView("overview")) return;
+          window.ivDesk.openScope("agent",workload,label,host,"overview");
+          requestAnimationFrame(() => {
+            const current = window.getFleetScope?.();
+            if (current?.kind !== "agent" || current.id !== workload || getCurrentViewId() !== "overview") return;
+            const heading = document.getElementById("review-history-title");
+            if (!heading) return;
+            heading.tabIndex = -1;
+            heading.focus({preventScroll:true});
+            heading.scrollIntoView({block:"center"});
+          });
         }
         function processSupervisorRows(e) {
           const t = document.getElementById("process-supervisor-filter")?.value || "all",
@@ -988,7 +2107,16 @@
                 r = n.display_state || (n.alive ? "Alive" : "Stopped"),
                 s = n.source === "manifest";
               const id=e.agent_id || e.service_id || e.id || "";
-              const tone=!n.observation_current?"idle":!n.alive||n.healthy===false?"bad":n.healthy===true?"good":"warn";
+              const latestCommand=e.current_command_receipt || e.last_command_receipt;
+              const eligible=!s && window.ivDesk?.canRestartApplication?.(e,t,n,e.launcher_host_id);
+              const check=n.health_path || n.health || (n.health_check==="http" ? "Local HTTP" :
+                n.health_check==="process" ? "Process only" : "Not reported");
+              const guidance=eligible ? "Restart application replaces only this process. Restart workload can interrupt all services and gateway traffic." :
+                n.manager==="systemd" ? "This service is observed. Use its own process manager to restart it." :
+                APP_STATE.demo_mode ? "Application-only restart requires a private workspace. Restart workload affects every service and its gateway." :
+                "Application-only restart needs a current, running Linux process on the assigned release. Restart workload also replaces the agent and may interrupt traffic.";
+              const tone=!n.observation_current || n.display_state==="Awaiting first HTTP check" ? "idle" :
+                !n.alive||n.healthy===false?"bad":n.healthy===true?"good":"warn";
               return `<details class="ns-item" data-iv-row-key="proc:${escapeHtml(JSON.stringify([id,o]))}">
                 <summary class="ns-row">
                   <span class="ns-object"><span class="ns-glyph"><i data-lucide="activity"></i></span><span><strong>${escapeHtml(e.name||id||"Workload")}</strong><small>${escapeHtml(o)} · ${escapeHtml(n.runtime_mode||n.runtime||t.manifest?.mode||"Unspecified")}</small></span></span>
@@ -996,16 +2124,22 @@
                   <span class="ns-cell" data-label="Process ID">${escapeHtml(String(n.pid||"—"))}</span>
                   <span class="ns-cell" data-label="Restarts">${s?"—":runtimeReportedCount(n.restart_count)}</span>
                   <span class="ns-cell" data-label="Failed checks">${s?"—":runtimeReportedCount(n.health_failures)}</span>
-                  <span class="ns-disclose">Details</span>
+                  <span class="ns-disclose">Actions</span>
                 </summary>
                 <div class="ns-reveal">
                   ${s?'<p>Declared in the runtime contract. The agent has not confirmed a live process.</p>':""}
                   ${n.report_note?`<p>${escapeHtml(n.report_note)}${n.last_reported_pid?` Last reported PID ${escapeHtml(String(n.last_reported_pid))}`:""}</p>`:""}
+                  ${processResidentMemory(n) ? `<p>Process memory (RSS) · ${escapeHtml(processResidentMemory(n))}</p>` : ""}
+                  <p>Service port · ${escapeHtml(String(n.port ?? "Not reported"))} · Health check · ${escapeHtml(String(check))}${n.health_observed_at ? " · Last observed "+escapeHtml(formatDashboardReportTime(n.health_observed_at)) : ""}</p>
+                  ${window.ivWorkspace?.allowed?.("workloads.control") ? `<p>${escapeHtml(guidance)}</p>` : ""}
+                  <p>Latest command · ${escapeHtml([latestCommand?.command === "doctor" ? "Diagnose" : latestCommand?.command,latestCommand?.status,latestCommand?.error].filter(Boolean).join(" · ") || "None reported")}</p>
                   <div class="ns-actions">
-                    ${!s && t.app_restart_protocol === 1 && n.manager === "agent" && n.alive === true && /^[0-9a-f]{32}$/.test(n.instance || "") && !APP_STATE.demo_mode && window.ivWorkspace?.allowed?.("workloads.control") ? `<button type="button" data-agent="${escapeHtml(e.agent_id || e.service_id || e.id || "")}" data-host="${escapeHtml(t.app_restart_host || "")}" data-label="${escapeHtml(e.name || "")}" data-service="${escapeHtml(o)}" data-instance="${escapeHtml(n.instance)}" onclick="window.ivDesk.reviewServiceRestart(this.dataset.agent,this.dataset.service,this.dataset.instance,this.dataset.host,this.dataset.label)" class="iv-button">Restart application</button>` : ""}
-                  <button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'restart')" class="ns-small">Restart Workload</button>
-                  <button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'doctor')" class="ns-small">Diagnose</button>
-                  <button type="button" data-workload="${escapeHtml(id)}" onclick="openAgentLogs(this.dataset.workload)" class="ns-small">Logs</button>
+                    <button type="button" data-workload="${escapeHtml(id)}" onclick="openAgentLogs(this.dataset.workload)" class="ns-small">App logs</button>
+                    <button type="button" data-workload="${escapeHtml(id)}" data-host="${escapeHtml(e.launcher_host_id || "")}" data-label="${escapeHtml(e.name || "Selected workload")}" onclick="openProcessHistory(this)" class="ns-small">Recent operations</button>
+                    ${window.ivWorkspace?.allowed?.("workloads.control") ? `<button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'doctor')" class="ns-small">Diagnose workload</button>` : ""}
+                    ${eligible ? `<button type="button" data-agent="${escapeHtml(id)}" data-host="${escapeHtml(t.app_restart_host)}" data-label="${escapeHtml(e.name || "")}" data-service="${escapeHtml(o)}" data-instance="${escapeHtml(n.instance)}" onclick="window.ivDesk.reviewServiceRestart(this.dataset.agent,this.dataset.service,this.dataset.instance,this.dataset.host,this.dataset.label)" class="iv-button">Restart application</button>` : ""}
+                    ${window.ivWorkspace?.allowed?.("workloads.control") ? `<button type="button" data-workload="${escapeHtml(id)}" data-capability="workloads.control" onclick="sendSingleAgentCommand(this.dataset.workload, 'restart')" class="ns-small">Restart workload</button>` : ""}
+
                   </div>
                 </div></details>`;
             });
@@ -1019,7 +2153,7 @@
             const routes=runtimeReportedCount(n.route_count,n.routes);
             const paths=runtimeReportedCount(n.persistent_path_count,n.persistent_paths);
             const volumes=runtimeReportedCount(n.volume_count,n.volumes);
-            const report=!!(n.mode || n.gateway_listen || services!=="-" || routes!=="-" || paths!=="-" || volumes!=="-");
+            const report=Object.keys(n).length > 0;
             const label=agent.name || id || "Workload";
             return `<details class="ns-item" data-iv-row-key="manifest:${escapeHtml(id)}">
               <summary class="ns-row">
@@ -1028,7 +2162,7 @@
                 <span class="ns-cell" data-label="Services">${services}</span>
                 <span class="ns-cell" data-label="Routes">${routes}</span>
                 <span class="ns-cell" data-label="Gateway">${escapeHtml(String(n.gateway_listen||"—"))}</span>`:
-                '<span class="ns-state ns-waiting">No manifest reported</span>'}
+                '<span class="ns-state ns-waiting">No manifest reported</span><span class="ns-cell" data-label="Services">—</span><span class="ns-cell" data-label="Routes">—</span><span class="ns-cell" data-label="Gateway">—</span>'}
                 <span class="ns-disclose">Details</span>
               </summary>
               <div class="ns-reveal">
@@ -1075,6 +2209,9 @@
           if (c) window.ivStableLogRows(c,manifests.join("")||'<p class="ns-empty" role="status">No matching workloads.</p>');
           if(tabGroup && servicePanel && manifestPanel){
             const buttons=[...tabGroup.querySelectorAll("[data-ns-process]")];
+            const received=n.filter(agent=>Object.keys(agentRuntimeState(agent).manifest || {}).length).length;
+            const status=document.getElementById("process-manifest-status");
+            if (status) status.textContent=received+" of "+n.length+" manifests received on this page."+(received<n.length?" Waiting for the remaining workload agents to report.":"");
             const show=key=>{
               servicePanel.hidden=key!=="services";
               manifestPanel.hidden=key!=="manifests";
@@ -1082,7 +2219,7 @@
               for(const b of buttons)b.setAttribute("aria-pressed",String(b.dataset.nsProcess===key));
             };
             for(const b of buttons){
-              b.textContent=b.dataset.nsProcess==="services"?`Services · ${rows.length}`:`Runtime manifests · ${manifests.length}`;
+              b.textContent=b.dataset.nsProcess==="services"?`Services · ${rows.length}`:`Runtime manifests · ${received} of ${manifests.length}`;
               b.onclick=()=>{tabGroup.dataset.choice=b.dataset.nsProcess;show(tabGroup.dataset.choice);};
             }
             show(tabGroup.dataset.choice || (o.length||!n.length?"services":"manifests"));
@@ -1099,15 +2236,15 @@
             r = o.reduce((e, t) => e + Number(t.route_count || (Array.isArray(t.routes) ? t.routes.length : 0) || 0), 0),
             s = o.reduce((e, t) => e + Number(t.service_count || (Array.isArray(t.services) ? t.services.length : 0) || 0), 0),
             a = o.filter((e) => e.gateway_listen).length,
-            i = Array.isArray(_networkLogs) ? _networkLogs.length : 0,
             c = document.getElementById("gateway-route-list"),
             inventory = e?.inventory || {},
-            fleetSignals = _opsState?.fleet_intelligence?.summary || {};
+            requests = _opsState?.overview_activity?.request_bucket_reported?.some(Boolean)===false ?
+              null : _opsState?.summary?.requests_5m;
           t.innerHTML = [
             ["Gateways", Number(inventory.gateways ?? a).toLocaleString(), "Workloads reporting a gateway listen port."],
             ["Routes", Number(inventory.routes ?? r).toLocaleString(), "Manifest routes across reporting workloads."],
             ["Services", Number(inventory.manifest_services ?? s).toLocaleString(), "Manifest services available as route targets."],
-            ["Requests", Number(fleetSignals.requests ?? i).toLocaleString(), "Requests aggregated across the active fleet window."],
+            ["Fleet requests · 5 min", Number.isFinite(requests)?requests.toLocaleString():"Unknown", "Entire fleet, independent of the route filter."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
           c && (c.innerHTML = n.map((e) => {
             const t = agentRuntimeState(e).manifest || {},
@@ -1126,7 +2263,7 @@
               <div class="space-y-2 mt-4">${n.filter((n) => {
                 const o = r.get(String(n.service || "")) || {},
                   i = `${e.name || ""} ${n.path || ""} ${n.service || ""} ${o.runtime || ""}`.toLowerCase();
-                return (!s || i.includes(s));
+                return (!s || i.includes(s) || (s.startsWith("/") && matchesGatewayPath(String(n.path||""),s)));
               }).map((n) => {
                 const o = r.get(String(n.service || "")) || {},
                   reportedPath = typeof n.path === "string" && n.path.trim() ? n.path : null,
@@ -1135,9 +2272,9 @@
                   <div class="flex items-center justify-between gap-3"><div class="text-xs text-white font-mono-cli">${escapeHtml(reportedPath || "Path not reported")}</div><div class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">${escapeHtml(reportedService || "Service not reported")}</div></div>
                   <div class="text-[11px] mt-1" style="color: var(--text-muted)">runtime ${escapeHtml(o.runtime || "-")} · port ${escapeHtml(o.port || "-")}</div>
                   <div class="flex flex-wrap gap-2 mt-3">
-                    ${reportedPath ? `<button data-runtime-trace="${runtimeEvidenceAttribute(reportedPath)}" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Trace Path</button>` : '<button type="button" disabled aria-disabled="true" title="A route path has not been reported." class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Trace Path</button>'}
-                    <button data-workload="${escapeHtml(e.agent_id || e.id || "all")}" onclick="openPipelineFor(this.dataset.workload)" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Pipeline</button>
-                    <button data-workload="${escapeHtml(e.agent_id || e.id || "")}" onclick="openAgentLogs(this.dataset.workload)" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Logs</button>
+                    ${reportedPath ? `<button data-workload="${escapeHtml(e.agent_id||"")}" data-host="${escapeHtml(e.launcher_host_id||"")}" data-runtime-trace="${runtimeEvidenceAttribute("route:"+reportedPath)}" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Trace Path</button>` : '<button type="button" disabled aria-disabled="true" title="A route path has not been reported." class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Trace Path</button>'}
+                    ${e.agent_id && window.ivWorkspace?.canView("pipeline-logs") ? `<button data-workload="${escapeHtml(e.agent_id)}" onclick="openPipelineFor(this.dataset.workload)" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Analytics</button>` : ""}
+                    ${e.agent_id && window.ivWorkspace?.canView("app-logs") ? `<button data-workload="${escapeHtml(e.agent_id)}" onclick="openAgentLogs(this.dataset.workload)" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Application output</button>` : ""}
                   </div>
                 </div>`;
               }).join("") || (n.length ? '<div class="text-xs" style="color: var(--text-muted)">No received routes match the current search.</div>' : '<div class="text-xs" style="color: var(--text-muted)">No routes reported for this workload.</div>')}</div>
@@ -1145,14 +2282,112 @@
           }).filter(Boolean).join("") || '<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-4 py-4 text-xs" style="color: var(--text-muted)">No gateway manifests match the current filters.</div>');
           lucide.createIcons();
         }
-        function renderTrustReceipts(e) {
+        let requestedReceipt;
+        function resetReceiptHistory() {
+          const samples=document.getElementById("trust-sample-checks");
+          if(samples){
+            samples.hidden=true;
+            document.getElementById("trust-sample-results").replaceChildren();
+          }
+          document.getElementById("trust-receipts-summary")?.replaceChildren();
+          const list=document.getElementById("trust-receipt-list"), identities=document.getElementById("trust-identity-list");
+          if (list) {
+            list.onclick=null;
+            list.innerHTML='<div class="iv-empty-state" role="status">Loading action receipts…</div>';
+          }
+          if (identities) identities.innerHTML='<div class="iv-empty-state" role="status">Loading identity reports…</div>';
+        }
+        window.addEventListener("iv:fleet-scope-change", () => {
+          requestedReceipt=null;
+          resetReceiptHistory();
+        });
+        function receiptSummary(row) {
+          const id=row.command_id || row.id || "", status=row.status || row.state || "unknown";
+          const target=row.target_name || agentNames[row.agent_id] || (window.__launcherHosts||[]).find(h=>h.host_id===row.target_id)?.name || row.target_id || "Target unreported";
+          const issuer=["starter-setup","demo-placement"].includes(row.issued_by) ? "Automatic setup · "+row.issued_by : row.issued_by || "Issuer unreported";
+          const rateLimited=status==="failed" && /\b(?:HTTP\s*429|429 Too Many Requests)\b/i.test(row.error || "");
+          const retry=rateLimited && row.retry_at>0 ? new Date(Number(row.retry_at)*1000) : null;
+          const pid=Number.isSafeInteger(row.replacement_agent_pid) && row.replacement_agent_pid>0 ? row.replacement_agent_pid : null;
+          let reason=status==="cancelled" ? (row.last_source==="command-superseded" ? "Cancelled by a newer command." : row.error || row.notes || "Cancelled. No reason reported.")
+            : rateLimited ? row.error +
+              (retry && Number.isFinite(retry.getTime()) && !/no earlier than/i.test(row.error) ? " · Earliest retry "+retry.toLocaleString()+"." : "")+
+              " Check the latest attempt before retrying."
+            : status==="failed" ? row.error || "Action failed. No reason reported."
+            : status==="expired" ? row.error || "The request expired. Execution was not confirmed."
+            : status==="completed" ? (pid?"Replacement agent PID "+pid+" reported.":"Completion reported.")+" Check application health separately."
+            : status==="queued" ? "Queued for delivery." : status==="acknowledged" ? "Acknowledged. Waiting for completion." : "Outcome unconfirmed.";
+          if(row.outcome_unknown)reason+=" Execution on the target is unconfirmed.";
+          const when=Number(row.completed_at||row.failed_at||row.updated_at||row.acked_at||row.issued_at)*1000;
+          if(row.command==="restart-app"&&status==="acknowledged"){
+            return {target,issuer,status:"Offered to agent",reason:"Delivery offered. Waiting for a signed runtime result.",id,when};
+          }
+          if(row.command==="restart-app"&&row.late_result==="started")reason+=" A replacement was reported later. The original outcome is unchanged.";
+          return {target,issuer,status,reason,id,when};
+        }
+        function focusReceipt() {
+          if (!requestedReceipt || getCurrentViewId()!=="trust-receipts") return;
+          const card=[...document.querySelectorAll("#trust-receipt-list article")].find(row=>row.dataset.ivRowKey==="receipt:"+requestedReceipt);
+          if (!card) return;
+          requestedReceipt=null;
+          card.querySelector("details").open=true;
+          card.focus({preventScroll:true});
+          // A fully expanded card is taller than the phone's history pane.
+          // Keep its target and outcome visible before the integrity disclosure.
+          const list=card.parentElement;
+          list.scrollIntoView({block:"center"});
+          list.scrollTop+=card.getBoundingClientRect().top-list.getBoundingClientRect().top;
+        }
+        window.ivReceiptSummary=receiptSummary;
+        window.ivFocusReceipt=id=>{requestedReceipt=id;focusReceipt();};
+        function renderSampleChecks(agents) {
+          const panel=document.getElementById("trust-sample-checks");
+          if(!panel||!window.ivWorkspace?.context?.synthetic)return;
+          const list=document.getElementById("trust-sample-results");
+          const indexed=new Map([...list.children].map(row=>[row.dataset.agent,row]));
+          for(const agent of agents){
+            const item=agent.runtime_status?.sample_health_check;
+            if(agent.synthetic!==true||item?.synthetic!==true||!agent.agent_id||![200,503].includes(item.status))continue;
+            let row=indexed.get(agent.agent_id);
+            if(!row){
+              row=document.createElement("li");
+              row.className="teams-row";
+              row.dataset.agent=agent.agent_id;
+              const details=document.createElement("div");
+              details.append(document.createElement("strong"),document.createElement("p"));
+              const output=document.createElement("button");
+              output.type="button";output.className="ns-link";output.textContent="View sample output";
+              row.append(details,output);list.append(row);
+            }
+            const title=agent.name+" · GET /health · HTTP "+item.status;
+            const detail=new Date(item.time).toLocaleString()+" · Trace "+item.request_id;
+            const heading=row.querySelector("strong"),meta=row.querySelector("p");
+            if(heading.textContent!==title)heading.textContent=title;
+            if(meta.textContent!==detail)meta.textContent=detail;
+            const button=row.querySelector("button");
+            button.setAttribute("aria-label","View sample output for "+agent.name);
+            button.onclick=()=>{
+              if(window.ivWorkspace?.canView("app-logs")&&row.isConnected){
+                window.ivDesk?.clearLogWindow?.();
+                window.ivDesk?.openScope("agent",agent.agent_id,agent.name,agent.launcher_host_id,"app-logs");
+              }
+            };
+            indexed.delete(agent.agent_id);
+          }
+          for(const row of indexed.values())row.remove();
+          panel.hidden=!list.childElementCount;
+        }
+        function renderTrustReceipts() {
+          // Compact status snapshots omit identity records and target names.
+          // Only a resource page for the current scope can establish an empty result.
+          const e=window.ivFleetSurfacePayload?.("trust-receipts");
+          if (!e) return resetReceiptHistory();
           const t = document.getElementById("trust-receipts-summary");
           if (!t) return;
           const n = e?.launcher_hosts || [],
             o = e?.agents || [],
             r = e?.command_receipts || [],
-            s = n.filter((e) => e.runtime_status?.launcher_source_hash).length,
-            a = o.filter((e) => e.runtime_status?.agent_source_hash).length,
+            s = n.filter((e) => e.runtime_status?.launcher_source_hash && e.runtime_status?.host_fingerprint).length,
+            a = o.filter((e) => e.runtime_status?.agent_source_hash && e.runtime_status?.host_fingerprint).length,
             i = o.filter((e) => e.payload_hash || e.runtime_status?.payload_hash).length,
             c = document.getElementById("trust-identity-list"),
             l = document.getElementById("trust-receipt-list"),
@@ -1163,40 +2398,79 @@
             agentProof = Number(inventory.agent_proof ?? a),
             contractProof = Number(inventory.contract_proof ?? i),
             receiptCount = Number(inventory.receipts ?? r.length);
+          renderSampleChecks(o);
           t.innerHTML = [
-            ["Server identity", `${launcherProof}/${fleetHosts}`, launcherProof === fleetHosts && fleetHosts ? "Every connected server reports its code identity." : "Some servers have not reported identity yet."],
-            ["Agent identity", `${agentProof}/${fleetAgents}`, agentProof === fleetAgents && fleetAgents ? "Every agent reports the code it is running." : "Some agents have not reported identity yet."],
-            ["Runtime contracts", `${contractProof}/${fleetAgents}`, contractProof === fleetAgents && fleetAgents ? "Every workload has a traceable contract hash." : "Some workload contracts are still unverified."],
-            ["Recorded actions", receiptCount.toLocaleString(), "Operator commands with integrity-linked receipts."],
+            ["Server identity", `${launcherProof}/${fleetHosts}`, "Server records with a launcher source hash and host fingerprint."],
+            ["Agent identity", `${agentProof}/${fleetAgents}`, "Agent records with a source hash and host fingerprint."],
+            ["Runtime contracts", `${contractProof}/${fleetAgents}`, "Assigned or reported contract hashes. Compare the two values for each workload below."],
+            ["Recorded actions", receiptCount.toLocaleString(), "Operator and system actions with receipts."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
           const d = document.getElementById("trust-identity-filter")?.value || "all";
+          const reportNow = workloadEvidenceClock();
+          const validHash = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+          const fingerprint = value => validHash(value) ? value.match(/.{8}/g).join("<wbr>") : escapeHtml(value || "Not reported");
+          const currentTime = (stamp, maxAge) => {
+            const age = workloadReportAge(stamp,reportNow);
+            return Number.isFinite(age) && age >= 0 && age < maxAge;
+          };
+          const currentServer = row => row?.status === "online" && currentTime(row.last_sync,12) &&
+            currentTime(row.runtime_status_at,12);
           c && window.ivStableLogRows(c, [
             ...("agents" === d ? [] : n.map((e) => {
               const t = e.runtime_status || {};
-              if ("missing" === d && t.launcher_source_hash && t.host_fingerprint) return "";
-              const verified = !!(t.launcher_source_hash && t.host_fingerprint);
+              const verified = currentServer(e) && validHash(t.launcher_source_hash) && validHash(t.host_fingerprint);
+              if ("missing" === d && verified) return "";
               return `<article class="iv-trust-card" data-iv-row-key="host:${escapeHtml(e.host_id || '')}">
                 <div class="iv-trust-card-head"><div><span class="iv-eyebrow">Server runtime</span><h4>${escapeHtml(e.name || e.host_id || "launcher")}</h4></div><span class="iv-status-pill" data-state="${verified ? "success" : "warning"}">${verified ? "Identity reported" : "Proof incomplete"}</span></div>
-                <p>${verified ? "This server reports both its running code hash and a stable host fingerprint." : "Connect or sync this server to complete its identity evidence."}</p>
-                <details class="iv-technical-details"><summary>Hashes and fingerprint</summary><div class="iv-detail-grid"><div><span>Launcher source</span><code>${escapeHtml(t.launcher_source_hash || "Not reported")}</code></div><div><span>Host fingerprint</span><code>${escapeHtml(t.host_fingerprint || "Not reported")}</code></div><div><span>Version</span><code>${escapeHtml(t.launcher_version || "Not reported")}</code></div></div></details>
+                <p>${verified ? "The latest server report includes its launcher source hash and host fingerprint." : "A current launcher hash and host fingerprint are not confirmed. Refresh the server report."}</p>
+                <details class="iv-technical-details"><summary>Hashes and fingerprint</summary><div class="iv-detail-grid"><div><span>Launcher source</span><code>${fingerprint(t.launcher_source_hash)}</code></div><div><span>Host fingerprint</span><code>${fingerprint(t.host_fingerprint)}</code></div><div><span>Version</span><code>${escapeHtml(t.launcher_version || "Not reported")}</code></div></div></details>
                 <div class="iv-card-actions">
-                  <button data-runtime-copy="${runtimeEvidenceAttribute(t.launcher_source_hash || "")}" data-runtime-copy-label="Launcher source hash" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy Hash</button>
-                  <button data-runtime-copy="${runtimeEvidenceAttribute(t.host_fingerprint || "")}" data-runtime-copy-label="Host fingerprint" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy Host</button>
-                  <button onclick="switchView('launcher')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Servers</button>
+                  ${t.launcher_source_hash ? `<button data-runtime-copy="${runtimeEvidenceAttribute(t.launcher_source_hash)}" data-runtime-copy-label="Launcher source hash" class="ns-small">Copy hash</button>` : ""}
+                  ${t.host_fingerprint ? `<button data-runtime-copy="${runtimeEvidenceAttribute(t.host_fingerprint)}" data-runtime-copy-label="Host fingerprint" class="ns-small">Copy host</button>` : ""}
+                  ${e.host_id && window.ivWorkspace?.canView("launcher") ? `<button data-host="${escapeHtml(e.host_id)}" data-name="${escapeHtml(e.name || e.host_id)}" onclick="window.ivDesk.openScope('launcher',this.dataset.host,this.dataset.name,this.dataset.host,'launcher')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">View server</button>` : ""}
+                  <span data-copy-status role="status"></span>
                 </div></article>`;
             })),
             ...("launchers" === d ? [] : o.map((e) => {
               const t = e.runtime_status || {};
-              if ("missing" === d && t.agent_source_hash && t.host_fingerprint && (e.payload_hash || t.payload_hash)) return "";
-              const contractHash = e.payload_hash || t.payload_hash || "", verified = !!(t.agent_source_hash && contractHash);
-              const cache = t.payload_cache || {}, encrypted = !!cache.encrypted, recoveryCached = !!cache.cache_present;
-              const updateState = e.runtime_update_state || {};
-              const reportNow = workloadEvidenceClock(),
-                heartbeatAge = workloadReportAge(e.last_heartbeat, reportNow, e.last_heartbeat_seconds),
+              const assigned = typeof e.payload_hash==="string" ? e.payload_hash.trim() : "";
+              const reported = typeof t.payload_hash==="string" ? t.payload_hash.trim() : "";
+              const contracts = [["Assigned",assigned],["Reported",reported]];
+              const different = !!assigned && !!reported && assigned!==reported;
+              const cache = t.payload_cache || {}, encrypted = cache.encrypted===true, recoveryCached = cache.cache_present===true;
+              const heartbeatAge = workloadReportAge(e.last_heartbeat, reportNow, e.last_heartbeat_seconds),
                 runtimeAt = e.runtime_status_at || e.runtime_heartbeat_at,
                 runtimeAge = workloadReportAge(runtimeAt, reportNow),
                 observed = !!(e.last_heartbeat || runtimeAt || Object.keys(t).length || Number.isFinite(heartbeatAge)),
-                online = String(e.status || "").toLowerCase() === "online";
+                online = !e.operator_stopped && !e.startup_paused && String(e.status || "").toLowerCase() === "online",
+                current = online && Number.isFinite(heartbeatAge) && heartbeatAge >= 0 && heartbeatAge < 70 && currentTime(runtimeAt,70),
+                matching = validHash(assigned) && assigned===reported,
+                complete = current && matching && validHash(t.agent_source_hash) && validHash(t.host_fingerprint);
+              if ("missing" === d && complete) return "";
+              const host = n.find(row=>row.host_id && row.host_id===e.launcher_host_id);
+              const running = host?.runtime_status?.running_agents?.[e.agent_id];
+              const sameProcess = current && currentServer(host) && running?.alive===true &&
+                Number.isSafeInteger(t.pid) && t.pid>0 && t.pid===running.pid;
+              const update = sameProcess ? running.update_state : null;
+              const blocked = update?.blocked_version;
+              const candidate = update?.candidate_version && update.candidate_version===t.agent_version &&
+                Number.isFinite(update.candidate_started_at) && update.candidate_started_at>0 &&
+                Number.isFinite(update.health_gate_seconds) && update.health_gate_seconds>0;
+              const updateTitle = e.startup_paused ? "Startup paused" : candidate ? "Agent candidate reported" :
+                blocked ? "Candidate update blocked" : update?.active_version ? "Agent version reported" : "No current update report";
+              const updateDetail = e.startup_paused ? "Startup could not be verified. Check the workload and agent logs before retrying." :
+                candidate ? "The launcher reports version "+update.candidate_version+" as a candidate. Its health window is "+update.health_gate_seconds+" seconds. Application readiness is checked separately." :
+                blocked ? "The launcher reported version "+blocked+" blocked. Inspect the running release to check recovery." :
+                update?.active_version ? "The launcher reports version "+update.active_version+". No candidate is reported." :
+                "A current launcher report for this agent process is needed to show update progress.";
+              const contractTitle = different ? "Different release reported" : !reported ? "No release reported" :
+                !assigned ? "No release assigned" : !matching ? "Contract identity incomplete" :
+                current ? "Reported release matches assignment" : "Last reported release matched";
+              const contractDetail = different ? "The reported package differs from the assigned release. Check startup and recovery before retrying." :
+                !reported ? "An assignment alone cannot confirm what started on the server." :
+                !assigned ? "A report is available without an assigned package to compare." :
+                !matching ? "A valid pair of package hashes is needed." :
+                current ? "Both package hashes match. Confirm application health in Workloads." : "Refresh for a current agent report.";
               let observationText;
               if (!observed) observationText = "No agent heartbeat or runtime report is available.";
               else if (Number.isFinite(heartbeatAge) && heartbeatAge >= 70) observationText = "The retained heartbeat is stale; a current agent connection is not confirmed.";
@@ -1208,23 +2482,74 @@
               else if (!online) observationText = "The agent is not currently reported connected.";
               else observationText = "A current agent heartbeat is not confirmed by the received report.";
               return `<article class="iv-trust-card" data-iv-row-key="agent:${escapeHtml(e.agent_id || e.id || '')}">
-                <div class="iv-trust-card-head"><div><span class="iv-eyebrow">Protected agent</span><h4>${escapeHtml(e.name || e.agent_id || "agent")}</h4></div><span class="iv-status-pill" data-state="${verified ? "success" : "warning"}">${verified ? "Runtime verified" : "Proof incomplete"}</span></div>
-                <p>${escapeHtml(observationText)} ${verified ? "Code and workload contract identities are present." : "Runtime identity evidence is incomplete."}</p>
+                <div class="iv-trust-card-head"><div><span class="iv-eyebrow">Workload agent</span><h4>${escapeHtml(e.name || e.agent_id || "agent")}</h4></div><span class="iv-status-pill" data-state="${complete ? "active" : "warning"}">${different ? "Different release" : complete ? "Identity reported" : "Proof incomplete"}</span></div>
+                <p>${escapeHtml(observationText)} ${complete ? "The report includes an agent source hash and host fingerprint." : "Current runtime identity evidence is incomplete."}</p>
                 <div class="iv-assurance-list">
                   <div class="iv-assurance-item"><span class="iv-assurance-icon"><i data-lucide="lock-keyhole"></i></span><div><strong>${encrypted ? "Encrypted cache reported" : recoveryCached ? "Recovery cache reported" : "Recovery cache not reported"}</strong><span>${recoveryCached ? "Cache presence alone does not confirm a usable rollback. Check workload recovery details." : "No local fallback state has been reported."}</span></div></div>
-                  <div class="iv-assurance-item"><span class="iv-assurance-icon"><i data-lucide="shield-check"></i></span><div><strong>${contractHash ? "Runtime contract identified" : "Runtime contract missing"}</strong><span>${contractHash ? "This workload can be matched to its exact declared runtime package." : "Wait for the next sync or inspect the agent connection."}</span></div></div>
-                  <div class="iv-assurance-item ${updateState.blocked_version ? "iv-assurance-danger" : ""}"><span class="iv-assurance-icon"><i data-lucide="${updateState.blocked_version ? "rotate-ccw" : "activity"}"></i></span><div><strong>${updateState.blocked_version ? "Candidate update blocked" : "Update health gate active"}</strong><span>${updateState.blocked_version ? "Version " + escapeHtml(updateState.blocked_version) + " failed health checks. This alone does not confirm a successful rollback." : "A candidate must remain healthy before it replaces the known-good runtime."}</span></div></div>
+                  <div class="iv-assurance-item"><span class="iv-assurance-icon"><i data-lucide="shield-check"></i></span><div><strong>${escapeHtml(contractTitle)}</strong><span>${escapeHtml(contractDetail)}</span></div></div>
+                  <div class="iv-assurance-item ${blocked || e.startup_paused ? "iv-assurance-danger" : ""}"><span class="iv-assurance-icon"><i data-lucide="activity"></i></span><div><strong>${escapeHtml(updateTitle)}</strong><span>${escapeHtml(updateDetail)}</span></div></div>
                 </div>
-                <details class="iv-technical-details"><summary>Technical evidence</summary><div class="iv-detail-grid"><div><span>Agent source</span><code>${escapeHtml(t.agent_source_hash || "Not reported")}</code></div><div><span>Runtime contract</span><code>${escapeHtml(contractHash || "Not reported")}</code></div><div><span>Host fingerprint</span><code>${escapeHtml(t.host_fingerprint || "Not reported")}</code></div><div><span>Agent version</span><code>${escapeHtml(t.agent_version || "Not reported")}</code></div></div></details>
+                <details class="iv-technical-details"><summary>Technical evidence</summary><div class="iv-detail-grid"><div><span>Agent source</span><code>${fingerprint(t.agent_source_hash)}</code></div>${contracts.map(([kind,value])=>`<div><span>${kind} contract</span><code>${fingerprint(value || "Not "+kind.toLowerCase())}</code></div>`).join("")}<div><span>Host fingerprint</span><code>${fingerprint(t.host_fingerprint)}</code></div><div><span>Agent version</span><code>${escapeHtml(t.agent_version || "Not reported")}</code></div></div></details>
                 <div class="iv-card-actions">
-                  <button data-runtime-copy="${runtimeEvidenceAttribute(t.agent_source_hash || "")}" data-runtime-copy-label="Agent source hash" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy Agent</button>
-                  <button data-runtime-copy="${runtimeEvidenceAttribute(contractHash)}" data-runtime-copy-label="Runtime contract hash" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy Contract</button>
+                  ${t.agent_source_hash ? `<button data-runtime-copy="${runtimeEvidenceAttribute(t.agent_source_hash)}" data-runtime-copy-label="Agent source hash" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy agent hash</button>` : ""}
+                  ${contracts.filter(([,value])=>value).map(([kind,value])=>`<button data-runtime-copy="${runtimeEvidenceAttribute(value)}" data-runtime-copy-label="${kind} contract hash" class="ns-small">Copy ${kind.toLowerCase()}</button>`).join("")}
                   <button data-workload="${escapeHtml(e.agent_id || e.id || "")}" onclick="openAgentLogs(this.dataset.workload)" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Logs</button>
+                  <span data-copy-status role="status"></span>
                 </div></article>`;
             })),
           ].filter(Boolean).join("") || '<div class="iv-empty-state">No identity reports match the current filter.</div>');
-          l && window.ivStableLogRows(l, r.map((e) => { const status = e.status || e.state || "queued"; return `<article class="iv-receipt-card" data-iv-row-key="receipt:${escapeHtml(e.command_id || e.id || '')}"><div class="iv-trust-card-head"><div><span class="iv-eyebrow">${escapeHtml(e.target_type || "target")}</span><h4>${escapeHtml(e.command || "command")}</h4></div><span class="iv-status-pill" data-state="${status === "completed" ? "success" : status === "failed" ? "danger" : "active"}">${escapeHtml(status)}</span></div><p>${status === "completed" ? "The target acknowledged and completed this controlled action." : status === "failed" ? escapeHtml(e.error || "The action did not complete.") : "Waiting for the target to confirm this action."}</p><div class="iv-assurance-list"><div class="iv-assurance-item"><span class="iv-assurance-icon"><i data-lucide="link-2"></i></span><div><strong>${e.integrity_hash ? "Integrity link reported" : "Integrity link pending"}</strong><span>${e.integrity_hash ? "This receipt includes a hash that can be compared during an audit." : "The target has not returned an integrity hash yet."}</span></div></div></div><details class="iv-technical-details"><summary>Receipt integrity</summary><div class="iv-detail-grid"><div><span>Receipt ID</span><code>${escapeHtml(e.command_id || e.id || "")}</code></div><div><span>Integrity hash</span><code>${escapeHtml(e.integrity_hash || "Not reported")}</code></div><div><span>Issued by</span><code>${escapeHtml(e.issued_by || "system")}</code></div></div></details><div class="iv-card-actions"><button data-runtime-copy="${runtimeEvidenceAttribute(e.command_id || e.id || "")}" data-runtime-copy-label="Action receipt" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy Receipt</button><button onclick="exportAuditEvidence()" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Export</button></div></article>`; }).join("") || '<div class="iv-empty-state">No action receipts yet.</div>');
+          if (!l) return;
+          const canExport = window.ivWorkspace?.allowed("audit.read") && !window.ivWorkspace.stale;
+          window.ivStableLogRows(l,r.map(row => {
+            const {target,issuer,status,reason,when,id}=receiptSummary(row);
+            const tone = status === "completed" ? "success" : status === "failed" ? "danger" : status === "cancelled" ? "warning" : "active";
+            return `<article class="iv-receipt-card" tabindex="-1" data-iv-row-key="receipt:${escapeHtml(id)}">
+              <div class="iv-trust-card-head"><div><span class="iv-eyebrow">${escapeHtml(target)}</span>
+                <h4>${escapeHtml(row.command || "Action")}</h4></div>
+                <span class="iv-status-pill" data-state="${tone}">${escapeHtml(status)}</span></div>
+              <p>${escapeHtml(issuer)} · ${logTime(when)}</p><p>${escapeHtml(reason)}</p>
+              <details class="iv-technical-details"><summary>Receipt integrity</summary><div class="iv-detail-grid">
+                <div><span>Receipt ID</span><code>${escapeHtml(id)}</code></div>
+                <div><span>Requested</span>${logTime(Number(row.issued_at)*1000)}</div>
+                ${row.expected_payload_hash ? `<div><span>Requested package hash</span><code>${escapeHtml(row.expected_payload_hash)}</code></div>` : ""}
+                <div><span>Integrity hash</span><code>${escapeHtml(row.integrity_hash || "Not reported")}</code></div>
+                <div><span>Issued by</span><code>${escapeHtml(row.issued_by || "Unknown")}</code></div>
+              </div></details>
+              <div class="iv-card-actions">
+                ${row.agent_id && window.ivWorkspace?.canView("runtime-evidence") ? `<button class="ns-small" data-agent="${escapeHtml(row.agent_id)}" data-name="${escapeHtml(target)}" data-host="${escapeHtml(row.launcher_host_id||"")}">Runtime controls</button>` : ""}
+                <button data-runtime-copy="${runtimeEvidenceAttribute(id)}" data-runtime-copy-label="Receipt ID" class="ns-small">Copy receipt ID</button>
+                ${canExport ? '<button class="ns-small" data-save-receipt>Export this receipt</button>' : ""}
+              </div></article>`;
+          }).join("") || '<div class="iv-empty-state">No action receipts yet.</div>');
+          l.onclick=event=>{
+            const target=event.target.closest("button[data-agent]");
+            if(target){
+              if(window.ivWorkspace?.canView("runtime-evidence")){
+                target.focus({preventScroll:true});
+                inspectRuntimeWorkload(target.dataset.agent, "runtime-evidence", target.dataset.host, target.dataset.name);
+              }
+              return;
+            }
+            const button=event.target.closest("[data-save-receipt]");
+            if(!button)return;
+            const allowed=reportAccess("audit.read");
+            if(!allowed())return;
+            const key=event.target.closest("article").dataset.ivRowKey;
+            const receipt=r.find(item=>"receipt:"+(item.command_id||item.id)===key);
+            if(!receipt)return;
+            // Export only displayed receipt facts. Exclude actor objects, private notes and other receipts.
+            const fields=["command_id","batch_id","batch_size","target_type","target_id","agent_id","launcher_host_id","command","status",
+              "issued_by","issued_at","updated_at","acked_at","completed_at","failed_at","last_source","integrity_hash","integrity_alg",
+              "replacement_agent_pid","retry_at","outcome_unknown","expected_payload_hash"];
+            const item=Object.fromEntries(fields.map(field=>[field,receipt[field]]));
+            const file=new Blob([JSON.stringify({command_receipts:[item]},null,2)],{type:"application/json"});
+            const {target:name}=receiptSummary(receipt);
+            const report=reportStatus(button,"One receipt · "+name+" · "+(receipt.command||"Action"));
+            deliverReport("action-receipt.json",file,report,allowed);
+          };
+          focusReceipt();
           lucide.createIcons();
+          window.ivDesk?.restoreHistoryLink?.();
         }
         Object.assign(window, {
           runtimeCopy,

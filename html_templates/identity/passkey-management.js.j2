@@ -1,23 +1,49 @@
-let passkeyListLoading = false;
+let passkeyListLoading = false, recoveryRead=0, contactSaving=false, contactDirty=false;
+async function readSecuritySettings(path) {
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),10000);
+  try {
+    const response=await fetch(path,{cache:'no-store',signal:controller.signal});
+    const data=await response.json();
+    if(!response.ok||controller.signal.aborted)throw new Error('Account settings could not be verified.');
+    return data;
+  }finally{clearTimeout(timeout);}
+}
 async function refreshPasskeyList() {
   const list = document.getElementById('settings-passkey-list');
   if (!list || passkeyListLoading) return;
-  passkeyListLoading = true;
-  try {
-    const response = await fetch('/client/api/settings/security');
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Passkeys could not be loaded.');
+  // A demo never needs a customer key or recovery read, even while offline.
+  if (window.ivWorkspace?.context?.demo || APP_STATE.demo_mode) {
+    document.querySelectorAll('#settings-auth-panel button, #settings-auth-panel input').forEach(node=>{node.disabled=true;});
+    const inbox = document.getElementById('settings-contact-inbox');
+    if (inbox) inbox.textContent = 'Recovery requests are unavailable in a demo.';
+    list.textContent = 'This demonstration has no customer credentials. Passkey management is available in your own account.';
+    document.getElementById('settings-recovery-status').textContent = 'Recovery setup is unavailable in a demo.';
+    return;
+  }
+  passkeyListLoading=true;
+  const refresh=document.getElementById('settings-key-refresh');
+  refresh.disabled=true;
+  refresh.textContent='Checking account access…';
+  try{
+    // The personal inbox is independent of the workspace key inventory.
+    await Promise.allSettled([refreshPasskeyInventory(list),refreshRecoverySettings()]);
+  }finally{
+    passkeyListLoading=false;
+    refresh.disabled=false;
+    refresh.textContent='Refresh key list';
+  }
+}
+async function refreshPasskeyInventory(list){
+  list.inert=true;
+  try{
+    const data = await readSecuritySettings('/client/api/settings/security');
+    if (data?.demo || !Array.isArray(data?.passkeys)||data.passkeys.some(key=>!key?.credential_id||!key.name))
+      throw new Error('The key inventory could not be verified.');
+    if(window.ivWorkspace?.stale)return;
+    list.dataset.inventory=data.passkeys.length?'ready':'empty';
+    syncPasskeyEnrollmentAvailability(data.passkeys.length>0);
     list.replaceChildren();
-    if (data.demo) {
-      const inbox = document.getElementById('settings-contact-inbox');
-      if (inbox) inbox.textContent = 'Recovery requests are unavailable in a demo.';
-      const setup=document.getElementById('settings-passkey-setup');if(setup)setup.disabled=true;
-      list.textContent = 'This demonstration has no customer credentials. Passkey management is available in your own account.';
-      document.getElementById('settings-recovery-status').textContent = 'Recovery setup is unavailable in a demo.';
-      document.querySelectorAll('#settings-auth-panel [id^="settings-recovery-"]').forEach(item => { if (item.tagName === 'BUTTON') item.disabled = true; });
-      return;
-    }
-    if(!Array.isArray(data.passkeys))throw new Error('The key inventory could not be verified.');
     if(!data.passkeys.length)list.textContent='No registered passkeys were reported.';
     for (const key of data.passkeys) {
       const row = document.createElement('div');
@@ -61,18 +87,12 @@ async function refreshPasskeyList() {
       }
       row.append(controls); list.append(row);
     }
-    await refreshRecoverySettings();
   } catch(error) {
-    const inbox = document.getElementById('settings-contact-inbox');
-    if (inbox) {
-      const retry = document.createElement('button');
-      retry.type = 'button'; retry.className = 'iv-button'; retry.textContent = 'Try again';
-      retry.onclick = () => { inbox.textContent = 'Checking requests…'; refreshPasskeyList(); };
-      inbox.replaceChildren('Couldn’t check recovery requests. ', retry);
-    }
-    if (!list.childElementCount) list.textContent = error.message;
-  }
-  finally { passkeyListLoading = false; }
+    if(window.ivWorkspace?.stale)return;
+    list.dataset.inventory='unavailable';
+    syncPasskeyEnrollmentAvailability(false);
+    list.textContent='Could not retrieve registered passkeys. Use Refresh key list to try again.';
+  }finally{list.inert=false;}
 }
 
 async function recoveryPost(path, payload, approval = false) {
@@ -85,20 +105,50 @@ async function recoveryPost(path, payload, approval = false) {
 }
 
 async function refreshRecoverySettings() {
-  const response = await fetch('/client/account/recovery', { cache: 'no-store' });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Recovery settings could not be loaded.');
-  const state = data.recovery_setup || {};
+  const generation=++recoveryRead;
+  const actions=document.getElementById('settings-recovery-actions');
+  const inbox=document.getElementById('settings-contact-inbox');
+  const status=document.getElementById('settings-recovery-status');
+  actions.disabled=true;
+  inbox.textContent='Checking requests…';
+  status.textContent='Checking recovery setup…';
+  let data;
+  try{
+    data=await readSecuritySettings('/client/account/recovery');
+    if(generation!==recoveryRead||window.ivWorkspace?.stale)return;
+    if(!data?.recovery_setup||typeof data.recovery_setup!=='object'||Array.isArray(data.recovery_setup)||
+        !Array.isArray(data.contact_requests)||data.contact_requests.some(item=>
+          typeof item?.request_id!=='string'||!item.request_id||!item.username))
+      throw new Error();
+  }catch{
+    if(generation!==recoveryRead||window.ivWorkspace?.stale)return;
+    status.textContent='Recovery setup could not be checked.';
+    const retry=document.createElement('button');
+    retry.type='button';retry.className='iv-button';retry.textContent='Try again';
+    retry.onclick=()=>refreshRecoverySettings().catch(()=>{ /* The inbox shows its own retry. */ });
+    inbox.replaceChildren('Couldn’t check recovery requests. ',retry);
+    throw new Error('Recovery settings could not be loaded. Use Try again to check the current status.');
+  }
+  actions.disabled=false;
+  const state = data.recovery_setup;
   const labels = [state.verified_email ? 'Email verified' : 'Verify your account email',
     state.recovery_code ? 'Recovery code saved' : 'No saved recovery code',
     state.trusted_contact ? 'Trusted contact: ' + state.trusted_contact : 'No trusted contact'];
   document.getElementById('settings-recovery-status').textContent = labels.join(' · ');
   document.getElementById('settings-recovery-email').hidden = !!state.verified_email;
   const contactInput = document.getElementById('settings-contact-username');
-  if (document.activeElement !== contactInput) contactInput.value = state.trusted_contact || '';
-  const inbox = document.getElementById('settings-contact-inbox');
+  if (!contactDirty && document.activeElement !== contactInput) contactInput.value = state.trusted_contact || '';
+  const save=document.getElementById('settings-contact-save');
+  const clear=document.getElementById('settings-contact-clear');
+  contactInput.oninput=()=>{
+    const name=contactInput.value.trim();
+    contactDirty=name!==(state.trusted_contact||'');
+    save.disabled=contactSaving||!name||!contactDirty;
+    clear.disabled=contactSaving||!state.trusted_contact;
+  };
+  contactInput.oninput();
   inbox.replaceChildren();
-  const requests = Array.isArray(data.contact_requests) ? data.contact_requests : [];
+  const requests = data.contact_requests;
   if (!requests.length) { inbox.textContent = 'No requests awaiting your approval.'; return; }
   for (const item of requests) {
     const row = document.createElement('div');
@@ -175,13 +225,24 @@ document.getElementById('settings-recovery-code-save')?.addEventListener('click'
 });
 
 async function saveTrustedContact(username, button) {
-  button.disabled = true;
+  if (button.disabled||contactSaving||window.ivWorkspace?.context?.demo||window.ivWorkspace?.stale)return;
+  const field=document.getElementById('settings-contact-username');
+  contactSaving=true;
+  field.oninput?.();
+  field.disabled=true;
+  let accepted=false;
   try {
     await recoveryPost('/client/account/recovery/contact', { username }, true);
+    accepted=true;contactDirty=false;
     await refreshRecoverySettings();
     showToast(username ? 'Trusted contact updated.' : 'Trusted contact removed.', 'success');
-  } catch (error) { showToast(error.message, 'error'); }
-  finally { button.disabled = false; }
+  } catch (error) {
+    showToast(accepted?'Contact change accepted. Refresh the key list to check its current status.':error.message, 'error');
+  }finally{
+    contactSaving=false;
+    field.disabled=false;
+    field.oninput?.();
+  }
 }
 document.getElementById('settings-contact-save')?.addEventListener('click', event =>
   saveTrustedContact(document.getElementById('settings-contact-username').value.trim(), event.currentTarget));

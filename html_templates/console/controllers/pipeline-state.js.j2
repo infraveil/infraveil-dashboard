@@ -390,6 +390,33 @@
             "overview" === e && refreshSecurityInsights());
         }
         let pendingPolicyRead = null, policyEditor = null, policyDraftVersion = 0;
+        window.addEventListener("infraveil:preview-role-changing", () => {
+          // A draft is tied to the membership and policy revision that loaded
+          // it. Discard edit state before the next role can open either view.
+          pendingPolicyRead?.controller.abort();
+          pendingPolicyRead=policyEditor=_securityPolicy=_securityInsights=null;
+          policyDraftVersion++;
+          _securityPolicyDirty=false;
+          _securityEvents=null;
+          window.ivPipelineDraftDirty=false;
+          window.ivPipelineEditorRequested=false;
+          window.ivPipelineEditRevision="";
+          _pipelineStacks=[];_activePipelineStackId=null;
+          _telemetryPipeline=[];_responsePipeline=[];_customDefenseModules=[];
+          _telemetryDimensions=[];_learningEngine={};
+          document.getElementById("sec-scope-select").value="global";
+          setPolicyEditorAvailability(false,"Waiting for policy settings…");
+          window.ivWafEditor?.resetTarget();
+          for(const id of ["sec-hp-routes","sec-hp-captures","sec-hp-stats","sec-events-feed","waf-exclusions-list",
+                           "waf-known-ids","pipeline-stack-manager","sec-telemetry-pipeline","sec-response-pipeline",
+                           "sec-learning-suggestions","sec-learning-tools","pipeline-save-targets"])
+            document.getElementById(id)?.replaceChildren();
+          for(const el of document.querySelectorAll("[data-policy-editor] input,[data-policy-editor] textarea,#view-pipelines input,#view-pipelines textarea")){
+            if(el.type==="checkbox"||el.type==="radio")el.checked=el.defaultChecked;
+            else el.value=el.type==="file"?"":el.defaultValue;
+          }
+          document.getElementById("protection-draft-form")?.reset();
+        });
         function setPolicyEditorAvailability(ready, message = "", retry = false) {
           for (const section of document.querySelectorAll("[data-policy-editor]")) section.disabled = !ready;
           document.getElementById("policy-editor-status").textContent = message;
@@ -411,7 +438,7 @@
           if (!policyEditor && pendingPolicyRead?.loading && pendingPolicyRead.target === target && pendingPolicyRead.fleetQuery === fleetQuery)
             return pendingPolicyRead.promise;
           pendingPolicyRead?.controller.abort();
-          const read = {target, fleetQuery, loading: true, controller: new AbortController()};
+          const read = {target, fleetQuery, scope:window.__ivFleetScopeGeneration || 0, loading: true, controller: new AbortController()};
           pendingPolicyRead = read;
           const current = () => pendingPolicyRead === read && picker.value === target;
           const timeout = setTimeout(() => read.controller.abort(), 12000);
@@ -456,16 +483,10 @@
             json("/client/api/security/events" + fleetQuery).catch(() => null),
             json("/client/api/security/insights").catch(() => null),
           ]).then(([events, insights]) => {
-            if (!current()) return;
-            const hasEvents = Array.isArray(events?.events);
+            if (!current() || read.scope !== (window.__ivFleetScopeGeneration || 0)) return;
             const hasInsights = !!insights?.summary && typeof insights.summary === "object" && !Array.isArray(insights.summary);
-            if (hasEvents) {
-              _securityEvents = events.events;
-              window.__latestSecurityEvents = events.events;
-              renderSecurityEvents();
-            }
+            applySecurityEvents(events);
             if (hasInsights) _securityInsights = insights;
-            window.setTelemetryReadState?.("security", !hasEvents, "events");
             window.setTelemetryReadState?.("security", !hasInsights, "insights");
           });
           read.promise = Promise.all([settings, activity]).finally(() => {
@@ -564,6 +585,7 @@
               JSON.stringify(_customDefenseModules || []),
             )),
             (e.learning_engine = JSON.parse(JSON.stringify(_learningEngine || {}))));
+          if(e){window.ivGatewayStageEditor?.transferDrafts?.(_telemetryPipeline,e.telemetry_pipeline);window.ivGatewayStageEditor?.transferDrafts?.(_responsePipeline,e.response_pipeline);}
         }
         function loadActivePipelineStackIntoEditor() {
           const e = getActivePipelineStack();
@@ -611,6 +633,7 @@
                   }),
             Array.isArray(_learningEngine.custom_tools) ||
               (_learningEngine.custom_tools = []));
+          if(e){window.ivGatewayStageEditor?.transferDrafts?.(e.telemetry_pipeline,_telemetryPipeline);window.ivGatewayStageEditor?.transferDrafts?.(e.response_pipeline,_responsePipeline);}
           checkPipelineEmptyState();
         }
         function normalizePipelineStack(e) {
@@ -746,7 +769,78 @@
             (n[o] = Array.from(r)),
             renderPipelineStackManager());
         }
+// The text field edits the active draft only. Keep the exact typed
+        // value while focused, even when another dashboard poll completes.
+        function starDimensionsError(values) {
+          if (!Array.isArray(values) || values.length>64) return "Track up to 64 comma-separated fields.";
+          if (values.some(entry=>typeof entry!=="string" || !/^[a-z0-9:_/-]{1,80}$/.test(entry) || entry.startsWith("-") || entry.endsWith("-")))
+            return "Use 1–80 lowercase letters, digits, underscores, hyphens, colons or slashes per field. Avoid a leading or trailing hyphen.";
+          return "";
+        }
+        function starDimensionFeedback(field) {
+          const hint=document.getElementById("star-dimensions-note");
+          if(!field || !hint)return;
+          const problem=starDimensionsError(_telemetryDimensions);
+          field.setAttribute("aria-invalid",String(!!problem));
+          hint.textContent=problem || "Separate fields with commas. These choices apply to the stack you’re editing.";
+          hint.classList.toggle("star-invalid",!!problem);
+        }
+        function bindStarDimensions(){
+          const field=document.getElementById("sec-telemetry-dimensions");
+          if(!field || !document.body.classList.contains("iv-signed"))return;
+          const label=field.previousElementSibling;
+          if(label?.tagName==="LABEL")label.htmlFor=field.id;
+          const hint=document.createElement("small");
+          hint.id="star-dimensions-note";
+          hint.className="iv-caption";
+          field.after(hint);
+          field.setAttribute("aria-describedby",hint.id);
+          field.addEventListener("input",()=>{
+            const active=getActivePipelineStack();
+            if(!active || window.ivWorkspace?.stale || !window.ivWorkspace?.allowed("security.manage") || window.ivDashboardAccess?.paused)return;
+            _telemetryDimensions=field.value.split(",").map(s=>s.trim()).filter(Boolean);
+            active.telemetry_dimensions=[..._telemetryDimensions];
+            window.ivPipelineDraftDirty=true;
+            starDimensionFeedback(field);
+            showPipelineTargets();
+          });
+          starDimensionFeedback(field);
+        }
+        function starStackSwitch(manager,stack){
+          if(!stack || !document.body.classList.contains("iv-signed") || !window.ivWorkspace?.allowed("security.manage"))return;
+          const modes=manager.querySelector('button[onclick*="target_mode"]')?.parentElement;
+          if(!modes)return;
+          const label=document.createElement("label");
+          label.className="star-enable-stack";
+          const control=document.createElement("input");
+          control.type="checkbox";
+          control.dataset.starStackEnable="";
+          control.checked=stack.enabled!==false;
+          control.className="infraveil-check";
+          const text=document.createElement("span");
+          const title=document.createElement("strong"),description=document.createElement("small");
+          text.append(title,description);
+          label.append(control,text);
+          const describe=()=>{
+            title.textContent="Enable "+(stack.name||"this stack");
+            description.textContent=control.checked?"Enabled in this draft. Review targets and stages before saving.":"Disabled in this draft. Review and save to change the active policy.";
+          };
+          control.addEventListener("change",()=>{
+            if(stack!==getActivePipelineStack() || window.ivWorkspace.stale || window.ivDashboardAccess?.paused || !window.ivWorkspace.allowed("security.manage")){
+              control.checked=stack.enabled!==false;
+              return showToast("Access or the selected stack changed. Reopen the draft before editing.","error");
+            }
+            stack.enabled=control.checked;
+            window.ivPipelineDraftDirty=true;
+            describe();
+            showPipelineTargets();
+          });
+          describe();
+          modes.before(label);
+        }
+        bindStarDimensions();
         function renderPipelineStackManager() {
+          showPipelineTargets();
           const e = document.getElementById("pipeline-panel-stacks");
           if (!e) return;
           let t = document.getElementById("pipeline-stack-manager");
@@ -758,6 +852,7 @@
           const previousPicker=t.querySelector("[data-pipeline-targets]");
           const r=getActivePipelineStack();
           t.innerHTML = `\n                <div class="rounded-2xl border border-white/10 bg-transparent px-0 py-0">\n                    <div class="grid xl:grid-cols-[1.1fr_0.9fr] gap-6">\n                        <div class="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">\n                            <div class="flex items-center justify-between gap-4">\n                                <div>\n                                    <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Pipeline Stacks</div>\n                                    <div class="text-sm mt-1" style="color: var(--text-muted)">Name them, order them, and run more than one stack in parallel across the parts of the fleet you choose.</div>\n                                </div>\n                                <button type="button" onclick="addPipelineStack()" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Add Stack</button>\n                            </div>\n                            <div class="space-y-3">\n                                ${(_pipelineStacks || []).map((e, t) => `\n                                    <div class="rounded-xl border px-4 py-4 ${e.id === _activePipelineStackId ? "border-blue-400/40 bg-blue-500/[0.05]" : "border-white/10 bg-black/20"}">\n                                        <div class="grid md:grid-cols-[1fr_90px_auto_auto] gap-3 items-center">\n                                            <input class="ink-input rounded-lg px-3 py-2 text-sm font-semibold" value="${(e.name || "").replace(/"/g, "&quot;")}" onchange="updateActiveStackField.call(null, 'noop', null); const s = _pipelineStacks.find(x => x.id === '${e.id}'); if (s) { s.name = this.value || 'Unnamed Stack'; renderPipelineStackManager(); }">\n                                            <input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli" value="${e.order || t + 1}" onchange="const s = _pipelineStacks.find(x => x.id === '${e.id}'); if (s) { s.order = Number(this.value || ${t + 1}); _pipelineStacks.sort((a,b)=>(a.order||9999)-(b.order||9999)); renderPipelineStackManager(); }">\n                                            <button type="button" onclick="selectPipelineStack('${e.id}')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">${e.id === _activePipelineStackId ? "Editing" : "Edit"}</button>\n                                            <button type="button" onclick="removePipelineStack('${e.id}')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Remove</button>\n                                        </div>\n                                    </div>\n                                `).join("")}\n                            </div>\n                        </div>\n                        <div class="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Deployment Targeting</div>\n                                <div class="text-sm mt-1" style="color: var(--text-muted)">Choose the entire workspace, a set of workloads, or launcher hosts.</div>\n                            </div>\n                            ${r ? `\n                                <div class="grid grid-cols-3 gap-2">\n                                    ${["all", "agents", "launcher_hosts"].map((e) => `<button type="button" onclick="updateActiveStackField('target_mode', '${e}')" class="rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-widest border ${r.target_mode === e ? "border-blue-400/40 text-blue-300 bg-blue-500/[0.08]" : "border-white/10 text-slate-400 bg-black/20"}">${"all" === e ? "Entire workspace" : "agents" === e ? "Workloads" : "Launcher hosts"}</button>`).join("")}\n                                </div>\n                                <div class="rounded-xl border border-white/10 bg-black/20 p-4 space-y-3">\n                                    ${r.target_mode === "all" ? '<p>All workloads inherit this stack.</p>' : '<section data-pipeline-targets></section>'}\n                                </div>\n                            ` : ""}\n                        </div>\n                    </div>\n                </div>`;
+          starStackSwitch(t,r);
           if (r && r.target_mode !== "all") {
             const picker = previousPicker || document.createElement("section");
             picker.className="pipeline-target-browser";
@@ -766,7 +861,7 @@
             const field=r.target_mode==="agents"?"target_agent_ids":"target_launcher_host_ids";
             const commit=ids=>{
               if(ids.length>(field==="target_agent_ids"?10000:2000)){showToast("This selection exceeds the target limit. Choose the entire workspace or narrow the selection.","error");return;}
-              r[field]=ids;window.ivPipelineDraftDirty=true;
+              r[field]=ids;window.ivPipelineDraftDirty=true;showPipelineTargets();
             };
             window.ivProtectionInventory?.mount(picker,{key:r.id+"."+field,kind:field==="target_agent_ids"?"agents":"hosts",
               selected:()=>r[field]||[],pick:id=>{const chosen=new Set(r[field]||[]);if(chosen.has(id))chosen.delete(id);else chosen.add(id);commit([...chosen]);},
@@ -790,6 +885,11 @@
         (function setupProtectionComposer(){
           const form=document.getElementById("protection-draft-form");
           if(!form)return;
+          const signedDraft=document.body.classList.contains('iv-signed');
+          if(signedDraft){
+            form.elements.name.pattern=".*\\S.*";
+            form.elements.threshold.required=true;
+          }
           function validFocus(s){return s && ((["agent","launcher"].includes(s.kind) && !!s.id) || (s.kind==="selection" && (s.selectionType==="launcher"?s.hostIds:s.ids)?.length>0));}
           function preview(){
             const scope=window.getFleetScope?.()||{kind:"fleet"}, all=form.elements.target.value==="all";
@@ -798,7 +898,7 @@
             const recipe=form.elements.recipe.value;
             document.getElementById("policy-threshold-field").hidden=recipe!=="block";
             form.elements.threshold.disabled=recipe!=="block";
-            document.getElementById("policy-wire-action").textContent=recipe==="block"?"Block at "+form.elements.threshold.value+" points":recipe==="score"?"Record rule matches":"Observe requests";
+            document.getElementById("policy-wire-action").textContent=recipe==="block"?(signedDraft&&!form.elements.threshold.validity.valid?"Enter a score from 1 to 1000":"Block at "+form.elements.threshold.value+" points"):recipe==="score"?"Record rule matches":"Observe requests";
             document.getElementById("policy-preview-note").textContent=selected?"The draft starts disabled. Review its targets, stage order and effects before enabling and saving.":"Select a workload or server on the fleet map, or choose the entire workspace explicitly.";
             form.querySelector("button[type=submit]").disabled=!selected;
           }

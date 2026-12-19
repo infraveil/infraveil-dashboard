@@ -6,6 +6,39 @@
       refreshIcons, setTimeout, clearTimeout, lifecycleTarget }) {
     let _supportTickets = [], _supportUnreadCount = 0,
         _supportExpanded = Object.create(null), _supportResolvedTimers = Object.create(null), disposed = false;
+    let latestRead = 0, lastChecked = "", activeRead = null, epoch = 0;
+    const pending = new Set();
+    const activeAccess = () => !lifecycleTarget.ivDashboardAccess?.paused ||
+      (lifecycleTarget.ivWorkspace?.context?.demo === false && !lifecycleTarget.ivWorkspace.context.synthetic &&
+        [402,423].includes(lifecycleTarget.ivDashboardAccess.status));
+    const allowed = () => !disposed && (!lifecycleTarget.ivWorkspace ||
+      (!lifecycleTarget.ivWorkspace.stale && !lifecycleTarget.ivWorkspace.checkingAccess &&
+       activeAccess() && lifecycleTarget.ivWorkspace.allowed("support.manage")));
+    const canWrite = () => allowed() && !lifecycleTarget.ivWorkspace?.context?.synthetic;
+    function resetHistory() {
+      ++epoch;
+      ++latestRead;
+      activeRead?.abort();
+      activeRead = null;
+      lastChecked = "";
+      _supportTickets = [];
+      _supportUnreadCount = 0;
+      _supportExpanded = Object.create(null);
+      Object.values(_supportResolvedTimers).forEach(clearTimeout);
+      _supportResolvedTimers = Object.create(null);
+      document.getElementById("support-ticket-list")?.replaceChildren();
+      updateUnreadCount(0, document.getElementById("user-menu-support-badge"));
+      const retry = document.getElementById("support-history-retry");
+      if (retry) {retry.disabled = false;retry.hidden = true;}
+      for (const name of ["open-count","unread-count","history-state"]) {
+        const el = document.getElementById("support-" + name);
+        if (el) el.textContent = name === "history-state" ? "" : "—";
+      }
+      for (const name of ["summary","description"]) {
+        const el = document.getElementById("support-" + name);
+        if (el) el.value = "";
+      }
+    }
         function escapeTicketText(value) {
           return String(value ?? "").replace(/[&<>"']/g, char => ({
             "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -34,13 +67,17 @@
                   };
         }
         function toggleSupportTicket(e) {
-          ((_supportExpanded[e] = !_supportExpanded[e]),
-            renderSupportTickets());
+          _supportExpanded[e] = _supportExpanded[e] === false;
+          renderSupportTickets();
         }
         async function deleteSupportTicket(e, t = !1) {
+          if (!canWrite() || pending.has(e)) return;
+          const generation = epoch;
+          pending.add(e);
           try {
             const n = await request(`${readSupportEndpoint()}/${encodeURIComponent(e)}`, { method: "DELETE" }),
               o = await n.json().catch(() => ({}));
+            if (generation !== epoch || !allowed()) return;
             if (!n.ok || !o.success)
               throw new Error(o.error || "Could not delete support ticket.");
             ((_supportUnreadCount = Number(o.unread_count || 0)),
@@ -49,14 +86,14 @@
                 (clearTimeout(_supportResolvedTimers[e]),
                 delete _supportResolvedTimers[e]),
               await refreshSupportTickets(),
-              t || showToast("Ticket removed.", "success"));
+              t || generation !== epoch || showToast("Ticket removed.", "success"));
           } catch (e) {
-            t ||
+            t || generation !== epoch ||
               showToast(
                 e.message || "Could not delete support ticket.",
                 "error",
               );
-          }
+          } finally { pending.delete(e); }
         }
         function scheduleResolvedTicketCleanup(e) {
           if (disposed) return;
@@ -66,8 +103,9 @@
             !_supportResolvedTimers[t] &&
             ((_supportExpanded[t] = !0),
             (_supportResolvedTimers[t] = setTimeout(async () => {
-              (delete _supportResolvedTimers[t],
-                await deleteSupportTicket(t, !0));
+              delete _supportResolvedTimers[t];
+              if (_supportTickets.some(row => row.ticket_id === t && row.status === "resolved"))
+                await deleteSupportTicket(t, !0);
             }, 1e4)));
         }
         function renderSupportTickets() {
@@ -76,11 +114,11 @@
             t = document.getElementById("support-open-count"),
             n = document.getElementById("support-unread-count"),
             o = document.getElementById("user-menu-support-badge"),
-            r = Object.create(null),
+            r = Object.create(null), scrollTop = e?.scrollTop,
             focused = document.activeElement,
             replyFocus = focused?.id?.startsWith("support-reply-") ? {
               id: focused.id, start: focused.selectionStart, end: focused.selectionEnd,
-              direction: focused.selectionDirection
+              direction: focused.selectionDirection, top: focused.scrollTop, left: focused.scrollLeft
             } : null;
           if (
             (document
@@ -127,36 +165,85 @@
                 if (input) {
                   input.focus({preventScroll: true});
                   input.setSelectionRange(replyFocus.start, replyFocus.end, replyFocus.direction);
+                  input.scrollTop = replyFocus.top;
+                  input.scrollLeft = replyFocus.left;
                 }
               }
               const actions = {toggle: toggleSupportTicket, reply: submitSupportReply, read: markSupportTicketRead, remove: deleteSupportTicket};
               e.querySelectorAll("[data-ticket-action]").forEach(button => {
                 button.addEventListener("click", () => actions[button.dataset.ticketAction](button.dataset.ticketId));
+                if (button.dataset.ticketAction === "toggle")
+                  button.setAttribute("aria-expanded", String(_supportExpanded[button.dataset.ticketId] !== false));
+                else button.disabled = !canWrite();
                 if (button.dataset.ticketAction === focused?.dataset?.ticketAction && button.dataset.ticketId === focused.dataset.ticketId)
                   button.focus({preventScroll: true});
               });
               refreshIcons();
+              e.scrollTop = scrollTop;
             } else
               e.innerHTML =
-                '<div class="rounded-2xl border border-dashed px-6 py-10 text-center text-sm" style="border-color: var(--table-border); color: var(--text-subtle)">No support tickets yet. Start one on the left and it will show up here as a live thread.</div>';
+                '<div class="rounded-2xl border border-dashed px-6 py-10 text-center text-sm" style="border-color: var(--table-border); color: var(--text-subtle)">No support tickets yet. New tickets and replies appear here.</div>';
         }
-        async function refreshSupportTickets(e = !1) {
+        async function refreshSupportTickets(notify = false) {
+          if (!allowed()) return;
+          const read = ++latestRead;
+          activeRead?.abort();
+          const controller = activeRead = new AbortController();
+          const state = document.getElementById("support-history-state");
+          const retry = document.getElementById("support-history-retry");
+          if (state && !lastChecked) state.textContent = "Loading ticket history…";
+          if (retry) retry.disabled = true;
+          const deadline = setTimeout(() => controller.abort(), 10000);
+          const cancelled = new Promise((_,reject) => controller.signal.addEventListener("abort", () =>
+            reject(new Error("History read cancelled")), {once:true}));
           try {
-            const e = await request(readSupportEndpoint());
-            if (!e.ok) throw new Error("Could not load support tickets");
-            const t = await e.json();
-            ((_supportTickets = t.tickets || []),
-              (_supportUnreadCount = Number(t.unread_count || 0)),
-              renderSupportTickets());
-          } catch (t) {
-            e &&
-              showToast(
-                t.message || "Could not load support tickets.",
-                "error",
-              );
+            const response = await Promise.race([request(readSupportEndpoint(), {signal:controller.signal}), cancelled]);
+            if (read !== latestRead || !allowed()) return;
+            if (response.status === 401 || response.status === 403) {
+              resetHistory();
+              if (state) state.textContent = "Ticket history is unavailable. Check your session and workspace access.";
+              if (retry) retry.hidden = false;
+              return;
+            }
+            if (!response.ok) throw new Error("Ticket history unavailable");
+            const data = await Promise.race([response.json(),cancelled]);
+            if (read !== latestRead || !allowed()) return;
+            if (controller.signal.aborted || !Array.isArray(data?.tickets) ||
+                !data.tickets.every(row => typeof row?.ticket_id === "string" && row.ticket_id &&
+                  Array.isArray(row.messages) && row.messages.every(message => message && typeof message === "object")) ||
+                !Number.isSafeInteger(data.unread_count) || data.unread_count < 0)
+              throw new Error("Incomplete ticket history");
+            _supportTickets = data.tickets;
+            _supportUnreadCount = data.unread_count;
+            for (const [id,timer] of Object.entries(_supportResolvedTimers)) {
+              if (!_supportTickets.some(row => row.ticket_id === id && row.status === "resolved")) {
+                clearTimeout(timer);
+                delete _supportResolvedTimers[id];
+              }
+            }
+            renderSupportTickets();
+            lastChecked = new Date().toLocaleString();
+            if (state) state.textContent = "Checked " + lastChecked;
+            if (retry) retry.hidden = true;
+          } catch {
+            if (read !== latestRead || !allowed()) return;
+            const message = "Ticket history could not be refreshed." +
+              (lastChecked ? " Last received " + lastChecked + "." : "");
+            if (state) state.textContent = message;
+            if (retry) retry.hidden = false;
+            if (notify && !state) showToast(message,"error");
+          } finally {
+            clearTimeout(deadline);
+            if (activeRead === controller) {
+              activeRead = null;
+              if (retry) retry.disabled = false;
+            }
           }
         }
         async function submitSupportTicket() {
+          const button = document.getElementById("support-create");
+          if (!canWrite() || button?.disabled || pending.has("create")) return;
+          const generation = epoch;
           const e =
               document.getElementById("support-urgency")?.value || "normal",
             t = document.getElementById("support-category")?.value || "general",
@@ -171,6 +258,8 @@
             ).trim();
           if (!o) return showToast("Quick description required.", "error");
           if (!r) return showToast("Full detail required.", "error");
+          pending.add("create");
+          if (button) button.disabled = true;
           try {
             const s = await request(readSupportEndpoint(), {
                 method: "POST",
@@ -185,20 +274,27 @@
                 }),
               }),
               a = await s.json().catch(() => ({}));
+            if (generation !== epoch || !allowed()) return;
             if (!s.ok || !a.success)
               throw new Error(a.error || "Could not create support ticket.");
             const summary = document.getElementById("support-summary"), description = document.getElementById("support-description");
             if (summary.value.trim() === o && description.value.trim() === r) { summary.value = ""; description.value = ""; }
             await refreshSupportTickets();
-            showToast("Support ticket created.", "success");
+            if (generation === epoch && allowed()) showToast("Support ticket created.", "success");
           } catch (e) {
-            showToast(e.message || "Could not create support ticket.", "error");
+            if (generation === epoch && allowed()) showToast(e.message || "Could not create support ticket.", "error");
+          } finally {
+            pending.delete("create");
+            if (button && generation === epoch && allowed()) button.disabled = false;
           }
         }
         async function submitSupportReply(e) {
+          if (!canWrite() || pending.has(e)) return;
+          const generation = epoch;
           const t = document.getElementById(`support-reply-${e}`),
             n = (t?.value || "").trim();
           if (!n) return showToast("Reply message required.", "error");
+          pending.add(e);
           try {
             const o = await request(`${readSupportEndpoint()}/${encodeURIComponent(e)}/reply`, {
                 method: "POST",
@@ -206,29 +302,34 @@
                 body: JSON.stringify({ message: n }),
               }),
               r = await o.json().catch(() => ({}));
+            if (generation !== epoch || !allowed()) return;
             if (!o.ok || !r.success)
               throw new Error(r.error || "Could not send support reply.");
             const input = document.getElementById(`support-reply-${e}`);
             if (input && input.value.trim() === n) input.value = "";
             await refreshSupportTickets();
-            showToast("Reply sent.", "success");
+            if (generation === epoch && allowed()) showToast("Reply sent.", "success");
           } catch (e) {
-            showToast(e.message || "Could not send support reply.", "error");
-          }
+            if (generation === epoch && allowed()) showToast(e.message || "Could not send support reply.", "error");
+          } finally { pending.delete(e); }
         }
         async function markSupportTicketRead(e) {
+          if (!canWrite() || pending.has(e)) return;
+          const generation = epoch;
+          pending.add(e);
           try {
             const t = await request(`${readSupportEndpoint()}/${encodeURIComponent(e)}/read`, {
                 method: "POST",
               }),
               n = await t.json().catch(() => ({}));
+            if (generation !== epoch || !allowed()) return;
             if (!t.ok || !n.success)
               throw new Error(n.error || "Could not update ticket.");
             ((_supportUnreadCount = Number(n.unread_count || 0)),
               await refreshSupportTickets());
           } catch (e) {
-            showToast(e.message || "Could not update ticket.", "error");
-          }
+            if (generation === epoch && allowed()) showToast(e.message || "Could not update ticket.", "error");
+          } finally { pending.delete(e); }
         }
     function updateUnreadCount(value, badge) {
       _supportUnreadCount = Number(value || 0);
@@ -243,11 +344,13 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
-      Object.values(_supportResolvedTimers).forEach(clearTimeout);
-      _supportResolvedTimers = {};
+      resetHistory();
+      for (const name of invalidations) lifecycleTarget.removeEventListener(name,resetHistory);
       lifecycleTarget.removeEventListener("pagehide", onPageHide);
     }
     lifecycleTarget.addEventListener("pagehide", onPageHide);
+    const invalidations = ["infraveil:preview-role-changing","infraveil:workspace-stale","infraveil:session-expired"];
+    for (const name of invalidations) lifecycleTarget.addEventListener(name,resetHistory);
     return Object.freeze({
       toggleTicket: toggleSupportTicket, deleteTicket: deleteSupportTicket,
       refresh: refreshSupportTickets, submitTicket: submitSupportTicket,

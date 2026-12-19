@@ -1,3 +1,52 @@
+[data-role-denied],[data-expired-workspace],[data-checking-access] {display:none!important}
+.iv-northstar .dashboard-main>header :is(#iv-global-fleet-scope,#iv-issue-indicator,#global-ai-access)[hidden],
+.iv-northstar #dashboard-page-scroll #view-billing>.ns-actions[hidden],
+.iv-northstar #dashboard-page-scroll #view-docs [hidden],
+.iv-northstar #view-trust-receipts .ns-review-notice[hidden] {display:none!important}
+html[data-demo-ended] body :is(.dashboard-sidebar,.dashboard-main>header,.view-section,.ns-demo-banner){display:none!important}
+.iv-northstar #teams-sections {gap:8px;display:flex;flex-wrap:wrap}
+.iv-northstar #teams-preview-state {font-size:14px;margin-top:8px;color:var(--text-muted)}
+.iv-northstar .ns-phone-role {display:none}
+@media(max-width:680px){
+  .iv-northstar .dashboard-main>header .ns-product:has(.ns-phone-role) {display:grid;grid-template-columns:20px auto;row-gap:0}
+  .iv-northstar .ns-product:has(.ns-phone-role) svg {grid-row:1/3}
+  .iv-northstar .ns-phone-role {display:block;font-size:12px;font-weight:500;letter-spacing:normal;color:var(--text-muted)}
+}
+.iv-northstar #teams-message,.iv-northstar #teams-billing-message {overflow-wrap:anywhere}
+.iv-northstar #sign-out-progress {width:min(460px,calc(100% - 32px));margin:auto;padding:24px;overflow:auto}
+.iv-northstar #sign-out-progress::backdrop {background:var(--bg-body)}
+.iv-northstar #sign-out-progress h2 {font-size:22px;font-weight:600;margin:0 0 12px}
+.iv-northstar #sign-out-progress [hidden] {display:none!important}
+.iv-northstar #sign-out-progress button {min-height:44px;padding:8px 12px}
+.iv-northstar #view-teams[data-changing-role] > :not(#teams-demo-note):not(.teams-row) {display:none!important}
+.iv-northstar #view-teams .teams-read-state {font-size:14px;color:var(--text-muted);margin:12px 0}
+.iv-northstar #view-teams .teams-read-state[data-error=true] {color:var(--text-main)}
+.iv-northstar .account-read-error{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.iv-northstar .account-read-error span{flex:1 1 220px}
+.iv-northstar #billing-status-icon-wrap[hidden]{display:none!important}
+.iv-northstar #teams-member-management td {vertical-align:top}
+.iv-northstar #settings-trust-panel>div:first-child {flex-direction:column;align-items:stretch}
+.iv-northstar #settings-trust-panel .report-actions {display:flex;flex-wrap:wrap;gap:12px}
+.iv-northstar #settings-trust-panel .report-actions button {width:auto;max-width:100%;min-width:min(100%,140px);white-space:normal;overflow-wrap:normal;word-break:normal}
+.iv-northstar #demo-expiry-warning[hidden]{display:none!important}
+.iv-northstar #demo-expiry-warning:not([hidden]){position:sticky;top:0;z-index:1;background:var(--panel-bg);font-size:14px}
+.iv-northstar #dashboard-page-scroll:has(#demo-expiry-warning:not([hidden])){scroll-padding-top:108px}
+.iv-northstar #dashboard-page-scroll #view-billing .iv-local-nav {flex-direction:row}
+.iv-northstar #view-billing .h-40 {height:auto;min-height:10rem;gap:16px}
+.iv-northstar #billing-usage-panel .flex {gap:12px;flex-wrap:wrap}
+.iv-northstar #billing-usage-window {font:400 14px/1.45 var(--iv-font-sans);text-transform:none;letter-spacing:normal;margin-top:12px}
+.iv-northstar #view-billing :is(.payment-paths,#teams-billing-portal)[hidden]{display:none!important}
+.iv-northstar #view-trust-receipts .ns-review-grid:has(.ns-review-side[hidden]){grid-template-columns:minmax(0,1fr)}
+.iv-northstar #dashboard-page-scroll .ns-demo-banner #demo-role-shortcut {font:inherit;color:var(--ns-action);text-decoration:underline}
+.iv-northstar #view-billing .iv-billing-overview>.grid:has(>.payment-paths){grid-template-columns:1fr}
+.iv-northstar #view-billing .payment-paths>.grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
+@media(max-width:700px) {
+  .iv-northstar #teams-member-management :is(table,tbody,tr,td,caption){display:block;width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .iv-northstar #teams-member-management thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .iv-northstar #teams-member-management td{border:none;padding:4px 0}
+  .iv-northstar #teams-member-management tr{padding:12px 0;border-bottom:1px solid var(--panel-border)}
+  .iv-northstar #dashboard-page-scroll #view-teams #teams-sections {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @font-face {
   font-family: 'Source Sans 3';
   src: url('/static/enterprise/fonts/SourceSans3VF-Upright.ttf.woff2') format('woff2');
@@ -82,7 +131,7 @@
 .teams-roles-disclosure dt { color:var(--text-main); font-weight:700; }
 .teams-roles-disclosure dd { color:var(--text-muted); }
 #view-billing #billing-legacy-hero,#view-billing #billing-legacy-plan-pitch,
-#view-billing #billing-scale-panel button { display:none!important; }
+#view-billing #billing-scale-panel button:not(#capacity-account-retry) { display:none!important; }
 .teams-roles-disclosure dt:nth-last-of-type(1),.teams-roles-disclosure dd:nth-last-of-type(1) { border-bottom:0; }
 @media(max-width:520px) { .teams-roles-disclosure dl { grid-template-columns:minmax(0,1fr); gap:0; } .teams-roles-disclosure dt { padding-bottom:0; border-bottom:0; } .teams-roles-disclosure dd { padding-top:4px; } }
 .teams-table caption { text-align:left; margin:12px 0; font-size:13px; color:var(--text-muted); }
@@ -261,10 +310,10 @@
 /* Keep the decision in one column on all input sizes. */
 .teams-page .teams-entry:has(.ns-intro){padding-block:clamp(16px,6vh,72px)}
 .teams-page .teams-entry:has(.ns-intro)>header:empty{display:none}
-.ns-intro{max-width:560px;margin:0 auto;text-align:center;padding-bottom:32px}
-.ns-intro .ns-brand-star{color:var(--text-main);font:54px/1.2 Georgia,serif;text-shadow:0 0 28px #ffffff55}
+.teams-page .ns-intro{max-width:560px;margin:0 auto;text-align:center;padding-bottom:32px;font-family:'Source Sans 3','Segoe UI',sans-serif}
+.ns-intro .ns-brand-star{display:block;margin-inline:auto;color:var(--text-main);filter:drop-shadow(0 0 12px color-mix(in srgb,currentColor 24%,transparent))}
 .ns-intro .ns-product{color:var(--text-muted);font-size:15px;margin:12px 0 28px}
-.teams-page .ns-intro h1{font:620 clamp(26px,4.5vw,36px)/1.14 'Instrument Sans',sans-serif;letter-spacing:-.035em;margin:0;outline:none}
+.teams-page .ns-intro h1{font:620 clamp(26px,4.5vw,36px)/1.14 'Source Sans 3','Segoe UI',sans-serif;letter-spacing:-.035em;margin:0;outline:none}
 .teams-page .ns-intro h1+p{color:var(--text-muted);max-width:455px;margin:15px auto 28px;font-size:16px}
 .teams-page .ns-choice{box-sizing:border-box;cursor:pointer;position:relative;display:grid;gap:6px;width:100%;border:1px solid var(--table-border,#333);background:var(--bg-body);color:var(--text-main);padding:18px 48px 18px 22px;border-radius:12px;text-align:left;text-decoration:none;font:inherit;margin-top:12px}
 .teams-page .ns-choice strong{font-weight:600}
@@ -275,6 +324,9 @@
 .teams-page .ns-choice-nav button{background:transparent;border:0;font:inherit;font-size:14px;min-height:44px;color:var(--text-muted);cursor:pointer}
 .teams-page .ns-choice-nav button:hover{color:var(--text-main)}
 .teams-page #ns-entry-skip{margin-left:auto}
+.teams-page #ns-entry-progress {margin-top:12px;scroll-margin-top:96px;overflow-wrap:anywhere}
+.teams-page #ns-entry-progress button{margin-top:8px}
+.teams-page .ns-intro button:disabled{cursor:wait}
 .teams-page .ns-intro [hidden]{display:none!important}
 @media(prefers-reduced-motion:no-preference){
  .ns-intro [data-choice]:not([hidden]){animation:ns-choice-in .22s ease-out}

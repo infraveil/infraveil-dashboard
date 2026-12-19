@@ -8,9 +8,11 @@
                   <div>
                     <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Export Data</div>
                     <h2 class="text-2xl text-white mt-2">Export workspace data</h2>
-                    <p class="text-sm mt-2 max-w-4xl leading-relaxed" style="color: var(--text-muted)">Download retained workspace configuration, runtime reports, logs, traffic records, and action history as a sanitized JSON bundle. Review the included data and redactions below.</p>
+                    <p class="text-sm mt-2 max-w-4xl leading-relaxed" style="color: var(--text-muted)">Download retained workspace configuration, runtime reports, logs, traffic records and action history as a sanitized JSON bundle. All workloads are included. The action summary covers up to 500 recent receipts. The security preview shows up to 500 events. The separate security export covers retained database events only, with a seven-day retention target. Capacity limits or read errors can leave gaps.</p>
+                    <p class="teams-muted">Separate support conversations, messages and attachments are excluded. Contact clients@infraveil.com to request those records or ask about missing events.</p>
+                    <p class="teams-muted" role="status" data-report-status></p>
                   </div>
-                  <button onclick="exportFullCustomerData()" class="btn-primary px-6 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest flex items-center gap-2">
+                  <button onclick="exportFullCustomerData(this)" class="btn-primary px-6 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest flex items-center gap-2">
                     <i data-lucide="download" class="w-4 h-4"></i> Download Full Export
                   </button>
                 </div>

@@ -79,8 +79,9 @@
                     Open A Ticket
                   </div>
                   <div class="text-sm mt-2" style="color: var(--text-muted)">
-                    Choose an urgency and describe what happened. You can request
-                    an email notification for the first reply at the verified workspace address.
+                    {% if app_config.workspace_context.synthetic %}This sample form cannot send a ticket to support.
+                    {% elif app_config.demo_mode %}Opening a ticket sends it to Infraveil support. Read replies here before this evaluation ends.
+                    {% else %}Choose an urgency and describe what happened. You can request a first-reply email at the verified workspace address.{% endif %}
                   </div>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -112,10 +113,10 @@
                       id="support-contact-method"
                       class="ink-input w-full rounded-lg px-4 py-3 text-sm"
                     >
-                      <option value="email_and_dashboard">
+                      <option value="email_and_dashboard" {% if app_config.demo_mode %}disabled{% endif %}>
                         Dashboard and first-reply email
                       </option>
-                      <option value="dashboard">Dashboard only</option>
+                      <option value="dashboard" {% if app_config.demo_mode %}selected{% endif %}>Dashboard only</option>
                     </select>
                   </div>
                 </div>
@@ -142,10 +143,10 @@
                     for="support-summary"
                     class="block text-[10px] uppercase tracking-widest font-bold mb-2"
                     style="color: var(--text-subtle)"
-                    >Quick Description</label
+                    >Quick description · required, up to 240 characters</label
                   >
                   <input
-                    id="support-summary"
+                    id="support-summary" required
                     maxlength="240"
                     class="ink-input w-full rounded-lg px-4 py-3 text-sm"
                     placeholder="Rate limit controls are resetting during edits"
@@ -156,10 +157,10 @@
                     for="support-description"
                     class="block text-[10px] uppercase tracking-widest font-bold mb-2"
                     style="color: var(--text-subtle)"
-                    >Full Detail</label
+                    >Full detail · required, up to 4,000 characters</label
                   >
                   <textarea
-                    id="support-description"
+                    id="support-description" required
                     maxlength="4000"
                     rows="7"
                     class="ink-input w-full rounded-lg px-4 py-3 text-sm"
@@ -167,7 +168,7 @@
                   ></textarea>
                 </div>
                 <button
-                  onclick="submitSupportTicket()"
+                  id="support-create" type="button" onclick="submitSupportTicket()" {% if app_config.workspace_context.synthetic %}disabled{% endif %}
                   class="btn-primary w-full px-6 py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
                 >
                   Open workspace ticket
@@ -187,6 +188,10 @@
                       highlighted.
                     </div>
                   </div>
+                </div>
+                <div class="flex items-center flex-wrap gap-3">
+                  <span id="support-history-state" class="text-sm" role="status"></span>
+                  <button type="button" hidden class="ns-link" id="support-history-retry" onclick="refreshSupportTickets(true)">Retry history</button>
                 </div>
                 <div
                   id="support-ticket-list"

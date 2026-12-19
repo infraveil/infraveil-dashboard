@@ -10,7 +10,8 @@ async function enrollDashboardPasskey() {
     const response = await fetch('/client/api/settings/passkey-enrollment', { method:'POST', signal:controller.signal,
       headers:{'Content-Type':'application/json','X-Infraveil-Approval':PASSKEY_PENDING},body:'{}' });
     const authorization = await response.json();
-    if (!response.ok) throw new Error(authorization.error || 'Enrollment approval failed.');
+    if (!response.ok || typeof authorization?.authorization_id !== 'string' || !/^[0-9a-f]{32}$/.test(authorization.authorization_id))
+      throw new Error(authorization?.error || 'Enrollment approval could not be confirmed. Start the approval again.');
     if (generation !== dashboardPasskeyGeneration) return;
     const copy = dashboardPasskeyPlatformCopy[selectedDashboardPasskeyPlatform];
     setHelloButton('Register your new passkey…', true);

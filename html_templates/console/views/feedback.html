@@ -5,7 +5,7 @@
             <div class="acrylic-panel rounded-2xl p-8">
               <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Feedback</div>
               <h2 class="text-2xl text-white mt-2">Share product feedback</h2>
-              <p class="text-sm mt-2 max-w-3xl" style="color: var(--text-muted)">Report a usability issue or suggest an improvement. For help resolving an operational issue, open a support ticket.</p>
+              <p class="text-sm mt-2 max-w-3xl" style="color: var(--text-muted)">Report a usability issue or suggest an improvement. {% if 'support.manage' in app_config.workspace_context.capabilities and not app_config.workspace_context.synthetic %}For operational help, <button class="underline" onclick="switchView('support')">open a support ticket</button>.{% else %}An owner or admin can open operational tickets in a connected workspace. {% if 'billing.read' in app_config.workspace_context.capabilities or app_config.workspace_context.synthetic %}<span data-capability="billing.read"><button class="underline" onclick="switchView('billing')">Review billing and usage</button> or choose Billing or account below to share feedback.</span>{% endif %}{% endif %}</p>
             </div>
             <div id="feedback-page-content" class="space-y-6"></div>
           </div>

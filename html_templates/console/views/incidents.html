@@ -7,10 +7,11 @@
     <button type="button" class="ns-btn" id="ns-status-link" onclick="switchView('status-page')" hidden><i data-lucide="globe"></i>Public status</button>
   </div>
   <div class="ns-stack">
+    <h3>Fleet incidents · All workloads</h3>
     <div id="incident-list" class="ns-stack"></div>
     <div id="incident-summary-grid" class="ns-strip"></div>
     <section id="ns-incident-activity" class="ns-panel" hidden>
-      <header class="ns-head"><h3>Recent activity</h3><button type="button" id="ns-receipts" class="ns-link" hidden>View history <i data-lucide="arrow-right"></i></button></header>
+      <header class="ns-head"><h3>Recent activity · <span id="ns-activity-scope"></span></h3><button type="button" id="ns-receipts" class="ns-link" hidden>View history <i data-lucide="arrow-right"></i></button></header>
       <div id="ns-incident-log" class="ns-scroll" role="region" tabindex="0" aria-label="Recent operations in this scope"></div>
     </section>
   </div>

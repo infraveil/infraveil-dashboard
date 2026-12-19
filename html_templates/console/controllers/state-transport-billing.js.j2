@@ -239,12 +239,64 @@
           const body = await response.clone().json().catch(() => null);
           return body?.error === "Pipeline analytics is available on Enterprise.";
         }
+        async function dashboardCapacityDenial(response, path) {
+          // These creates can reject just the requested slot. Keep the
+          // original 402 and its body available to the action's error handler.
+          const types = {
+            "/client/api/agent/create": ["api"],
+            "/client/api/launcher-host/create": ["launcher"],
+            "/client/api/power-stack/create": ["api", "launcher"],
+          }[path];
+          if (!types) return false;
+          const body = await response.clone().json().catch(() => null);
+          return body?.needs_purchase === true && types.includes(body.capacity_type) &&
+            Object.keys(body).length === 3 && typeof body.error === "string" &&
+            body.error.startsWith(body.capacity_type === "api" ? "API capacity reached." : "Launcher capacity reached.");
+        }
         function dashboardPausedResponse() {
           return new Response(JSON.stringify({ error: "Workspace refresh is paused", refresh_paused: true }), {
             status: dashboardAccess.status || 402, headers: { "Content-Type": "application/json" },
           });
         }
-        function pauseDashboardForAccess(status) {
+        function renderBillingLock() {
+          const message = window.ivWorkspace && !window.ivWorkspace.allowed("workspace.read")
+            ? "Reload this page after access is restored."
+            : !APP_STATE.payment_required
+              ? "Contact your workspace administrator, then retry after access is restored."
+              : window.ivWorkspace?.canView("billing")
+                ? "Open Billing, then retry access after activation."
+                : "Ask your workspace owner to review billing, then retry access.";
+          const set = (id, text) => {
+            const node = document.getElementById(id);
+            if (node) node.textContent = text;
+          };
+          set("workspace-lock-title", APP_STATE.payment_required ? "Billing activation required" : "Workspace locked");
+          set("workspace-lock-message", "Background refresh is paused. " + message);
+          set("billing-hero-title", "Workspace is locked");
+          set("billing-hero-copy", APP_STATE.payment_required
+            ? "Review the subscription and payment details for this workspace."
+            : "An administrator must review this restriction.");
+          set("billing-workspace-status", "Workspace Locked");
+          set("billing-workspace-meta", APP_STATE.payment_required ? "Billing needs attention" : "Workspace access restricted");
+          set("billing-expiry-state", "Locked");
+          const expiry = document.getElementById("billing-expiry-state");
+          if (expiry) expiry.style.color = "#f87171";
+          const wrap = document.getElementById("billing-status-icon-wrap");
+          if (wrap) {
+            wrap.className = "p-2 rounded bg-red-500/10 border border-red-500/20";
+            wrap.hidden = false;
+          }
+          const icon = document.getElementById("billing-status-icon");
+          if (icon) {
+            icon.setAttribute("data-lucide", "lock");
+            icon.setAttribute("class", "w-6 h-6 text-red-500");
+            window.lucide?.createIcons();
+          }
+        }
+        function pauseDashboardForAccess(status, accessProbe = false) {
+          // An unrelated billing response cannot downgrade an existing
+          // administrative lock. A fresh gated probe may report a change.
+          if (!accessProbe && dashboardAccess.status === 423 && status === 402) status = 423;
           const changed = !dashboardAccess.paused;
           dashboardAccess.paused = true;
           dashboardAccess.status = status;
@@ -263,12 +315,7 @@
           if (status === 402 || status === 423) {
             APP_STATE.workspace_locked = true;
             APP_STATE.payment_required = status === 402;
-            const title = document.getElementById("workspace-lock-title");
-            const message = document.getElementById("workspace-lock-message");
-            if (title) title.textContent = status === 402 ? "Billing activation required" : "Workspace locked";
-            if (message) message.textContent = status === 402
-              ? "Background refresh is paused. Open billing, then retry access after activation."
-              : "Background refresh is paused. Contact your workspace administrator, then retry after access is restored.";
+            renderBillingLock();
             applyWorkspaceState();
           }
           if (changed) window.dispatchEvent(new Event("infraveil:access-paused"));
@@ -315,9 +362,11 @@
           const epoch = dashboardAccess.epoch;
           const observe = async (response) => {
             const localDenial = passive && await dashboardLocalReadDenial(response, url.pathname);
+            const capacityDenied = method === "POST" && response.status === 402 &&
+              await dashboardCapacityDenial(response, url.pathname);
             if (epoch !== dashboardAccess.epoch && method === "GET")
               throw new DOMException("Workspace access changed during this read", "AbortError");
-            if (epoch === dashboardAccess.epoch &&
+            if (epoch === dashboardAccess.epoch && !capacityDenied &&
                 ([402, 423].includes(response.status) || (passive && !localDenial && [401, 403].includes(response.status))))
               pauseDashboardForAccess(response.status);
             return response;
@@ -353,7 +402,9 @@
           url.searchParams.sort();
           const key = JSON.stringify([url.href, [...new Headers(init.headers || input?.headers || {}).entries()].sort(), init.credentials || "same-origin"]);
           const existing = dashboardAccess.requests.get(key);
-          if (existing) return waitForDashboardRead(existing, init.signal || input?.signal);
+          // The last reader can cancel just before a new owner asks for the
+          // same URL. The earlier promise has not run its finally handler yet.
+          if (existing && !existing.controller.signal.aborted) return waitForDashboardRead(existing, init.signal || input?.signal);
           const controller = new AbortController();
           const entry = { controller, promise: null, readers: 0 };
           const forget = () => {
@@ -383,6 +434,11 @@
           });
         }
         function retryDashboardAccess() {
+          const workspace = window.ivWorkspace, id = workspace?.id, revision = workspace?.revision;
+          const current = () => id && revision && workspace === window.ivWorkspace &&
+            id === window.APP_CONFIG?.client_id && workspace.id === id && workspace.revision === revision &&
+            !workspace.stale && !workspace.checkingAccess && workspace.allowed("workspace.read");
+          if (!current()) return Promise.resolve(false);
           if (dashboardAccess.retry) return dashboardAccess.retry;
           const button = document.getElementById("workspace-access-retry");
           if (button) button.disabled = true;
@@ -395,12 +451,16 @@
               const response = await __nativeFetch(freshUrl(API.status), {
                 cache: "no-store", credentials: "same-origin", signal: controller.signal,
               });
+              if (epoch !== dashboardAccess.epoch || !current()) return false;
               if ([401, 403].includes(response.status)) { redirectToLoginOnSessionExpiry(); return false; }
-              if ([402, 423].includes(response.status)) pauseDashboardForAccess(response.status);
-              if (!response.ok) throw new Error("Workspace access is still unavailable. Try again after it is restored.");
+              if ([402, 423].includes(response.status)) pauseDashboardForAccess(response.status, true);
+              if (response.status !== 200) throw new Error("Workspace access is still unavailable. Try again after it is restored.");
               const payload = await response.json();
-              if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid access-check response.");
-              if (epoch !== dashboardAccess.epoch) return false;
+              if (epoch !== dashboardAccess.epoch || !current()) return false;
+              if (payload?.client_id !== id || payload.resource_mode !== "paged" ||
+                  response.headers.get("X-Infraveil-Workspace-ID") !== id ||
+                  response.headers.get("X-Infraveil-Workspace-Revision") !== revision)
+                throw new Error("Could not verify this workspace. Refresh the page and try again.");
               dashboardAccess.paused = false;
               dashboardAccess.status = 0;
               dashboardAccess.epoch += 1;
@@ -410,7 +470,7 @@
               dashboardRevisionEpoch = pendingDashboardEpoch = "";
               applyWorkspaceState();
               window.dispatchEvent(new Event("infraveil:access-resumed"));
-              await updateDashboardData({ reason: "access-restored", force: true });
+              await Promise.all([updateDashboardData({ reason: "access-restored", force: true }), fetchAccountInfo()]);
               startDashboardPolling();
               return !dashboardAccess.paused;
             } catch (error) {
@@ -438,6 +498,7 @@
         }
         function setLatestCommandReceipts(e) {
           ((latestCommandReceipts = Array.isArray(e) ? e : []),
+            window.ivRefreshWorkloadBatch?.(latestCommandReceipts),
             syncAssistantCommandChips(),
             flushPendingAssistantCommandSummaries());
         }
@@ -506,6 +567,7 @@
           const e = new URLSearchParams(window.location.search),
             t = e.get("billing"),
             n = e.get("session_id") || "";
+          let reloadAccount = false;
           if (t || n)
             try {
               const e = await freshFetch(API.billingSync, {
@@ -516,9 +578,12 @@
                 o = await e.json().catch(() => ({}));
               if (!e.ok || !o.success)
                 throw new Error(o.error || "Billing sync failed.");
-              ("success" === t
+              // Billing-only members cannot probe fleet status. On return
+              // obtain a fresh server projection after removing the query.
+              reloadAccount = window.ivWorkspace && !window.ivWorkspace.allowed("workspace.read");
+              "success" === t
                 ? showToast(
-                    "Billing is active. Your workspace has been refreshed.",
+                    "Billing details refreshed.",
                     "success",
                   )
                 : "managed" === t
@@ -527,15 +592,16 @@
                     showToast(
                       "Checkout was cancelled. Nothing was charged.",
                       "info",
-                    ),
-                await retryDashboardAccess());
+                    );
+              if (!reloadAccount) await retryDashboardAccess();
             } catch (e) {
               showToast(e.message || "Could not sync billing state.", "error");
             } finally {
               const e = new URL(window.location.href);
               (e.searchParams.delete("billing"),
                 e.searchParams.delete("session_id"),
-                window.history.replaceState({}, "", e.toString()));
+                window.history.replaceState(window.history.state, "", e.toString()));
+              if (reloadAccount) window.location.reload();
             }
         }
         async function startBillingCheckout() {
@@ -804,17 +870,30 @@
                       );
             });
         }
-        function renderTelemetryList(e, t, n) {
-          const o = document.getElementById(e);
-          o &&
-            (Array.isArray(t) && 0 !== t.length
-              ? (o.innerHTML = t
-                  .map(
-                    (e) =>
-                      `\n                <div class="rounded-lg border px-3 py-2 flex items-center justify-between gap-3" style="border-color: var(--table-border); background: rgba(255,255,255,0.02)">\n                    <span style="color: var(--text-main)">${humanizeTelemetryKey(e.name)}</span>\n                    <span class="font-mono-cli text-[11px]" style="color: var(--text-subtle)">${e.count}</span>\n                </div>\n            `,
-                  )
-                  .join(""))
-              : (o.innerHTML = `<div class="text-[11px]" style="color: var(--text-muted)">${n}</div>`));
+        let activityRefresh = 0;
+        async function refreshDashboardActivity(recorded) {
+          const button = document.getElementById("activity-refresh");
+          if (!button || (!recorded && button.getAttribute("aria-busy") === "true")) return;
+          const workspace = window.ivWorkspace;
+          const revision = workspace?.revision, generation = ++activityRefresh;
+          button.setAttribute("aria-busy", "true");
+          button.setAttribute("aria-disabled", "true");
+          button.textContent = "Refreshing activity…";
+          try {
+            // Read after recording the destination so this visit can appear.
+            await recorded;
+            if (generation === activityRefresh && getCurrentViewId() === "feedback" &&
+                workspace === window.ivWorkspace && revision === workspace?.revision &&
+                workspace?.canView("feedback") && !window.ivDashboardAccess?.paused) {
+              await fetchAccountInfo();
+            }
+          } finally {
+            if (generation === activityRefresh) {
+              button.removeAttribute("aria-busy");
+              button.removeAttribute("aria-disabled");
+              button.textContent = "Refresh activity";
+            }
+          }
         }
         async function trackDashboardEvent(e, t = "", n = "", o = {}) {
           try {
@@ -981,5 +1060,5 @@
                   ? renderProcessSupervisor(t)
                   : "gateway-routes" === o
                     ? renderGatewayRoutes(t)
-                    : "trust-receipts" === o && renderTrustReceipts(t);
+                    : "trust-receipts" === o && renderTrustReceipts();
         }

@@ -6,14 +6,22 @@
   if(!root)return;
   const summaries=[...document.querySelectorAll("[data-gateway-assessment-link]")];
   const num=n=>Number(n).toLocaleString();
-  const time=s=>new Date(s*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+  const time=s=>new Date(s*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+  const count=(n,singular,plural=singular+"s")=>num(n)+" "+(n===1?singular:plural);
   const set=(el,s)=>{if(el.textContent!==s)el.textContent=s;};
   const el=(tag,s)=>{const n=document.createElement(tag);if(s)n.textContent=s;return n;};
   let view="",page=1,family="signals",historical=null,active,version=0,searchTimer,poll,selectedMinute=null,last=null,signature="",stopped=false;
-  const eligible=()=>!stopped && !document.hidden && window.ivWorkspace?.allowed("logs.read") &&
+  const eligible=()=>!stopped && !document.hidden && !window.ivDashboardAccess?.switchingPreview && window.ivWorkspace?.allowed("logs.read") &&
     (view==="security" || summaries.some(s=>s.closest(".view-section")?.id==="view-"+view));
   function clear(){
     last=null;signature="";selectedMinute=null;
+    const scope=window.getFleetScope?.()||{};
+    set(get("scope"),scope.kind==="fleet"?"Entire workspace":scope.label||"Selected scope");
+    get("earlier").disabled=true;
+    get("later").hidden=get("latest").hidden=true;
+    for(const key of ["coverage","point","baseline","contributors","timeline","findings"])get(key).replaceChildren();
+    const wire=document.getElementById("waf-rollout");
+    if(wire)wire.textContent="Gateway reports for this scope are unconfirmed.";
     get("results").hidden=true;get("status").textContent="Waiting for gateway reports.";
     for(const s of summaries)s.hidden=true;
   }
@@ -21,17 +29,22 @@
     const scope=window.getFleetScope?.()||{};
     const rollout=data.policy_rollout,wire=document.getElementById("waf-rollout");
     if(wire&&rollout)set(wire,"In the inspection scope · "+num(rollout.current)+" gateways report smooth-refill support · "+num(rollout.older)+" report an older engine · "+num(rollout.unreported)+" have no fresh gateway report. Workspace WAF revision: "+num(rollout.matching)+" matched, "+num(rollout.different)+" different, "+num(rollout.separate)+" separately configured.");
-    set(get("scope"),(scope.kind==="fleet"?"Entire workspace":scope.label||"Selected scope")+" · "+time(data.start)+"–"+time(data.end)+(data.synthetic?" · Synthetic preview":""));
+    set(get("scope"),(scope.kind==="fleet"?"Entire workspace":scope.label||"Selected scope")+" · "+new Date(data.start*1000).toLocaleDateString()+" · "+time(data.start)+"–"+time(data.end)+" "+Intl.DateTimeFormat().resolvedOptions().timeZone+(data.synthetic?" · Synthetic preview":""));
     get("earlier").disabled=data.end-300 < data.latest-3300;
     get("later").hidden=get("latest").hidden=historical===null;
-    set(get("status"),data.workloads ? num(data.requests)+" completed requests · "+num(data.signals)+" with policy signals · at least "+num(data.source_floor)+" observed client addresses" :
-      "No gateway-minute reports in this scope. A reporting agent and a completed minute are required. Earlier agents still supply the traffic and event history below.");
+    set(get("status"),data.workloads ? count(data.requests,"completed request")+" · "+num(data.signals)+" with policy signals · at least "+count(data.source_floor,"observed client address","observed client addresses") :
+      "No gateway-minute reports in this scope. A reporting agent and a completed minute are required. Retained traffic and events are shown separately.");
     get("results").hidden=!data.workloads;
-    if(!data.workloads)return;
+    if(!data.workloads){
+      selectedMinute=null;
+      for(const key of ["coverage","point","baseline","contributors","timeline","findings"])get(key).replaceChildren();
+      signature="";
+      return;
+    }
     const score=get("score");set(score,data.score===null?"Insufficient coverage":num(data.score)+" / 100");
     const meter=get("meter");meter.hidden=data.score===null;meter.value=data.score||0;
     if(data.requests>0 && data.requests<30)set(get("status"),get("status").textContent+" · Small sample");
-    set(get("coverage"),(data.coverage==="full"?"Full reporting · ":"Partial reporting · ")+num(data.workloads)+" reporting workload"+(data.workloads===1?"":"s")+" · "+num(data.complete)+" with all five full minutes · "+num(data.enrolled)+" currently enrolled in scope");
+    set(get("coverage"),(data.coverage==="full"?"Five-minute assessment · Full reporting · ":"Five-minute assessment · Partial reporting · ")+num(data.workloads)+" reporting workload"+(data.workloads===1?"":"s")+" · "+num(data.complete)+" with all five full minutes · "+num(data.enrolled)+" currently enrolled in scope");
     const timeline=get("timeline");
     const max=Math.max(1,...data.minutes.map(m=>m.requests||0));
     for(const [index,m] of data.minutes.entries()){
@@ -42,9 +55,12 @@
       }
       button.dataset.minute=m.minute;button.dataset.missing=m.requests===null;
       button.firstChild.style.setProperty("--volume",Math.max(2,(m.requests||0)/max*100)+"%");
-      const label=time(m.minute)+" · "+(m.requests===null?"No report":num(m.requests)+" requests, "+num(m.signals)+" signaled");
+      const label=time(m.minute)+" · "+(m.requests===null?"No report":count(m.requests,"request")+", "+num(m.signals)+" signaled");
       button.setAttribute("aria-label",label);set(button.lastChild,time(m.minute));
     }
+    const focused=document.activeElement;
+    if(timeline.contains(focused) && focused.dataset.minute)
+      selectedMinute=Number(focused.dataset.minute);
     drawPoint(data);
     const findings=get("findings");findings.replaceChildren();
     for(const item of data.findings){const row=el("article");row.append(el("strong",item.title),el("span",item.detail));findings.append(row);}
@@ -53,16 +69,16 @@
     for(const driver of data.drivers){
       const row=el("div");row.append(el("span",driver.label),el("strong",driver.points+" points"));drivers.append(row);
     }
-    const baseline=data.cohort?num(data.cohort)+" comparable workloads · "+num(Math.round(data.current_rpm))+" requests/min now · "+num(Math.round(data.baseline_rpm))+" requests/min in the preceding hour.":"A baseline needs the same gateways to report five full recent minutes and the preceding hour.";
+    const baseline=data.cohort?count(data.cohort,"comparable workload")+" · "+num(Math.round(data.current_rpm))+" requests/min now · "+num(Math.round(data.baseline_rpm))+" requests/min in the preceding hour.":"A baseline needs the same gateways to report five full recent minutes and the preceding hour.";
     set(get("baseline"),baseline);
     const familyBox=get("families"), choices=[{id:"signals",label:"All signals",requests:data.signals},...data.families,
       {id:"hotspot",label:"Traffic hotspots",requests:data.hotspot_workloads}];
     for(const [index,item] of choices.entries()){
       let b=familyBox.children[index];
       if(!b){b=el("button");b.type="button";b.onclick=()=>{family=b.dataset.family;page=1;refresh();};familyBox.append(b);}
-      b.dataset.family=item.id;set(b,item.label+" · "+num(item.requests)+(item.id==="hotspot"?" workloads":""));b.setAttribute("aria-pressed",String(family===item.id));
+      b.dataset.family=item.id;set(b,item.label+" · "+(item.id==="hotspot"?count(item.requests,"workload"):num(item.requests)));b.setAttribute("aria-pressed",String(family===item.id));
     }
-    set(get("rules"),data.shared_rules.length?"Shared rules · "+data.shared_rules.slice(0,4).map(r=>r.id+" ("+num(r.workloads)+" workloads)").join(" · "):"");
+    set(get("rules"),data.shared_rules.length?"Shared rules · "+data.shared_rules.slice(0,4).map(r=>r.id+" ("+count(r.workloads,"workload")+")").join(" · "):"");
     const list=get("contributors"),key=JSON.stringify([family,data.contributors]);
     if(signature!==key){
       const focused=document.activeElement?.closest("[data-ga-id]")?.dataset.gaId;
@@ -74,14 +90,15 @@
         const metric={signals:"requests with policy signals",hotspot:"requests in hotspot minutes",waf:"requests with firewall activity",
           rate:"requests with rate-policy pressure",decoy:"requests with decoy hits",scored:"requests with rule points"}[family];
         bar.min=0;bar.max=Math.max(1,r.requests);bar.value=r.selected_count;bar.setAttribute("aria-label",r.name+" "+metric);
-        bar.setAttribute("aria-valuetext",num(r.selected_count)+" of "+num(r.requests)+" requests");
-        li.append(item,host,bar,el("small",num(r.selected_count)+" / "+num(r.requests)+" requests"));fragment.append(li);
+        bar.setAttribute("aria-valuetext",num(r.selected_count)+" of "+count(r.requests,"request"));
+        bar.hidden=r.requests===0;
+        li.append(item,host,bar,el("small",r.requests?num(r.selected_count)+" / "+num(r.requests)+" · "+(family==="signals"?"signaled":family==="hotspot"?"hotspot":"matched")+" / completed":"No traffic"));fragment.append(li);
       }
       list.replaceChildren(fragment);signature=key;
       if(focused)[...list.querySelectorAll("button")].find(b=>b.dataset.gaId===focused)?.focus({preventScroll:true});
     }
     page=data.page;get("prev").disabled=page<=1;get("next").disabled=page>=data.pages;
-    set(get("page"),data.matches?num(data.matches)+" workloads · page "+page+" of "+data.pages:"No matching workload");
+    set(get("page"),data.matches?count(data.matches,"workload")+" · page "+page+" of "+data.pages:"No matching workload");
   }
   function drawPoint(data){
     const m=data.minutes.find(item=>item.minute===selectedMinute)||data.minutes[data.minutes.length-1];
@@ -119,6 +136,18 @@
   for(const s of summaries)s.querySelector("button").onclick=()=>{
     historical=null;page=1;family="signals";selectedMinute=null;get("search").value="";
     window.switchView("security");
+    const section=document.getElementById("view-security");
+    if(!document.body.classList.contains("iv-signed") || !section?.classList.contains("active") ||
+       !window.ivWorkspace?.canView("security") || window.ivWorkspace.stale) return;
+    const tab=document.getElementById("sec-tab-overview");
+    if(!tab || tab.disabled) return;
+    if(!tab.classList.contains("active")) tab.click();
+    const heading=get("heading");
+    if(heading && heading.getClientRects().length){
+      heading.tabIndex=-1;
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:"center",behavior:"instant"});
+    }
   };
   get("refresh").onclick=refresh;
   function windowAt(end){historical=end;page=1;selectedMinute=null;refresh();}
@@ -131,8 +160,17 @@
     clearTimeout(searchTimer);active?.abort();version++;page=1;searchTimer=setTimeout(refresh,180);
   });
   window.addEventListener("iv:fleet-scope-change",()=>{page=1;family="signals";get("search").value="";clear();change(view);});
+  window.addEventListener("infraveil:preview-role-changing",()=>{
+    historical=null;page=1;family="signals";clearTimeout(searchTimer);
+    get("search").value="";clear();change("");
+  });
   document.addEventListener("visibilitychange",()=>change(view));
   for(const event of ["infraveil:access-paused","infraveil:workspace-stale","infraveil:session-expired"])window.addEventListener(event,()=>{stopped=true;clear();change("");});
+  window.addEventListener("infraveil:access-resumed",()=>{
+    if(window.ivWorkspace?.stale||window.ivDashboardAccess?.paused)return;
+    stopped=false;
+    change(document.querySelector(".view-section.active")?.id.slice(5)||"");
+  });
   window.ivGatewayAssessment={viewChanged:change};
   change(document.querySelector(".view-section.active")?.id.slice(5)||"");
 })();
@@ -148,7 +186,7 @@ window.ivProtectionInventory = (() => {
     const el=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
     const btn=(text,fn)=>{const b=el("button",text);b.type="button";b.className="iv-button";b.onclick=fn;return b;};
     const id=r=>opts.kind==="hosts"?r.host_id:r.agent_id;
-    let page=1,pages=1,rows=[],count=0,sequence=0,controller,timer,allSelected=false,busy=false;
+    let page=1,pages=1,rows=[],count=0,sequence=0,controller,timer,allSelected=false,busy=false,reading=false;
     const known=new Map(), label=el("label",opts.kind==="hosts"?"Find servers":"Find workloads"),input=el("input");
     input.type="search";input.autocomplete="off";input.className="ink-input";label.append(input);
     const status=el("p");status.setAttribute("role","status");const list=el("ul"),nav=el("div");
@@ -173,7 +211,7 @@ window.ivProtectionInventory = (() => {
     });
     function num(n){return Number(n).toLocaleString();}
     function cancel(){
-      sequence++;controller?.abort();clearTimeout(timer);
+      sequence++;controller?.abort();clearTimeout(timer);reading=false;
       if(busy){busy=false;state.options.bulkPending?.(false);}
     }
     function paint(){
@@ -187,9 +225,9 @@ window.ivProtectionInventory = (() => {
         if(opts.selected)item.append(el("small",ids.has(key)?"Selected":""));return item;
       }));
       if(focused)[...list.querySelectorAll("button")].find(b=>b.dataset.resourceId===focused)?.focus({preventScroll:true});
-      previous.disabled=page<=1||busy;next.disabled=page>=pages||busy;
+      previous.disabled=page<=1||busy||reading;next.disabled=page>=pages||busy||reading;selected.disabled=reading;
       selected.hidden=!opts.selected;selected.textContent=allSelected?"Show inventory":"Show selected ("+num(ids.size)+")";
-      bulk.hidden=!opts.addMany||allSelected;bulk.disabled=busy||!count;
+      bulk.hidden=!opts.addMany||allSelected;bulk.disabled=busy||reading||!count;
     }
     async function read(p,limit,query,signal){
       const params=new URLSearchParams({kinds:opts.kind,scope_kind:"fleet",sort:"name",page:String(p),limit:String(limit),q:query});
@@ -197,7 +235,7 @@ window.ivProtectionInventory = (() => {
       if(!r.ok)throw Error("Could not read the inventory. Retry the search.");return (await r.json()).resources[opts.kind];
     }
     async function load(){
-      cancel();const ticket=sequence;controller=new AbortController();const query=input.value.trim();rows=[];count=0;paint();
+      cancel();const ticket=sequence;controller=new AbortController();const query=input.value.trim();rows=[];count=0;reading=true;status.textContent="Looking up "+(opts.kind==="hosts"?"servers":"workloads")+"…";paint();
       try{
         if(allSelected){
           const ids=(state.options.selected?.()||[]).filter(k=>(k+" "+(known.get(k)||"")).toLowerCase().includes(query.toLowerCase()));
@@ -208,8 +246,8 @@ window.ivProtectionInventory = (() => {
           count=data.page.total_items;pages=Math.max(1,Math.ceil(count/20));rows=data.items;
           for(const row of rows)known.set(id(row),row.name||id(row));
         }
-        status.textContent=count?num(count)+" matches · page "+page+" of "+num(pages):"No matches";paint();
-      }catch(e){if(ticket===sequence&&e.name!=="AbortError")status.textContent=e.message;}
+        reading=false;status.textContent=count?num(count)+" matches · page "+page+" of "+num(pages):"No matching "+(opts.kind==="hosts"?"servers":"workloads")+". Try a different name or ID.";paint();
+      }catch(e){if(ticket===sequence){reading=false;if(e.name!=="AbortError")status.textContent=e.message;paint();}}
     }
     const state={key:opts.key,options:opts,cancel,paint};mounted.set(root,state);
     nav.append(previous,next,selected,bulk);root.replaceChildren(label,status,list,nav);
@@ -233,7 +271,11 @@ window.ivProtectionInventory = (() => {
     window.ivProtectionInventory.mount(picker,{key:kind.value,kind:kind.value,pick:(id,row)=>{
       panel.open=false;
       window.ivDesk.openScope(hosts?"launcher":"agent",id,row.name||id,hosts?"":row.launcher_host_id||"","security");
-      panel.querySelector("summary").focus();
+      requestAnimationFrame(()=>{
+        const scope=window.getFleetScope?.(),heading=document.getElementById("ga-heading");
+        if(scope?.id!==id || scope.kind!==(hosts?"launcher":"agent") || panel.open || !document.getElementById("view-security")?.classList.contains("active") || !heading?.getClientRects().length)return;
+        heading.tabIndex=-1;heading.focus({preventScroll:true});heading.scrollIntoView({block:"nearest"});
+      });
     }});
   }
   panel.addEventListener("toggle",mount);kind.onchange=mount;
@@ -481,6 +523,16 @@ window.ivProtectionInventory = (() => {
   for (const box of checks) box.onchange = edited;
   source.addEventListener("change", edited);
   let opened = false;
+  window.addEventListener("infraveil:preview-role-changing", () => {
+    loadRequest?.abort();
+    editor=null;reloadId="";opened=false;form.open=false;
+    invalidate();
+    window.ivProtectionInventory.unmount(get("targets"));
+    get("name").value="";
+    selector.replaceChildren(new Option("New group",""));
+    for(const box of checks)box.checked=false;
+    status();
+  });
   form.addEventListener("toggle", () => {
     if (form.open && !opened) { opened = true; loadGroup("", true); }
   });

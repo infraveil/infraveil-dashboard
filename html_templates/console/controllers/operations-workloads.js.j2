@@ -16,18 +16,16 @@
             y = resourceAvailable ? numberOrUnknown(e?.system_metrics?.disk_avg) : null,
             f = document.getElementById("stat-events");
           window.ivDesk?.observations(e, operations);
-          updateNetworkChart(
+          const traffic=updateNetworkChart(
             activityAvailable && Array.isArray(activity.request_buckets) && activity.request_buckets.length
               ? activity.request_buckets : null,
-            requestCount,
+            requestCount, activity,
           );
           f && (f.innerText = String(requestCount ?? "-"));
           const b = document.getElementById("stat-agents");
-          b &&
-            (b.innerHTML = `${u ?? "-"} <span class="text-xl" style="color: var(--text-subtle)">Connected</span>`);
+          if (b) b.innerHTML = u === null ? "Not reported" : `${u} <span class="text-xl" style="color: var(--text-subtle)">Connected</span>`;
           const v = document.getElementById("stat-uptime");
-          v &&
-            (v.innerHTML = `${riskSignals ?? "-"} <span class="text-xl" style="color: var(--text-subtle)">active</span>`);
+          if (v) v.innerHTML = riskSignals === null ? "Not reported" : `${riskSignals} <span class="text-xl" style="color: var(--text-subtle)">active</span>`;
           const x = document.getElementById("overview-cpu");
           x && (x.innerText = g === null ? "-" : `${g}%`);
           const w = document.getElementById("overview-memory");
@@ -45,21 +43,41 @@
           const I = document.getElementById("overview-usage-security-bar");
           (I && (I.style.width = `${Math.min(100, 12 * d)}%`),
             updateBillingUsage({
-              requests: requestCount ?? "-",
-              console: activityAvailable && Array.isArray(t?.logs) ? t.logs.length : "-",
-              security: riskSignals ?? "-",
-              nodes: u ?? "-",
+              requests: traffic?.missing ? "No reports" : requestCount ?? "Unavailable",
+              traffic,
+              servers: numberOrUnknown(operationsSummary.hosts) ?? "Unavailable",
+              security: d ?? "Unavailable",
+              nodes: u ?? "Unavailable",
+              observed: operations?.generated_at,
+              stale: activity.stale===true,
             }));
         }
+        let delayedBillingSnapshot=null, lastBillingTraffic=null;
         function updateBillingUsage(e) {
+          if(window.ivWorkspace&&!window.ivWorkspace.allowed('workspace.read'))return;
           const t = e || {},
             n = (e, t) => {
               const n = document.getElementById(e);
-              n && (n.innerText = String(t ?? 0));
+              n && (n.innerText = String(t ?? "Unavailable"));
             };
+          // A partial poll can redraw the old operations snapshot. Keep its
+          // delay label until a different observation actually arrives.
+          const observed=t.observed||"unknown";
+          if(t.readFailed)delayedBillingSnapshot=observed;
+          else if(t.observed&&t.observed!==delayedBillingSnapshot)delayedBillingSnapshot=null;
+          const delayed=t.stale||delayedBillingSnapshot===observed;
+          const time=t.observed?new Date(t.observed):null;
+          const stamp=time&&Number.isFinite(time.getTime())?"Snapshot "+time.toLocaleString():"Snapshot time unavailable";
+          const freshness=(delayed?"Reports delayed. ":"")+stamp;
+          if(!t.readFailed)lastBillingTraffic=t.traffic;
+          const coverage=lastBillingTraffic?.coverage;
+          n("billing-request-window","All workloads · Unmetered · "+(coverage?coverage+" · ":"")+freshness);
+          n("billing-usage-window","All workloads · Rolling five-minute counts cover reported gateway traffic and security events. "+
+            (coverage?coverage+". "+lastBillingTraffic.detail+" ":"")+"Direct traffic is excluded. Inventory reflects the reported snapshot. "+freshness);
+          if(delayedBillingSnapshot===observed)return;
           (n("billing-period-requests", t.requests),
             n("billing-usage-network", t.requests),
-            n("billing-usage-console", t.console),
+            n("billing-usage-servers", t.servers),
             n("billing-usage-security", t.security),
             n("billing-usage-nodes", t.nodes));
         }
@@ -316,6 +334,9 @@
           const contained=o?.dataset?.filter==="contained";
           const renderSignature = JSON.stringify({ contained,
             incidents: e.map((item) => ({
+              id:item.id, target:item.agent_id, server:item.launcher_host_id, at:item.observed_at, recovery:item.recovery,
+              label:item.workload_name, hostLabel:item.launcher_host_name, path:item.example_path,
+              attempts:item.example_attempts, exampleCount:item.example_count,
               severity: item.severity,
               status: item.status,
               title: item.title,
@@ -361,24 +382,75 @@
             }
           }else{
             const stage=document.createElement("div");
-            for(const [index,entry] of visible.entries()){
+            const groups=new Map();
+            for(const entry of visible){
+              if(!entry.launcher_host_id || !entry.recovery?.cause)continue;
+              const key=JSON.stringify([entry.launcher_host_id,entry.recovery.cause]);
+              if(!groups.has(key))groups.set(key,[]);
+              groups.get(key).push(entry);
+            }
+            for(const group of groups.values()){
+              if(group.length<2)continue;
+              const host=group[0].launcher_host_id;
+                const name=group[0].launcher_host_name || t.hosts.find(h=>(h.host_id||h.id)===host)?.name ||
+                  window.__latestStatusPayload?.overview?.rows?.find(row=>row.launcher_host_id===host)?.host_name || "One server";
+              const note=document.createElement("p");
+              note.className="ns-panel p-4";
+              note.textContent=`${name} · ${group.length} affected workloads report the same problem. ${group[0].detail}`;
+              stage.append(note);
+            }
+              const incidentTargets=new Map();
+              for(const [index,entry] of visible.entries()){
               const tone=incidentTone(entry);
               const level=String(entry.severity||"").toUpperCase();
               const color=level==="SEV1"?"bad":contained?"blue":"warn";
               const row=document.createElement("article");
               row.className="ns-panel ns-event-row";
-              row.dataset.ivRowKey=[contained,index,entry.title].join(":");
+                // Retained articles can change position when another incident arrives.
+                // Resolve every action by the article's identity, never its previous index.
+                const attempts=Array.isArray(entry.example_attempts)?entry.example_attempts:[];
+                const latest=attempts[0];
+                const key=JSON.stringify([contained,entry.id||index,entry.agent_id,entry.launcher_host_id,entry.title,
+                  latest?.reference || (entry.example_path?entry.observed_at:null)]);
+                row.dataset.ivRowKey=key;
+                incidentTargets.set(key,entry);
+              const destinations={
+                "Open Runtime Logs":["console","Agent logs"],"Review Runtime Logs":["console","Agent logs"],
+                "Inspect runtime contract":["editor","Configuration"],"Review recovery":["runtime-evidence","Runtime controls"],
+                "Open Servers":["launcher","Servers"],"Review Placement":["rollout","Placement"],
+                "Review Remediation":["remediation","MCP connections"],"Check Request Trace":["network","Gateway requests"],
+                "Open Security Policy":["security","Security policy"],
+              };
+              const nextStep=step=>{
+                const route=destinations[step];
+                return route&&window.ivWorkspace?.canView?.(route[0]) ? `<button type="button" class="ns-small" data-view="${route[0]}">${route[1]}</button>` : escapeHtml(route?.[1]||step);
+              };
               const steps=Array.isArray(entry.actions)?entry.actions:[];
+              const referenceText=attempt=>attempt?.reference?" · Reference "+escapeHtml(attempt.reference.slice(-8)):"";
+              const exampleLink=(attempt,view,label)=>window.ivWorkspace?.canView?.(view)?
+                `<button type="button" class="ns-small" data-view="${view}" data-example-ref="${escapeHtml(attempt?.reference||"")}" aria-label="${label}${referenceText(attempt)}">${label}</button>`:"";
+              const requestLink=attempt=>exampleLink(attempt,"network",
+                attempt?.request_id?"Open HTTP 500 request":"Matching requests");
+              const earlier=attempts.slice(1).filter(attempt=>attempt.reference);
+              const history=entry.example_count>1?
+                `<div class="ns-example-history"><p>${escapeHtml(String(entry.example_count))} intentional errors in the last 15 minutes. ${earlier.length?"Earlier attempts with a reference appear below.":"Use the full output to review earlier attempts."}</p>
+                ${earlier.map(attempt=>`<div><p>${logTime(attempt.observed_at)}${referenceText(attempt)} · ${attempt.request_id?"HTTP 500":"Response unconfirmed"}</p>
+                  <div class="flex flex-wrap gap-3 mt-2">${exampleLink(attempt,"app-logs","Application output")}${requestLink(attempt)}</div></div>`).join("")}
+                ${exampleLink(null,"app-logs","All matching output")}</div>`:"";
               row.innerHTML=`<span class="ns-glyph" data-tone="${color}"><i data-lucide="${tone.icon}"></i></span>
                 <div><h3>${escapeHtml(entry.title)}</h3><p>${escapeHtml(entry.detail)}</p>
+                ${entry.recovery?.attempt ? `<p>Attempt ${escapeHtml(entry.recovery.attempt)} · ${escapeHtml(entry.impact)}</p>` : ""}
+                ${entry.example_path ? `<p>${escapeHtml(entry.workload_name)} · ${escapeHtml(entry.example_path)} · ${logTime(entry.observed_at)}${referenceText(latest)}</p>${requestLink(latest)}` : ""}
+                  ${!entry.example_path && entry.observed_at ? `<p>Last reported · ${logTime(entry.observed_at)}</p>` : ""}
                 <details class="ns-event-detail"><summary>Impact and next steps</summary><p>${escapeHtml([level,entry.owner,entry.status].filter(Boolean).join(" · "))}</p>
                   <p>${escapeHtml(entry.impact||"Impact unconfirmed.")}</p>
-                  <ul>${steps.map(step=>`<li>${escapeHtml(step)}</li>`).join("")}</ul>
+                  ${history}
+                  <div class="flex flex-wrap gap-3 mt-3">${steps.map(nextStep).join(" ")}</div>
                 </details></div>
                 <span class="ns-state" data-tone="${color}">${tone.label}</span>`;
               if(window.ivWorkspace?.canView?.(entry.view)){
                 const link=document.createElement("button");
-                link.type="button";link.className="ns-small";link.dataset.view=entry.view;
+                link.type="button";link.className="ns-small";link.dataset.view=entry.view;link.dataset.investigation="true";
                 link.innerHTML='<i data-lucide="search"></i>Investigate';
                 row.append(link);
               }
@@ -388,8 +460,40 @@
             if(window.ivStableLogRows)window.ivStableLogRows(o,stage);
             else o.replaceChildren(...stage.children);
             o.onclick=event=>{
-              const target=event.target.closest("button[data-view]")?.dataset.view;
-              if(target&&window.ivWorkspace?.canView?.(target))switchView(target);
+              const button=event.target.closest("button[data-view]"),target=button?.dataset.view;
+              if(!target||!window.ivWorkspace?.canView?.(target))return;
+              const entry=incidentTargets.get(button.closest("article")?.dataset.ivRowKey);
+              if(!entry)return;
+              if(button.dataset.investigation && document.body.classList.contains("iv-signed") &&
+                 window.ivNorthStar?.investigateIncident(entry))return;
+              const attempts=Array.isArray(entry.example_attempts)?entry.example_attempts:[];
+              const reference=button.dataset.exampleRef;
+              const attempt=reference===undefined?attempts[0]:
+                reference && attempts.find(item=>item.reference===reference);
+              if(reference&&!attempt)return;
+              const scope=entry.agent_id ? {kind:"agent",id:entry.agent_id,label:entry.workload_name||agentNames[entry.agent_id]||entry.agent_id,hostId:entry.launcher_host_id||""} :
+                {kind:"fleet",label:"Entire fleet"};
+              if(target==="console"){
+                document.getElementById("console-search").value="";
+                document.getElementById("console-level-filter").value="all";
+              }
+              if(target==="app-logs"){
+                for(const field of ["service","stream","level"])document.getElementById("app-log-"+field+"-filter").value="all";
+                document.getElementById("app-log-search").value=attempt?.reference?
+                  "[demo-ref:"+attempt.reference+"]":entry.example_path?"[DEMO_ERROR]":"";
+                window.ivDesk?.clearLogWindow?.();
+              }
+              if(target==="network"){
+                document.getElementById("network-focus-filter").value="all";
+                document.getElementById("network-search").value=attempt?.request_id?
+                  "request:"+attempt.request_id:entry.example_path?"route:"+entry.example_path:"";
+              }
+              // A standalone scope change would rewrite the incident page's
+              // history entry before navigating. Keep Back on its original app.
+              if(window.ivDesk?.openScope)
+                return window.ivDesk.openScope(scope.kind,scope.id||"",scope.label,scope.hostId||"",target);
+              window.setGlobalFleetScope(scope);
+              switchView(target);
             };
           }
           window.lucide?.createIcons({root:o});
@@ -490,9 +594,38 @@
           </div>`;
         }
         function renderServiceCatalog() {
-          const e = getWorkspaceOpsState(),
-            t = document.getElementById("catalog-summary-grid"),
-            n = document.getElementById("catalog-list");
+          const t = document.getElementById("catalog-summary-grid"),
+            n = document.getElementById("catalog-list"),
+            totalNode = document.getElementById("ns-service-total");
+          const page = window.ivFleetSurfacePayload?.("catalog");
+          if (!page) {
+            const failed = window.ivFleetSurfaceReadState?.("catalog") === "unavailable";
+            lastServiceCatalogRenderSignature = "";
+            if (totalNode) totalNode.textContent = "—";
+            t?.replaceChildren();
+            if (!n) return;
+            const notice = document.createElement("p");
+            notice.className = "ns-empty";
+            notice.setAttribute("role", "status");
+            notice.textContent = failed ? "Could not load workloads. " : "Loading workloads…";
+            if (failed) {
+              const retry = document.createElement("button");
+              retry.type = "button";
+              retry.className = "ns-link";
+              retry.textContent = "Retry";
+              retry.onclick = () => hydrateFleetSurface("catalog", {force:true});
+              notice.append(retry);
+            }
+            n.replaceChildren(notice);
+            return;
+          }
+          const e = {summary:getWorkspaceOpsState().summary, agents:page.agents, hosts:page.launcher_hosts};
+          const hosts = new Map(e.hosts.map(item=>[item.host_id,item]));
+          const observations = new Map(e.agents.map(item=>{
+            const id = item.agent_id || item.service_id;
+            const host = hosts.get(item.launcher_host_id) || e.hosts.find(h=>h.assigned_agent_ids?.includes(id));
+            return [item,{host,evidence:workloadRuntimeEvidence(item,host)}];
+          }));
           const renderSignature = JSON.stringify({
             summary: e.summary,
             agents: e.agents.map((item) => ({
@@ -503,7 +636,8 @@
               profile:item.runtime_profile, version:item.version || item.release_version || item.runtime_status?.payload_version,
               launcher: item.launcher_host_id,
               payload: item.payload_hash || item.runtime?.payload_hash,
-              evidence: workloadRuntimeEvidence(item, e.hosts.find((host) => host.host_id === item.launcher_host_id)).detail,
+              evidence: observations.get(item).evidence.detail,
+              reported: observations.get(item).evidence.reports,
             })),
             hosts: e.hosts.map((item) => ({ id: item.host_id, name:item.name, status: item.status })),
           });
@@ -511,26 +645,23 @@
           lastServiceCatalogRenderSignature = renderSignature;
           t &&
             (t.innerHTML = [
-              renderOpsCard("Services", e.summary?.services ?? e.agents.length, "registered workloads"),
-              renderOpsCard("Hosts", e.summary?.hosts ?? e.hosts.length, "launcher fleet size"),
-              renderOpsCard("Connected agents", e.agents.filter((e) => "online" === String(e.status || "").toLowerCase()).length, "agent heartbeats; not app health"),
-              renderOpsCard("Policy Events", e.summary?.security_events_15m ?? e.securityEvents.length, e.serverBacked ? "last 15 minutes" : "recorded security activity"),
+              renderOpsCard("Workloads on this page", e.agents.length, "one row per workload"),
+              renderOpsCard("Assigned servers", new Set(e.agents.map(row=>row.launcher_host_id).filter(Boolean)).size, "on this page"),
+              renderOpsCard("Connected agents", e.agents.filter(item=>observations.get(item).evidence.reports>0).length, "Agent heartbeats are not app health checks"),
+              renderOpsCard("Policy events · entire fleet · 15 min", e.summary?.security_events_15m ?? "—", "Workspace activity across all servers"),
             ].join(""));
-          const totalNode = document.getElementById("ns-service-total");
-          if (totalNode) totalNode.textContent = String(e.summary?.services ?? e.agents.length);
+          if (totalNode) totalNode.textContent = String(e.agents.length);
           if (!n) return;
-          const hosts = new Map(e.hosts.map(item=>[item.host_id,item]));
           const rows = e.agents.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),undefined,{numeric:true})).map(item => {
             const id = item.agent_id || item.service_id || "";
-            const host = hosts.get(item.launcher_host_id) || e.hosts.find(h=>h.assigned_agent_ids?.includes(id));
-            const evidence = workloadRuntimeEvidence(item, host);
+            const {host,evidence} = observations.get(item);
             const runtime = item.runtime_status || item.runtime || {};
             const label = item.name || id || "Unnamed workload";
             const kind = item.runtime_profile || item.type || runtime.manifest?.mode || "Not reported";
             const mode = runtime.payload_mode || runtime.manifest?.mode || item.deployment_mode;
             const version = item.version || item.release_version || runtime.payload_version || "";
             const status = evidence.healthy && evidence.reports===3 ? "good" : !evidence.connected || evidence.stale || evidence.staleRuntime ? "idle" : evidence.color==="red" ? "bad" : "warn";
-            const name = host?.name || host?.label || (item.launcher_host_id ? "Assigned server" : "Unassigned");
+            const name = host?.name || host?.label || item.host_label || (item.launcher_host_id ? "Assigned server" : "Unassigned");
             return `<details class="ns-item" data-iv-row-key="catalog:${escapeHtml(id)}">
               <summary class="ns-row" title="${escapeHtml(evidence.detail)}">
                 <span class="ns-object"><span class="ns-glyph"><i data-lucide="box"></i></span><span><strong>${escapeHtml(label)}</strong>${version?`<small>${escapeHtml(String(version))}</small>`:""}</span></span>
@@ -580,7 +711,23 @@
           }
           return `${label}: not reported`;
         }
-        function workloadRuntimeEvidence(input = {}, host = null, now = workloadEvidenceClock(), sources = null) {
+        function awaitingFirstHttpCheck(service) {
+          // An agent clears the old instance's health proof before the first
+          // HTTP probe. Missing counters and failed probes are different states.
+          return !!service && typeof service === "object" && !Array.isArray(service) &&
+            service.manager==="agent" && typeof service.instance==="string" && /^[0-9a-f]{32}$/.test(service.instance) &&
+            Number.isSafeInteger(service.pid) && service.pid>0 && service.alive===true &&
+            service.health_check==="http" && service.healthy===false &&
+            service.health_observed_at===0 && service.health_failures===0;
+        }
+        window.ivAwaitingFirstHttpCheck = awaitingFirstHttpCheck;
+        function workloadInventoryTime() {
+          const reported = window.__ivInventoryClock;
+          if (!Number.isFinite(reported?.serverNow) || !Number.isFinite(reported?.receivedAt)) return workloadEvidenceClock();
+          const elapsed = (performance.now() - reported.receivedAt) / 1000;
+          return elapsed >= 0 ? reported.serverNow + elapsed : null;
+        }
+        function workloadRuntimeEvidence(input = {}, host = null, now = workloadInventoryTime(), sources = null) {
           const id = String(input.agent_id || input.service_id || input.id || ""),
             detailed = sources ? sources.detailed || {} : (window.__latestStatusPayload?.agents || []).find((item) => String(item.agent_id || item.service_id) === id) || {},
             catalog = sources ? sources.catalog || {} : typeof _opsState !== "undefined" ? (_opsState?.catalog?.services || []).find((item) => String(item.service_id || item.agent_id) === id) || {} : {},
@@ -588,27 +735,52 @@
             runtime = agent.runtime_status && typeof agent.runtime_status === "object" ? agent.runtime_status : agent.runtime && typeof agent.runtime === "object" ? agent.runtime : catalog.runtime && typeof catalog.runtime === "object" ? catalog.runtime : {},
             rows = runtime.services,
             services = Array.isArray(rows) ? rows : rows && typeof rows === "object" ? Object.values(rows) : [],
-            connected = String(agent.status || "").toLowerCase() === "online",
+            paused = agent.startup_paused === true,
+            connected = !paused && String(agent.status || "").toLowerCase() === "online",
             heartbeatAge = workloadReportAge(agent.last_heartbeat, now, agent.last_heartbeat_seconds),
             runtimeAt = agent.runtime_status_at || agent.runtime_heartbeat_at,
             runtimeAge = workloadReportAge(runtimeAt, now),
             stale = heartbeatAge !== null && heartbeatAge >= 70,
             staleRuntime = runtimeAge !== null && runtimeAge >= 70,
             timingUnverified = Number.isFinite(now) && ((agent.last_heartbeat && heartbeatAge === null) || (runtimeAt && runtimeAge === null)),
-            hasPayload = agent.has_payload === false || agent.hasPayload === false || (Object.prototype.hasOwnProperty.call(input, "payload_hash") && !input.payload_hash) ? false : !!(agent.payload_hash || runtime.payload_hash || agent.has_payload === true || agent.hasPayload === true),
+            external = runtime.payload_mode === "external-process",
+            hasPayload = agent.has_payload === false || agent.hasPayload === false || (!external && Object.prototype.hasOwnProperty.call(input, "payload_hash") && !input.payload_hash) ? false : !!(external || agent.payload_hash || runtime.payload_hash || agent.has_payload === true || agent.hasPayload === true),
+            differentRelease = !external && !!agent.payload_hash && !!runtime.payload_hash && runtime.payload_hash !== agent.payload_hash,
+            missingRelease = !external && !!agent.payload_hash && !runtime.payload_hash,
             rejectedHealth = agent.runtime_healthy === false || agent.runtimeHealthy === false,
-            failedServices = services.some((service) => service && (service.alive === false || service.healthy === false)),
+            waitingService = service => runtime.payload_mode==="process" && awaitingFirstHttpCheck(service),
+            failedServices = services.some(service => service &&
+              (service.alive === false || (service.healthy === false && !waitingService(service)))),
             unhealthy = failedServices || runtime.payload_detached_ok === false || (runtime.manifest?.gateway_enabled !== false && runtime.gateway_alive === false) || agent.health === "unhealthy" || ["retrying", "repairing", "blocked"].includes(runtime.recovery?.phase),
             reportedHealthy = agent.health === "healthy" || agent.runtime_healthy === true || agent.runtimeHealthy === true,
-            healthy = connected && !!runtimeAt && !stale && !staleRuntime && !timingUnverified && hasPayload && !rejectedHealth && !unhealthy && reportedHealthy && services.length > 0 && services.every((service) => service?.alive === true && service?.healthy === true),
+            currentAgent = connected && heartbeatAge !== null && !stale,
+            freshRuntime = currentAgent && runtimeAge !== null && !staleRuntime && !timingUnverified && hasPayload,
+            currentApp = freshRuntime && !differentRelease && !missingRelease,
+            awaitingHttp = currentApp && !unhealthy && !agent.operator_stopped && !!agent.payload_hash &&
+              runtime.payload_detached_ok===true && (runtime.manifest?.gateway_enabled===false || runtime.gateway_alive===true) &&
+              services.some(waitingService) && services.every(service=>waitingService(service) ||
+                (service?.alive===true && service.healthy===true)) &&
+              (!Array.isArray(runtime.manifest?.services) || runtime.manifest.services.every(item=>
+                item?.name && (Array.isArray(rows) ? rows.some(service=>service?.name===item.name) : Object.hasOwn(rows,item.name)))),
+            healthyServices = freshRuntime && !unhealthy && services.length > 0 && services.every((service) => service?.alive === true && service?.healthy === true),
+            healthy = currentApp && !rejectedHealth && reportedHealthy && healthyServices,
             starting = hasPayload && runtimeAge !== null && !staleRuntime && !timingUnverified && (runtime.payload_mode === "starting" || services.some((service) => service?.status === "starting")),
             unavailableHost = !!host && String(host.status || "").toLowerCase() !== "online",
-            explanation = connected && !stale && unavailableHost
+            canInspectRelease = window.ivWorkspace?.canView?.("updates") !== false,
+            explanation = paused ? "The launcher could not verify startup or restore a previous copy. Check agent logs and the server’s required programs. "+
+              (window.ivWorkspace?.allowed?.("workloads.control") ? "Correct the cause, then choose Restart workload." : "Ask a workspace operator to correct the cause and restart the workload.")
+              : awaitingHttp ? "The process is running. The agent allows time for startup before its first HTTP check. Application health is still unknown."
+              : healthyServices && differentRelease
+              ? "The reported services are healthy on a different package. "+(canInspectRelease ? "Check Releases to compare it with the assigned release." : "Ask a workspace owner to compare the assigned release.")
+              : healthyServices && missingRelease ? "The services reported healthy, but the agent did not identify the package. "+(canInspectRelease ? "Check Releases before retrying." : "Ask a workspace owner to check the assigned release.")
+              : connected && !stale && unavailableHost
               ? `${hasPayload ? "App" : "Agent"} is reporting independently; server connection is unavailable.`
               : unavailableHost ? "Server connection is unavailable; this does not prove the app stopped." : "Agent connection and application health are separate signals.",
             ageText = [workloadReportTime("Agent heartbeat", agent.last_heartbeat, heartbeatAge), workloadReportTime("App report", runtimeAt, runtimeAge), host ? workloadReportTime("Server sync", host.last_sync, workloadReportAge(host.last_sync, now)) : "Server sync: not in this inventory slice"].join(" · ");
           let label;
-          if (stale) label = "Agent report stale";
+          if (paused) label = "Startup paused";
+          else if (stale) label = "Agent report stale";
+          else if (agent.status === "offline" && !agent.operator_stopped && !agent.last_heartbeat && !runtimeAt && heartbeatAge === null) label = "Awaiting first connection";
           else if (!connected) label = ["stopping","stopped"].includes(agent.status) ? `Agent ${agent.status}` : "Agent disconnected";
           else if (!hasPayload) label = "Agent connected · no app attached";
           else if (!runtimeAt) label = "Agent connected · awaiting app health report";
@@ -617,13 +789,13 @@
           else if (["retrying","repairing"].includes(runtime.recovery?.phase)) label = "Runtime recovering";
           else if (healthy) label = "App reported healthy";
           else if (unhealthy) label = "App reported unhealthy";
+          else if (awaitingHttp) label = "Awaiting first HTTP check";
           else if (starting) label = "Agent connected · app starting";
+          else if (healthyServices && differentRelease) label = "Healthy services · different release";
+          else if (healthyServices && missingRelease) label = "Assigned release unconfirmed";
           else label = "App health unconfirmed";
           const healthDetail = stale || !connected || staleRuntime ? "Current app health is not confirmed by a fresh report." : !hasPayload ? "No current app payload is attached." : healthy ? "Every reported app service is alive and healthy; this is reported evidence, not an external uptime probe." : "Agent heartbeat alone does not confirm that an app service is running or healthy.";
           const recoveryDetail = runtime.recovery?.cause ? ` ${runtime.recovery.cause} · Attempts ${runtime.recovery.attempts ?? "unknown"}/${runtime.recovery.limit ?? "unknown"}. ${runtime.recovery.next_action || "Inspect Agent logs."}` : "";
-          const currentAgent = connected && heartbeatAge !== null && !stale;
-          const currentApp = currentAgent && runtimeAge !== null && !staleRuntime && hasPayload &&
-            (!agent.payload_hash || runtime.payload_hash === agent.payload_hash);
           const running = currentApp && services.length > 0 && services.every(service => service?.alive === true);
           const reports = running && healthy ? 3 : running ? 2 : currentAgent ? 1 : 0;
           return { label, reports, color: healthy ? "emerald" : unhealthy || stale || !connected ? "red" : "amber", connected, healthy, stale, staleRuntime, explanation, ageText, detail: `${healthDetail} ${explanation} ${ageText}${recoveryDetail}` };
@@ -650,18 +822,13 @@
             const i = document.getElementById("user-profile-id");
             i && (i.innerText = "ID: " + n);
             const l = document.getElementById("billing-plan-type");
+            // /info is available even when locked. Its status label cannot
+            // change workspace access, identity mode or an outstanding denial.
             (l &&
-              (e.client.demo_mode
-                ? (l.innerText = "Demo")
+              (APP_STATE.demo_mode
+                ? (l.innerText = APP_CONFIG.workspace_context?.synthetic?(APP_CONFIG.workspace_context?.experience==="teams"?"Teams sample":"Normal sample"):"Connected evaluation")
                 : (l.innerText = APP_CONFIG.workspace_context?.experience === "teams" ? "Teams" : APP_CONFIG.workspace_context?.experience === "standard" ? "Normal" : e.client.plan || "Professional")),
-              e.client.demo_mode && (APP_STATE.demo_mode = !0),
-              e.client.plan && (APP_STATE.plan_type = e.client.plan),
-              e.client.payment_status &&
-                ((APP_STATE.payment_status = e.client.payment_status),
-                (APP_STATE.payment_required =
-                  "paid" !== e.client.payment_status && !e.client.demo_mode),
-                (APP_STATE.workspace_locked = !!e.client.workspace_locked),
-                applyWorkspaceState()));
+              e.client.plan && (APP_STATE.plan_type = e.client.plan));
             const c = document.getElementById("settings-org");
             if (c) {
               if (document.activeElement !== c && (c.dataset.syncedValue === undefined || c.value === c.dataset.syncedValue)) c.value = t;
@@ -731,8 +898,9 @@
                 agent_id: e.agent_id,
                 name: e.name,
                 type: e.type || "Infrastructure Node",
-                host: e.launcher_host_id, heartbeat: e.last_heartbeat, hostLabel: host?.name,
+                host: e.launcher_host_id, heartbeat: e.last_heartbeat, hostLabel: host?.name || e.host_label, receipt:e.current_command_receipt || e.last_command_receipt,
                 status: e.status,
+                retryAt: e.download_retry_at, lastDownload: e.last_download_receipt?.command_id,
                 payload_hash: e.payload_hash || "",
                 evidence: evidence.detail,
                 reports: evidence.reports, profile:e.runtime_profile, cpu:e.reported_usage?.cpu, memory:e.reported_usage?.memory,
@@ -751,209 +919,135 @@
                 0 === e.agents.length
                   ? (c.innerHTML =
                       '<tr><td colspan="8">'+(fleetSurfaceViewState('deployments').query ? 'No workloads match your search. Clear the search to see all workloads.' : 'No workloads match this view.')+'</td></tr>')
-                  : (window.ivStableLogRows(c, rows.map(({ agent: e, host, evidence }) => {
-                      const t = evidence.color,
-                        n = escapeHtml(evidence.label),
-                        o = e.type || "Infrastructure Node",
-                        hostLabel = host?.name || host?.label || e.launcher_host_id || "Unassigned",
-                        id = escapeHtml(e.agent_id),
-                        name = escapeHtml(e.name || e.agent_id),
-                        lastReport = formatDashboardReportTime(e.last_heartbeat),
-                        icons = {inspect:"panel-right",logs:"square-terminal",contract:"file-code",rename:"pencil",restart:"rotate-cw",stop:"square",delete:"trash-2"},
-                        button = (action, label) => '<button type="button" data-row-action="' + action + '"><i data-lucide="' + icons[action] + '"></i>' + label + '</button>',
-                        can = cap => window.ivWorkspace?.allowed(cap),
-                        menu = [
-                          can("source.read") ? button("contract", "Runtime contract") : "",
-                          can("workloads.control") ? button("rename", "Rename") + button("restart", "Restart") + button("stop", "Stop") : "",
-                          can("deployments.write") ? button("delete", "Delete workload data") : "",
-                        ].join("");
-                      const observed = evidence.connected && !evidence.stale && evidence.reports>0;
-                      const sample = value => observed && Number.isFinite(value) && value>=0 && value<=100 ? Math.round(value) : null;
-                      const metric=(value,label)=>value==null?'<span class="ns-missing" aria-label="No current '+label+' sample">—</span>':
-                        `<span class="ns-load" title="Last recorded ${label} reported by the agent"><span class="ns-gauge" aria-hidden="true"><i style="width:${value}%"></i></span>${value}%</span>`;
-                      const tone=evidence.reports===3?"good":!observed?"idle":t==="red"?"bad":"warn";
-                      const state=evidence.reports===3?"Healthy":evidence.label==="App reported unhealthy"?"Unhealthy":evidence.label;
-                      const kind=e.runtime_profile || o;
-                      const icon=/worker|queue/i.test(kind)?"cpu":/web|front/i.test(kind)?"globe":/gateway/i.test(kind)?"network":"box";
-                      const steps=['Awaiting current agent report','Agent connected','Application processes running','Application health confirmed'];
-                      return `<tr data-workload-row="${id}" data-host-id="${escapeHtml(e.launcher_host_id||"")}" data-label="${name}" data-kind="${escapeHtml(o)}">
-                        <td data-col="Select"><input type="checkbox" class="infraveil-check" data-workload-select="${id}" aria-label="Select ${name}" ${fleetSelectionState.selectedWorkloadIds.has(e.agent_id)?"checked":""}></td>
-                        <td data-col="Workload"><button class="desk-name ns-object" data-row-action="inspect" title="${name}"><span class="ns-glyph"><i data-lucide="${icon}"></i></span><span><strong>${name}</strong><small>${escapeHtml(kind)}</small></span></button></td>
-                        <td data-col="Application health"><span class="ns-state" data-tone="${tone}" title="${escapeHtml(evidence.detail)}">${escapeHtml(state)}</span></td>
-                        <td data-col="Server"><span class="ns-server-cell"><i data-lucide="server"></i><span>${escapeHtml(hostLabel)}</span></span></td>
-                        <td data-col="CPU">${metric(sample(e.reported_usage?.cpu),"CPU")}</td><td data-col="Memory">${metric(sample(e.reported_usage?.memory),"memory")}</td>
-                        <td data-col="Health"><details class="ns-observation">
-                          <summary aria-label="Health evidence for ${name}" title="${escapeHtml(steps[evidence.reports])}">
-                            <span class="ns-startup" data-stage="${evidence.reports}" role="img" aria-label="${steps[evidence.reports]}"><i></i><i></i><i></i></span>
-                            <small>${escapeHtml(lastReport)}</small>
-                          </summary>
-                          <div class="ns-observation-body" popover="manual"><strong>${n}</strong><p>Each step needs a fresh report. Agent connection, running processes and application health are checked in order.</p><p>${escapeHtml(evidence.explanation)}</p><p>${escapeHtml(evidence.ageText)}</p></div>
-                        </details></td>
-                        <td data-col="Actions"><details class="desk-row-menu"><summary aria-label="Actions for ${name}"><i data-lucide="ellipsis"></i></summary>
-                          <div class="ns-action-sheet" popover="manual">
-                            <div class="desk-row-action-list">${button("inspect","Workload details")}${button("logs","Application output")}${menu}</div>
-                          </div>
-                        </details></td></tr>`;
-                    }).join("")),
+                  : (window.ivStableLogRows(c, rows.map(renderWorkloadInventoryRow).join("")),
                     lucide.createIcons()),
                  window.ivWorkspacePresentation?.assignments?.(rows),
                  updateWorkloadBulkActions(),
                  (lastDeploymentsSignature = m));
           }
         }
+        function renderWorkloadInventoryRow({ agent: e, host, evidence }) {
+          const t = evidence.color,
+            n = escapeHtml(evidence.label),
+            o = e.type || "Infrastructure Node",
+            hostLabel = host?.name || host?.label || e.host_label || (e.launcher_host_id ? "Name unavailable" : "Unassigned"),
+            id = escapeHtml(e.agent_id),
+            name = escapeHtml(e.name || e.agent_id),
+            lastReport = formatDashboardReportTime(e.last_heartbeat),
+            icons = {inspect:"panel-right",logs:"square-terminal",contract:"file-code",rename:"pencil",restart:"rotate-cw",stop:"square",delete:"trash-2"},
+            button = (action, label) => '<button type="button" data-row-action="' + action + '"><i data-lucide="' + icons[action] + '"></i>' + label + '</button>',
+            can = cap => window.ivWorkspace?.allowed(cap),
+            menu = [
+              can("source.read") ? button("contract", "Runtime contract") : "",
+              can("workloads.control") ? (window.ivWorkspace?.context?.synthetic ? '<span class="text-sm">Rename requires a private workspace.</span>' : button("rename", "Rename")) + button("restart", "Restart") + button("stop", "Stop") : "",
+              can("deployments.write") ? button("delete", "Delete workload data") : "",
+            ].join("");
+          const observed = evidence.connected && !evidence.stale && evidence.reports>0;
+          const sample = value => observed && Number.isFinite(value) && value>=0 && value<=100 ? Math.round(value) : null;
+          const metric=(value,label)=>value==null?'<span class="ns-missing" aria-label="No current '+label+' sample">—</span>':
+            `<span class="ns-load" title="Last recorded ${label} reported by the agent"><span class="ns-gauge" aria-hidden="true"><i style="width:${value}%"></i></span>${value}%</span>`;
+          const tone=evidence.reports===3?"good":!observed?"idle":t==="red"?"bad":"warn";
+          const receipt = e.current_command_receipt || e.last_command_receipt;
+          const failure = receipt?.status === "failed" && receipt.error && (!evidence.healthy || /HTTP 429/.test(receipt.error)) && receipt.error;
+          const cause = failure || (e.startup_paused ? evidence.explanation :
+            !evidence.stale && !evidence.staleRuntime && evidence.connected && !evidence.healthy && e.runtime_status?.recovery?.cause);
+          const state=evidence.reports===3?"Healthy":evidence.label==="App reported unhealthy"?"Unhealthy":evidence.label.startsWith("Recovery stopped")?"Recovery stopped":evidence.label;
+          const kind=window.APP_CONFIG?.demo_mode && /^starter-api(?:-\d+)?$/.test(e.name) ? "Node.js starter" : e.runtime_profile || o;
+          const icon=/worker|queue/i.test(kind)?"cpu":/web|front/i.test(kind)?"globe":/gateway/i.test(kind)?"network":"box";
+          const steps=['Awaiting current agent report','Agent connected','Application processes running','Application health confirmed'];
+          return `<tr data-workload-row="${id}" data-host-id="${escapeHtml(e.launcher_host_id||"")}" data-label="${name}" data-kind="${escapeHtml(o)}">
+            <td data-col="Select"><input type="checkbox" class="infraveil-check" data-workload-select="${id}" aria-label="Select ${name}" ${fleetSelectionState.selectedWorkloadIds.has(e.agent_id)?"checked":""}></td>
+            <td data-col="Workload"><button class="desk-name ns-object" data-row-action="inspect" title="${name}"><span class="ns-glyph"><i data-lucide="${icon}"></i></span><span><strong>${name}</strong><small>${escapeHtml(kind)}</small></span></button></td>
+            <td data-col="Application health"><span class="ns-state" data-tone="${tone}" title="${escapeHtml(evidence.detail)}">${escapeHtml(state)}</span>${cause ? `<small class="ns-row-cause">${failure ? "Last command failed · " : ""}${escapeHtml(cause)}</small>` : ""}</td>
+            <td data-col="Server"><span class="ns-server-cell" title="${escapeHtml(e.launcher_host_id || "")}"><i data-lucide="server"></i><span>${escapeHtml(hostLabel)}</span></span></td>
+            <td data-col="CPU">${metric(sample(e.reported_usage?.cpu),"host CPU")}</td><td data-col="Memory">${metric(sample(e.reported_usage?.memory),"host memory")}</td>
+            <td data-col="Health"><details class="ns-observation">
+              <summary aria-label="Health evidence for ${name}" title="${escapeHtml(steps[evidence.reports])}">
+                <span class="ns-startup" data-stage="${evidence.reports}" role="img" aria-label="${steps[evidence.reports]}"><i></i><i></i><i></i></span>
+                <small>${escapeHtml(lastReport)}</small>
+              </summary>
+              <div class="ns-observation-body" popover="manual"><strong>${n}</strong><p>Each step needs a fresh report. Agent connection, running processes and application health are checked in order.</p><p>${escapeHtml(evidence.explanation)}</p><p>${escapeHtml(evidence.ageText)}</p></div>
+            </details></td>
+            <td data-col="Actions"><details class="desk-row-menu"><summary aria-label="Actions for ${name}"><i data-lucide="ellipsis"></i></summary>
+              <div class="ns-action-sheet" popover="manual">
+                <div class="desk-row-action-list">${button("inspect","Workload details")}${button("logs","Application output")}${menu}</div>
+              </div>
+            </details></td></tr>`;
+        }
         function filterLogs(e) {
-          if ("console" === e)
-            return (renderConsole(), void verifyLogIntegrity());
+          if ("console" === e) return renderConsole();
           "network" !== e
             ? "internal-network" === e && renderInternalNetwork()
             : renderNetwork();
         }
-        async function clearConsoleLogs() {
-          if (APP_STATE.demo_mode) {
-            const t = getConsoleScopedAgentId(),
-              n = document.getElementById("console-feed");
-            try {
-              if (
-                !(
-                  await fetch("/client/api/logs/clear", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ agent_id: t }),
-                  })
-                ).ok
-              )
-                throw new Error("Failed to clear");
-            } catch (e) {}
-            return (
-              clearedConsoleIds.clear(),
-              expandedConsoleIds.clear(),
-              (consoleClearedNoticeActive = !0),
-              (n.innerHTML =
-                '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)"><i data-lucide="check-circle" class="w-6 h-6 mx-auto mb-2 text-emerald-500"></i> Demo: Terminal cleared.</div>'),
-              lucide.createIcons(),
-              showToast("Demo: Console cleared!", "info"),
-              void setTimeout(() => {
-                ((consoleClearedNoticeActive = !1), updateDashboardData());
-              }, 2e3)
-            );
-          }
-          showActionPrompt("Clear console logs", async (e) => {
-            const n = getConsoleScopedAgentId(),
-              o = document.getElementById("console-feed");
-            o.innerHTML =
-              '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Clearing logs...</div>';
-            try {
-              if (
-                !(
-                  await fetch("/client/api/logs/clear", {
-                    method: "POST",
-                    headers: {
-                      "Content-Type": "application/json",
-                      "X-Infraveil-Approval": e,
-                    },
-                    body: JSON.stringify({ agent_id: n }),
-                  })
-                ).ok
-              )
-                throw new Error("Failed to clear console logs");
-              (clearedConsoleIds.clear(),
-                expandedConsoleIds.clear(),
-                (consoleClearedNoticeActive = !0),
-                (o.innerHTML =
-                  '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)"><i data-lucide="check-circle" class="w-6 h-6 mx-auto mb-2 text-emerald-500"></i> Terminal cleared.</div>'),
-                lucide.createIcons(),
-                setTimeout(() => {
-                  consoleClearedNoticeActive &&
-                    o.innerHTML.includes("Terminal cleared") &&
-                    ((consoleClearedNoticeActive = !1),
-                    (o.innerHTML =
-                      '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">No output detected in target container.</div>'));
-                }, 1800));
-            } catch (e) {
-              ((o.innerHTML =
-                '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Console clear failed.</div>'),
-                showToast(
-                  e.message || "Failed to clear console logs",
-                  "error",
-                ));
+        let logClearPending = false;
+        function canClearLogView(view) {
+          return !window.ivWorkspace?.context?.synthetic && !window.ivWorkspace?.stale &&
+            !window.ivDashboardAccess?.paused && window.ivWorkspace?.allowed("security.manage") &&
+            !(view === "pipeline-logs" && APP_STATE.demo_mode);
+        }
+        async function clearLogView(view, endpoint, title, detail, body, afterClear) {
+          const generation = window.__ivFleetScopeGeneration || 0;
+          const current = () => canClearLogView(view) && getCurrentViewId() === view &&
+            generation === (window.__ivFleetScopeGeneration || 0);
+          if (logClearPending || !current()) return;
+          logClearPending = true;
+          try {
+            if (!await ivConfirm(detail, {title, confirmText:"Clear history", danger:true}) || !current()) return;
+            const submit = async approval => {
+              if (!current()) return;
+              const headers = {"Content-Type":"application/json"};
+              if (!APP_STATE.demo_mode) headers["X-Infraveil-Approval"] = approval;
+              const response = await fetch(endpoint, {method:"POST",headers,body:JSON.stringify(body)});
+              const data = await response.json();
+              if (!response.ok || data?.success !== true) throw new Error("Clear request unconfirmed");
+              if (!current()) return;
+              window.ivDiscardStreamRead?.();
+              afterClear();
+              showToast("History cleared. Refreshing this view.", "info");
+              if (view === "internal-network") await fetchInternalNetworkLogs();
+              else await hydrateFleetSurface(view, {force:true});
+            };
+            if (APP_STATE.demo_mode) await submit();
+            else {
+              let operation;
+              showActionPrompt(title, approval => { operation = submit(approval); });
+              await operation;
             }
-          });
+          } catch (error) {
+            if (current()) showToast(["AbortError","NotAllowedError"].includes(error.name)
+              ? "Approval cancelled." : "Could not confirm the change. Refresh the history before trying again.", "error");
+          } finally {
+            logClearPending = false;
+          }
+        }
+        async function clearConsoleLogs() {
+          const agent = getConsoleScopedAgentId();
+          const target = agent ? window.getFleetScope().label || agent : "all workloads in this workspace";
+          return clearLogView("console", "/client/api/logs/clear", "Clear agent logs and application output?",
+            "Clear retained agent logs and application output for " + target + "? This includes records outside the current filters.",
+            {agent_id:agent}, () => {
+              _consoleLogs = [];
+              resetAppLogQuery();
+              expandedAppLogIds.clear();
+              expandedConsoleIds.clear();
+              clearedConsoleIds.clear();
+              document.getElementById("console-feed").replaceChildren();
+              document.getElementById("console-summary-bar").replaceChildren();
+              document.getElementById("console-priority-feed").replaceChildren();
+              const file = document.getElementById("log-integrity-text");
+              if (file) { file.innerText = "Checking log file"; delete file.dataset.scope; }
+            });
         }
         async function clearNetworkLogs() {
-          if (APP_STATE.demo_mode) {
-            const e = document.getElementById("network-feed");
-            try {
-              if (
-                !(
-                  await fetch("/client/api/network_logs/clear", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({}),
-                  })
-                ).ok
-              )
-                throw new Error("Failed to clear trace on server");
-            } catch (e) {
-              return void showToast(
-                e.message || "Failed to clear trace on server",
-                "error",
-              );
-            }
-            return (
-              clearedNetworkIds.clear(),
-              expandedNetworkIds.clear(),
-              (networkClearedNoticeActive = !0),
-              updateNetworkChart(0),
-              (document.getElementById("stat-events") && (document.getElementById("stat-events").innerText = "0")),
-              (e.innerHTML =
-                '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)"><i data-lucide="check-circle" class="w-6 h-6 mx-auto mb-2 text-emerald-500"></i> Demo: Trace cleared.</div>'),
-              lucide.createIcons(),
-              showToast("Demo: Network trace cleared!", "info"),
-              void setTimeout(() => {
-                ((networkClearedNoticeActive = !1), updateDashboardData());
-              }, 2e3)
-            );
-          }
-          showActionPrompt("Clear network trace", async (e) => {
-            const t = document.getElementById("network-feed");
-            t.innerHTML =
-              '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Clearing trace...</div>';
-            try {
-              if (
-                !(
-                  await fetch("/client/api/network_logs/clear", {
-                    method: "POST",
-                    headers: {
-                      "Content-Type": "application/json",
-                      "X-Infraveil-Approval": e,
-                    },
-                    body: JSON.stringify({}),
-                  })
-                ).ok
-              )
-                throw new Error("Failed to clear trace on server");
-              (clearedNetworkIds.clear(),
-                expandedNetworkIds.clear(),
-                (networkClearedNoticeActive = !0),
-                updateNetworkChart(0),
-                (document.getElementById("stat-events") && (document.getElementById("stat-events").innerText = "0")),
-                (t.innerHTML =
-                  '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)"><i data-lucide="check-circle" class="w-6 h-6 mx-auto mb-2 text-emerald-500"></i> Trace cleared.</div>'),
-                lucide.createIcons(),
-                setTimeout(() => {
-                  networkClearedNoticeActive &&
-                    t.innerHTML.includes("Trace cleared") &&
-                    ((networkClearedNoticeActive = !1),
-                    (t.innerHTML =
-                      '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Waiting for network traffic...</div>'));
-                }, 1800));
-            } catch (e) {
-              ((t.innerHTML =
-                '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Trace clear failed.</div>'),
-                showToast(
-                  e.message || "Failed to clear trace on server",
-                  "error",
-                ));
-            }
-          });
+          return clearLogView("network", "/client/api/network_logs/clear", "Clear workspace gateway history?",
+            "Clear gateway requests and their analytics for all workloads in this workspace? Your search and workload filter do not limit this action.",
+            {}, () => {
+              _networkLogs = []; _pipelineLogs = [];
+              expandedNetworkIds.clear(); expandedPipelineLogIds.clear(); clearedNetworkIds.clear();
+              document.getElementById("network-feed").replaceChildren();
+              document.getElementById("network-summary-bar").replaceChildren();
+              document.getElementById("network-retained-range")?.replaceChildren();
+              document.getElementById("pipeline-retained-range")?.replaceChildren();
+            });
         }

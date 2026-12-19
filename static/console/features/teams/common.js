@@ -3,7 +3,8 @@
   'use strict';
   const config=root.APP_CONFIG || {};
   let csrf=config.csrf_token || document.querySelector('meta[name="csrf-token"]')?.content || '';
-  async function request(path,{method='GET',body,protectedAction=false}={}) {
+  async function request(path,{method='GET',body,protectedAction=false,signal,onResponse}={}) {
+    if(path==='/client/demos'&&method==='POST'&&!signal)signal=AbortSignal.timeout(15000);
     const headers=new Headers({'Accept':'application/json'});
     if(method!=='GET') {headers.set('Content-Type','application/json');headers.set('X-Infraveil-CSRF',csrf);}
     if(root.ivWorkspace && (path.startsWith('/client/api/') || path.startsWith('/client/auth/webauthn/action-'))) {
@@ -13,7 +14,8 @@
     const frozen=new Request(new URL(path,location.href),{method,headers,credentials:'same-origin',cache:'no-store',
       ...(body===undefined?{}:{body:JSON.stringify(body)})});
     if(protectedAction) frozen.headers.set('X-Infraveil-Approval',await passkeys.approveRequest(frozen));
-    const response=await fetch(frozen);
+    const response=await fetch(frozen,signal?{signal}:undefined);
+    onResponse?.(response);
     let data;
     try {data=await response.json();}
     catch {throw new Error(method==='GET'

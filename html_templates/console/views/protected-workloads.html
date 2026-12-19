@@ -1,21 +1,16 @@
-<section id="view-protected-workloads" class="view-section hidden iv-protected" style="display:none" aria-labelledby="pw-title">
-  <header class="pw-header iv-page-head">
-    <div><h2 id="pw-title">Protected Workloads</h2><p class="pw-muted">Host-reported guests, their allowed network paths and containment requests.</p></div>
-    <div class="pw-actions"><span class="pw-badge" id="pw-environment">Checking access</span><button type="button" class="pw-button" id="pw-refresh"><i data-lucide="refresh-cw" aria-hidden="true"></i>Refresh</button></div>
+<section id="view-protected-workloads" class="view-section hidden iv-protected" style="display:none" aria-label="Protected Workloads">
+  <div class="pw-sim-context"><strong id="pw-environment">{{ 'Simulation' if app_config.workspace_context.demo else 'Checking access' }}</strong>{% if app_config.workspace_context.demo %}<span id="pw-context-detail" hidden> · <span id="pw-preview-role">{{ app_config.workspace_context.role|capitalize }}</span> · <time id="pw-expiry"></time></span>{% endif %}</div>
+  <header class="pw-actions pw-toolbar">
+    <button type="button" class="pw-button" id="pw-jump" hidden>View workloads</button>
+    <button type="button" class="pw-button" id="pw-refresh"><i data-lucide="refresh-cw" aria-hidden="true"></i>Refresh</button>
   </header>
-  <details class="ns-vm-guide">
-    <summary>How protected VMs work</summary>
-    <p>Each protected workload runs inside a guest with its own Linux kernel. KVM runs the guest on your server, QEMU provides the virtual hardware, and libvirt manages the VM.</p>
-    <p>The host owner approves the release, disk, resources and network peers. Quarantine cuts network access. Freeze also pauses execution. Restoration requires separate host approval under the original contract.</p>
-  </details>
   <p id="pw-message" class="pw-message" role="status" aria-live="polite"></p>
-  <aside id="pw-demo-banner" class="pw-notice" hidden><i data-lucide="flask-conical" aria-hidden="true"></i><div><strong>Interactive simulation</strong><p>Try quarantine, freeze and a separate host-approval step. No real VM, server or payment is affected. </p><details class="ns-plain-details"><summary>Demo ID</summary><span id="pw-demo-id"></span></details></div><a href="/client/demos">Change demo</a></aside>
   <div id="pw-scope" class="pw-scope"><span id="pw-scope-label">Entire workspace</span><button type="button" id="pw-scope-clear" class="iv-button" hidden>Show all hosts</button></div>
   <div class="pw-summary" aria-label="Workload isolation summary">
-    <div><span>Observed workloads</span><strong id="pw-count">—</strong><small id="pw-allowance">Waiting for workspace access</small></div>
+    <div><span>{{ 'Sample guests' if app_config.workspace_context.demo else 'Observed workloads' }}</span><strong id="pw-count">—</strong><small id="pw-allowance">Waiting for workspace access</small></div>
     <div><span>Restricted</span><strong id="pw-restricted">—</strong><small>Approved connections only</small></div>
     <div><span>Contained</span><strong id="pw-contained">—</strong><small>Quarantined or frozen</small></div>
-    <div><span>Needs attention</span><strong id="pw-attention">—</strong><small>Stale, drifted or pending</small></div>
+    <div><span>Needs attention</span><strong><button id="pw-attention" type="button" aria-label="Go to first workload needing attention" disabled>—</button></strong><small>Stale, drifted or pending</small></div>
   </div>
   <p id="pw-scope-empty" role="status" class="pw-muted" hidden>No guests were reported for this selection.</p>
   <section id="pw-empty" class="pw-empty" hidden>
@@ -29,6 +24,9 @@
     <section class="pw-detail" aria-labelledby="pw-workload-name">
       <header class="pw-detail-header"><div><p id="pw-host" class="pw-eyebrow"></p><h3 id="pw-workload-name">Select a workload</h3></div><span id="pw-mode" class="pw-badge"></span></header>
       <p id="pw-state-note" class="pw-state-note"></p>
+      <p class="pw-state-note" id="pw-result" role="status" tabindex="-1" hidden></p>
+      <div class="pw-controls"><div><h4>Contain this workload</h4><p class="pw-muted">These actions interrupt traffic. Freeze also pauses execution.</p></div><div class="pw-actions"><button id="pw-quarantine" type="button" class="pw-button">Quarantine network</button><button id="pw-freeze" type="button" class="pw-button pw-danger">Freeze workload</button></div><p id="pw-control-reason" class="pw-muted"></p></div>
+      <div class="pw-restore"><div><h4>Restoration is a separate decision</h4><p class="pw-muted">The dashboard cannot restore connectivity or widen permissions. A trusted host owner must review the original contract locally.</p><p id="pw-restore-reason"></p></div><button id="pw-restore" aria-describedby="pw-restore-reason" type="button" class="pw-button">Request host review</button>{% if app_config.demo_mode %}<button id="pw-simulate-owner" type="button" class="pw-button" hidden>Simulate separate host approval</button>{% endif %}</div>
       <div class="pw-boundary" aria-label="VM network contract">
         <div class="pw-boundary-node"><i data-lucide="server" aria-hidden="true"></i><small>Reporting host</small><strong id="pw-host-node"></strong></div>
         <span class="pw-connector" aria-hidden="true">→</span>
@@ -36,20 +34,22 @@
         <span class="pw-connector" id="pw-network-edge" aria-hidden="true">→</span>
         <div class="pw-boundary-node"><i data-lucide="network" aria-hidden="true"></i><small>Approved network</small><strong id="pw-vm-network"></strong><span id="pw-peers-count"></span></div>
       </div>
-      <details class="pw-contract pw-policy"><summary id="pw-permissions-switch">Network permissions and resource limits</summary>
+      <section class="pw-contract pw-policy" aria-labelledby="pw-permissions-switch"><h4 id="pw-permissions-switch">Network permissions and resource limits</h4>
       <div class="pw-policy-grid">
         <section><h4>Permitted endpoints</h4><p class="pw-muted">IPv4 TCP only. Anything not listed is denied.</p><dl class="pw-endpoints"><dt>Ingress</dt><dd id="pw-ingress"></dd><dt>Egress</dt><dd id="pw-egress"></dd></dl></section>
         <section><h4>Host-enforced limits</h4><dl class="pw-resources"><dt>vCPUs</dt><dd id="pw-cpu"></dd><dt>Memory ceiling</dt><dd id="pw-memory"></dd><dt>Disk bandwidth ceiling</dt><dd id="pw-disk"></dd></dl><p class="pw-muted">Limits are not dedicated capacity or performance guarantees.</p></section>
       </div>
-      </details>
-      <div class="pw-controls"><div><h4>Contain this workload</h4><p class="pw-muted">These actions interrupt traffic. Freeze also pauses execution.</p></div><div class="pw-actions"><button id="pw-quarantine" type="button" class="pw-button">Quarantine network</button><button id="pw-freeze" type="button" class="pw-button pw-danger">Freeze workload</button></div><p id="pw-control-reason" class="pw-muted"></p></div>
-      <div class="pw-restore"><div><h4>Restoration is a separate decision</h4><p class="pw-muted">The dashboard cannot restore connectivity or widen permissions. A trusted host owner must review the original contract locally.</p></div><button id="pw-restore" type="button" class="pw-button">Request host review</button><button id="pw-simulate-owner" type="button" class="pw-button" hidden>Simulate separate host approval</button></div>
-      <div class="pw-invariants"><span><i data-lucide="lock-keyhole" aria-hidden="true"></i>No host shares</span><span>No device passthrough</span><span>No nested guests</span><span>No remote permission expansion</span></div>
+      </section>      <div class="pw-invariants"><span><i data-lucide="lock-keyhole" aria-hidden="true"></i>No host shares</span><span>No device passthrough</span><span>No nested guests</span><span>No remote permission expansion</span></div>
       <details class="pw-contract"><summary>Release and boundary identity</summary><dl><dt>Contract SHA256</dt><dd><code id="pw-contract"></code></dd><dt>VM UUID</dt><dd><code id="pw-uuid"></code></dd><dt>Generation</dt><dd><code id="pw-generation"></code></dd><dt>Policy revision</dt><dd id="pw-revision"></dd></dl></details>
     </section>
   </div>
-  <section class="pw-setup" id="pw-setup"><div><p class="pw-eyebrow">One-command host setup</p><h3>Prepare a virtualizer</h3><p class="pw-muted">Prepare an enrolled Ubuntu 24.04 x86-64 server with KVM, AppArmor and stock QEMU/libvirt. The download is specific to that host.</p></div><div class="pw-setup-form"><label for="pw-setup-host">Enrolled host</label><select id="pw-setup-host"></select><button id="pw-setup-download" type="button" class="pw-button">Download host setup</button><p id="pw-setup-note" class="pw-muted"></p><code>sudo python3 infraveil-protected-setup.pyz</code></div></section>
+  <section class="pw-setup" id="pw-setup" hidden><div><p class="pw-eyebrow">One-command host setup</p><h3>Prepare a virtualizer</h3><p class="pw-muted">Prepare an enrolled Ubuntu 24.04 x86-64 server with KVM, AppArmor and stock QEMU/libvirt. The download is specific to that host.</p></div><div class="pw-setup-form"><label for="pw-setup-host">Setup host (separate from inspection)</label><p id="pw-setup-target" class="pw-muted"></p><select id="pw-setup-host"></select><button id="pw-setup-download" type="button" class="pw-button">Download host setup</button><p id="pw-setup-status" role="status"></p><p id="pw-setup-note" class="pw-muted"></p><code>sudo python3 infraveil-protected-setup.pyz</code></div></section>
   <section class="pw-history"><div class="pw-section-heading"><h3>Action history</h3><span class="pw-muted">Requests and observed outcomes stay distinct</span></div><ol id="pw-events"></ol></section>
-  <footer class="pw-footer"><details><summary>Isolation and host-owner authority</summary><p>KVM provides a separate guest kernel. Host policy controls the admitted devices, resources and network peers. A compromised dashboard cannot use this API to add host mounts, change that contract or restore a frozen workload.</p><p>An authorized account can still request disruptive containment. Passkey approval, workspace roles and host-scoped grants limit that authority; they do not make account compromise harmless. Host administrators, libvirt, the hypervisor and the infrastructure provider remain trusted.</p><p>Loss of payment or control-plane connectivity does not stop a VM or remove its isolation. Host and guest updates remain necessary. A locked-down guest needs an explicitly approved maintenance path.</p></details></footer>
-  <dialog id="pw-confirm" aria-labelledby="pw-confirm-title" class="pw-dialog"><form method="dialog"><h3 id="pw-confirm-title">Confirm containment</h3><p id="pw-confirm-copy"></p><div class="pw-actions"><button value="cancel" class="pw-button" autofocus>Cancel</button><button value="confirm" id="pw-confirm-apply" class="pw-button pw-danger">Continue</button></div></form></dialog>
+  <section class="ns-vm-guide" aria-labelledby="pw-guide-title">
+    <h4 id="pw-guide-title">How protected VMs work</h4>
+    <p>Each protected workload runs inside a guest with its own Linux kernel. KVM runs the guest on your server, QEMU provides the virtual hardware, and libvirt manages the VM.</p>
+    <p>The host owner approves the release, disk, resources and network peers. Quarantine cuts network access. Freeze also pauses execution. Restoration requires separate host approval under the original contract.</p>
+  </section>
+  <footer class="pw-footer" aria-labelledby="pw-authority-title"><h4 id="pw-authority-title">Isolation and host-owner authority</h4><p>KVM provides a separate guest kernel. Host policy controls the admitted devices, resources and network peers. A compromised dashboard cannot use this API to add host mounts, change that contract or restore a frozen workload.</p><p>An authorized account can still request disruptive containment. Passkey approval, workspace roles and host-scoped grants limit that authority; they do not make account compromise harmless. Host administrators, libvirt, the hypervisor and the infrastructure provider remain trusted.</p><p>Loss of payment or control-plane connectivity does not stop a VM or remove its isolation. Host and guest updates remain necessary. A locked-down guest needs an explicitly approved maintenance path.</p></footer>
+  <dialog id="pw-confirm" aria-labelledby="pw-confirm-title" aria-describedby="pw-confirm-copy" class="pw-dialog"><form method="dialog"><h3 id="pw-confirm-title">Confirm containment</h3><p id="pw-confirm-copy"></p><div class="pw-actions"><button value="cancel" class="pw-button" autofocus>Cancel</button><button value="confirm" id="pw-confirm-apply" class="pw-button pw-danger">Continue</button></div></form></dialog>
 </section>

@@ -28,7 +28,8 @@
       <section class="ns-panel">
         <header class="ns-head"><div><h3>Public labels</h3><p>Only checked services appear. Choose names your customers will recognize.</p></div></header>
         <div class="ns-pad ns-stack">
-          <label class="ns-public-field">Page title<input id="ns-share-title" maxlength="64" type="text" required autocomplete="off" placeholder="Service status"></label>
+          <label class="ns-public-field">Page title<input id="ns-share-title" maxlength="64" type="text" required disabled autocomplete="off" placeholder="Service status" aria-describedby="ns-share-title-help"></label>
+          <small class="ns-alias-warning" id="ns-share-title-help" hidden>Enter a plain page title without addresses or IDs. The preview uses “Service status” until you do.</small>
           <div class="ns-actions"><strong>Included services</strong><span id="ns-share-count" class="ns-count">—</span></div>
           <div id="ns-share-components" class="ns-scroll" role="region" aria-label="Select public components" tabindex="0"></div>
           <p>Use public names only. Keep hostnames, URLs, IP addresses and secrets out of labels.</p>

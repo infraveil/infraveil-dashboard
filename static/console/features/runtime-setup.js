@@ -5,7 +5,8 @@
   "use strict";
 
   function createController({
-    document, readEditorFiles, readCurrentTab, isDemo,
+    document, readEditorFiles, readCurrentTab, isDemo, readTarget = () => "Selected workload",
+    readTargetId = readTarget,
     readEditorValue = () => readEditorFiles()["infraveil.json"] || "", closeMenus = () => {},
     syncCurrentEditorFile, switchEditorTab, showRawRuntimeJson, ensureManifestFile,
     applyDraftText, showToast, escapeCodeHtml, refreshIcons, requestSave,
@@ -29,7 +30,7 @@
             .toLowerCase();
         }
         function firstExistingEditorFile(e) {
-          return e.find((e) => readEditorFiles().hasOwnProperty(e)) || "";
+          return e.find((e) => Object.prototype.hasOwnProperty.call(readEditorFiles(), e)) || "";
         }
         function portFromEditorContent(e, t) {
           const n = String(e || ""),
@@ -65,7 +66,7 @@
           if (r || s) {
             const e = String(r?.scripts?.start || "").trim(),
               t = String(r?.main || s || "server.js").trim(),
-              n = s || (readEditorFiles().hasOwnProperty(t) ? t : firstExistingEditorFile([t, "server.js", "index.js"])) || "server.js",
+              n = s || (Object.prototype.hasOwnProperty.call(readEditorFiles(), t) ? t : firstExistingEditorFile([t, "server.js", "index.js"])) || "server.js",
               a = readEditorFiles()[n] || "";
             o({
               name: r?.name || editorFileStem(n) || "node-api",
@@ -84,7 +85,7 @@
             "src/app.py",
             "src/main.py",
           ]);
-          if (a || readEditorFiles().hasOwnProperty("requirements.txt") || readEditorFiles().hasOwnProperty("pyproject.toml")) {
+          if (a || Object.prototype.hasOwnProperty.call(readEditorFiles(), "requirements.txt") || Object.prototype.hasOwnProperty.call(readEditorFiles(), "pyproject.toml")) {
             const e = readEditorFiles()[a] || "";
             o({
               name: editorFileStem(a) || "python-api",
@@ -95,7 +96,7 @@
               env: { PYTHONUNBUFFERED: "1" },
             });
           }
-          if (readEditorFiles().hasOwnProperty("go.mod"))
+          if (Object.prototype.hasOwnProperty.call(readEditorFiles(), "go.mod"))
             o({
               name: "go-api",
               runtime: "go",
@@ -103,7 +104,7 @@
               start: "go run .",
               port: 18446,
             });
-          if (readEditorFiles().hasOwnProperty("Cargo.toml"))
+          if (Object.prototype.hasOwnProperty.call(readEditorFiles(), "Cargo.toml"))
             o({
               name: "rust-api",
               runtime: "rust",
@@ -111,12 +112,12 @@
               start: "cargo run --release",
               port: 18447,
             });
-          if (readEditorFiles().hasOwnProperty("pom.xml") || readEditorFiles().hasOwnProperty("build.gradle") || readEditorFiles().hasOwnProperty("build.gradle.kts"))
+          if (Object.prototype.hasOwnProperty.call(readEditorFiles(), "pom.xml") || Object.prototype.hasOwnProperty.call(readEditorFiles(), "build.gradle") || Object.prototype.hasOwnProperty.call(readEditorFiles(), "build.gradle.kts"))
             o({
               name: "java-api",
               runtime: "java",
-              entrypoint: readEditorFiles().hasOwnProperty("pom.xml") ? "pom.xml" : "build.gradle",
-              start: readEditorFiles().hasOwnProperty("pom.xml") ? "mvn spring-boot:run" : "gradle bootRun",
+              entrypoint: Object.prototype.hasOwnProperty.call(readEditorFiles(), "pom.xml") ? "pom.xml" : "build.gradle",
+              start: Object.prototype.hasOwnProperty.call(readEditorFiles(), "pom.xml") ? "mvn spring-boot:run" : "gradle bootRun",
               port: 18448,
             });
           if (!e.length) {
@@ -173,12 +174,12 @@
           const t = String(e.runtime || "").toLowerCase();
           if (e.install) return e.install;
           if ("node" === t)
-            return readEditorFiles().hasOwnProperty("package-lock.json") ? "npm ci" : "npm install";
+            return Object.prototype.hasOwnProperty.call(readEditorFiles(), "package-lock.json") ? "npm ci" : "npm install";
           if ("python" === t)
-            return readEditorFiles().hasOwnProperty("requirements.txt") ? "python -m pip install -r requirements.txt" : "";
+            return Object.prototype.hasOwnProperty.call(readEditorFiles(), "requirements.txt") ? "python -m pip install -r requirements.txt" : "";
           if ("go" === t) return "go mod download";
           if ("rust" === t) return "cargo fetch";
-          if ("java" === t) return readEditorFiles().hasOwnProperty("pom.xml") ? "mvn dependency:resolve" : "gradle dependencies";
+          if ("java" === t) return Object.prototype.hasOwnProperty.call(readEditorFiles(), "pom.xml") ? "mvn dependency:resolve" : "gradle dependencies";
           return "";
         }
         function commandBuildDefault(e) {
@@ -190,7 +191,7 @@
           }
           if ("go" === t) return "go build -o app .";
           if ("rust" === t) return "cargo build --release";
-          if ("java" === t) return readEditorFiles().hasOwnProperty("pom.xml") ? "mvn package" : "gradle build";
+          if ("java" === t) return Object.prototype.hasOwnProperty.call(readEditorFiles(), "pom.xml") ? "mvn package" : "gradle build";
           return "";
         }
         function normalizeRuntimeServiceForForm(e, t = 0) {
@@ -264,12 +265,12 @@
           { id: "generic", label: "Custom command", icon: "terminal", entrypoint: "", start: "", install: "" },
         ];
         const RUNTIME_WIZ_STEPS = [
-          { key: "kind", type: "kind", q: "What is this built in?", help: "Pick the runtime for the service you already run. Infraveil does not need your source code; this contract only tells the launcher what command to supervise and what port to watch." },
+          { key: "kind", type: "kind", q: "What is this built in?", help: "Choose the runtime for your first service. A managed deployment packages your files and runs the start command. Choose an existing systemd service to observe it without uploading its source." },
           { key: "entrypoint", type: "text", skipIf: (a) => a.kind === "external", q: "Optional: what is the main file or binary?", help: "This is metadata for humans. It does not upload a repository. Confirm that your command can access this file in the declared runtime environment." },
           { key: "unit", type: "text", skipIf: (a) => a.kind !== "external", q: "Which existing systemd service?", help: "Use its full unit name, such as my-api.service. The agent observes this existing service; it does not take over the process or run start/install commands." },
           { key: "working_directory", type: "text", skipIf: (a) => a.kind !== "external", q: "Where is that service's app directory?", help: "Enter the absolute directory on your Linux server, such as /opt/my-api. This must match your real systemd service; the wizard does not create the directory." },
-          { key: "health", type: "text", q: "Which local health path should we check?", help: "Enter a path such as /health that returns a successful response on the service's local port. No external URL. The runtime checks this alongside systemd state." },
-          { key: "port", type: "port", q: "What port does your app listen on?", help: "Point this at the local port your service already uses. The launcher supervises the process, captures stdout/stderr, and wires the gateway to it without taking custody of your code." },
+          { key: "health", type: "text", q: "Which local health path should we check?", help: "Enter a path such as /health that returns a successful response on the service's local port. Use a local path, without a domain." },
+          { key: "port", type: "port", q: "What port does your app listen on?", help: "Enter the local port your service listens on. The gateway uses this port to reach your app." },
           { key: "route", type: "text", q: "Which incoming route belongs to this app?", help: "Use a path such as /api/* or /* for all routes. Additional existing routes remain in the contract." },
           { key: "gateway", type: "port", q: "Which free port should the gateway use?", help: "Choose a different port from the app's local port. Configure your existing reverse proxy or clients to send traffic through this gateway. Only requests routed through it are observed and protected; direct app traffic and unrelated host traffic are not intercepted." },
           { key: "install", type: "text", skipIf: (a) => a.kind === "external", q: "Optional: how do dependencies get prepared?", help: "Leave this blank when dependencies already exist. Use it only when you explicitly want an install/prep command run in the managed runtime environment." },
@@ -339,12 +340,32 @@
           const competing = Array.from(document.querySelectorAll('#activeModal, dialog[open], [role="dialog"][aria-modal="true"]'))
             .some((node) => node !== el && !node.hidden && !node.classList.contains("hidden") && node.getClientRects().length > 0);
           if (competing) return;
+          // An explicit edit must never be replaced by inferred defaults when
+          // JSON parsing fails, or when the wizard cannot preserve its shape.
+          syncCurrentEditorFile();
+          const source = String(readEditorFiles()["infraveil.json"] || "");
+          let previous;
+          try {
+            previous = JSON.parse(source.trim() || "{}");
+            const record = value => value && typeof value === "object" && !Array.isArray(value);
+            if (!record(previous) ||
+                ["services","routes"].some(key => key in previous &&
+                  (!Array.isArray(previous[key]) || !previous[key].every(record))) ||
+                ["env","gateway"].some(key => key in previous && !record(previous[key]))) throw Error();
+          } catch {
+            showRawRuntimeJson();
+            document.getElementById("source-code-editor")?.focus();
+            showToast("Check the current JSON before starting guided setup. Your draft is unchanged.", "error");
+            return;
+          }
           runtimeWizardReturnFocus = document.activeElement;
           closeMenus();
           _runtimeWiz = { step: 0, shellBuilt: false, a: { kind: "python", entrypoint: "", port: 8080, gateway: 18443, route: "/*", install: "", start: "", unit: "my-api.service", working_directory: "/opt/my-api", health: "/health" } };
+          Object.assign(_runtimeWiz,{source,previous,target:readTargetId()});
           let existingService = false;
           try {
             const m = getRuntimeManifestDraft(), s = (m.services || [])[0];
+            _runtimeWiz.base = Object.keys(previous).length ? previous : m;
             if (s) {
               existingService = true;
               _runtimeWiz.a.kind = s.runtime || "python";
@@ -397,13 +418,19 @@
             !node.matches(':disabled, [aria-disabled="true"]') &&
             (node.tabIndex >= 0 || node.hasAttribute("tabindex") || node.isContentEditable) &&
             !node.closest('[hidden], [inert], [aria-hidden="true"]') && node.getClientRects().length > 0;
-          for (const node of [target, fallback]) {
+          const configure = document.body?.classList?.contains("iv-signed") && !isDemo()
+            ? document.querySelector("#contract-wiring .setup-overview [onclick=\"openRuntimeSetupGuide()\"]") : null;
+          for (const node of [target, configure, fallback]) {
             if (!eligible(node)) continue;
             node.focus({ preventScroll: true });
-            if (document.activeElement === node) break;
+            if (document.activeElement === node) {
+              if (node===configure) node.scrollIntoView({block:"nearest",behavior:"instant"});
+              break;
+            }
           }
         }
         function pickRuntimeWizKind(id) {
+          if (_runtimeWiz.a.kind === id) return runtimeWizNext();
           _runtimeWiz.a.kind = id;
           _runtimeWiz.a.entrypoint = ""; _runtimeWiz.a.install = ""; _runtimeWiz.a.start = "";
           _applyRuntimeWizDefaults();
@@ -413,17 +440,28 @@
         function _readRuntimeWizInput() {
           const step = RUNTIME_WIZ_STEPS[_runtimeWiz.step], inp = document.getElementById("runtime-wiz-input");
           if (!inp || step.type === "kind" || step.type === "review") return;
+          const fail = message => {
+            if (!inp.closest("#contract-wiring")) showToast(message,"error");
+            const error = document.getElementById("runtime-wiz-error");
+            if(error){
+              error.textContent=document.getElementById("runtime-wiz-stepnum").textContent+" · "+message;
+              inp.setAttribute("aria-invalid","true");
+              inp.setAttribute("aria-describedby",error.id);
+            }
+            inp.focus();
+            return false;
+          };
           let v = inp.value.trim();
           if (step.type === "port") {
-            if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 65535) { showToast("Enter a whole port number from 1 to 65535.", "error"); return false; }
+            if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 65535) return fail("Enter a whole port number from 1 to 65535.");
             v = Number(v);
-            if (step.key === "gateway" && v === Number(_runtimeWiz.a.port)) { showToast("Gateway and app ports must be different.", "error"); return false; }
+            if (step.key === "gateway" && v === Number(_runtimeWiz.a.port)) return fail("Gateway and app ports must be different. The app uses "+_runtimeWiz.a.port+". Change the gateway here or go back to the app port.");
           }
-          if (step.key === "route" && (!v.startsWith("/") || v.startsWith("//") || v.length > 240 || /[?#\\\s]/.test(v) || v.slice(0,-1).includes("*"))) { showToast("Enter a local route such as /api/*.", "error"); return false; }
-          if (step.key === "start" && !v) { showToast("Enter the long-running start command.", "error"); return false; }
-          if (step.key === "unit" && !/^[A-Za-z0-9_.@-]{1,128}\.service$/.test(v)) { showToast("Enter a full systemd .service unit name.", "error"); return false; }
-          if (step.key === "working_directory" && (!v.startsWith("/") || v.includes("\0"))) { showToast("Enter an absolute directory on the server.", "error"); return false; }
-          if (step.key === "health" && (!v.startsWith("/") || v.includes("://") || v.length > 256)) { showToast("Enter a local health path such as /health.", "error"); return false; }
+          if (step.key === "route" && !window.InfraveilUI.isLocalRoute(v)) return fail("Enter a local route such as /api/*.");
+          if (step.key === "start" && !v) return fail("Enter the long-running start command.");
+          if (step.key === "unit" && !/^[A-Za-z0-9_.@-]{1,128}\.service$/.test(v)) return fail("Enter a full systemd .service unit name.");
+          if (step.key === "working_directory" && (!v.startsWith("/") || v.includes("\0"))) return fail("Enter an absolute directory on the server.");
+          if (step.key === "health" && !window.InfraveilUI.isLocalHealthPath(v)) return fail("Enter a local health path such as /health.");
           _runtimeWiz.a[step.key] = v;
           return true;
         }
@@ -436,15 +474,32 @@
           }
           if (step.type === "review") {
             const k = _runtimeWizKind();
-            return `<div class="runtime-wiz-summary">This draft ${a.kind === "external" ? "observes your existing systemd service" : "supervises your foreground command"} on local port <strong>${escapeCodeHtml(String(a.port))}</strong>. Configured gateway routes use port <strong>${escapeCodeHtml(String(a.gateway))}</strong>. Applying a draft does not start an app. Save, review approvals and verify fresh runtime evidence separately.</div>
+            const {previous,manifest} = wizardDraft();
+            const changes = [];
+            function compare(before,after,path){
+              if(before===after)return;
+              if(after && typeof after==="object" && (!before || typeof before==="object")){
+                for(const key of new Set([...Object.keys(before || {}),...Object.keys(after)])){
+                  compare(before?.[key],after[key],path?path+"."+key:key);
+                }
+                return;
+              }
+              const describe=value=>value===undefined?"absent":JSON.stringify(value);
+              changes.push(escapeCodeHtml(path+" · "+describe(before)+" → "+describe(after)));
+            }
+            compare(previous,manifest,"");
+            return `<div class="runtime-wiz-summary"><strong>${escapeCodeHtml(readTarget())}</strong> · ${isDemo()?"This demo keeps changes in the current tab only.":"Review the draft before saving."} Nothing starts when you apply a draft.</div>
               <dl class="runtime-wiz-dl">
+                <div><dt>Incoming route</dt><dd>${escapeCodeHtml(a.route)} → ${escapeCodeHtml(manifest.services[0].name)}</dd></div>
+                <div><dt>Health path</dt><dd>${escapeCodeHtml(a.health)}</dd></div>
                 <div><dt>Runtime</dt><dd>${escapeCodeHtml(k.label)}</dd></div>
                 <div><dt>Install</dt><dd>${escapeCodeHtml(a.install || "— none —")}</dd></div>
-                <div><dt>Start</dt><dd>${escapeCodeHtml(a.start || "— none —")}</dd></div>
+                <div><dt>Start</dt><dd>${escapeCodeHtml(a.start || "— none —")}${a.start ? '<div><button type="button" id="runtime-wiz-copy" class="ns-link">Copy command</button></div>' : ""}</dd></div>
                 <div><dt>App port (PORT)</dt><dd>${escapeCodeHtml(String(a.port))}</dd></div>
                 <div><dt>Gateway contract</dt><dd>${escapeCodeHtml(String(a.gateway))}</dd></div>
                 <div><dt>Liveness</dt><dd>${a.kind === "external" ? "systemd state + local health" : "process + configured health checks"}</dd></div>
-                ${a.kind === "external" ? `<div><dt>Unit</dt><dd>${escapeCodeHtml(a.unit)}</dd></div><div><dt>Server directory</dt><dd>${escapeCodeHtml(a.working_directory)}</dd></div><div><dt>Local health path</dt><dd>${escapeCodeHtml(a.health)}</dd></div>` : ""}
+                ${a.kind === "external" ? `<div><dt>Unit</dt><dd>${escapeCodeHtml(a.unit)}</dd></div><div><dt>Server directory</dt><dd>${escapeCodeHtml(a.working_directory)}</dd></div>` : ""}
+                <div><dt>Changes from the current editor</dt><dd>${changes.join("<br>") || "No changes"}</dd></div>
               </dl>`;
           }
           const val = a[step.key], numeric = step.type === "port" ? 'inputmode="numeric"' : "";
@@ -452,18 +507,66 @@
           if (step.key === "gateway") {
             extra = `<div class="runtime-wiz-callout"><i data-lucide="git-merge" class="w-5 h-5"></i><div><h4>A separate routed listener</h4><p>Only traffic sent through this listener's routes is observed. External systemd mode binds it to loopback: point your existing reverse proxy at it. Confirm the port is free on the host.</p></div></div>`;
           }
-          return `<input id="runtime-wiz-input" class="runtime-wiz-input" aria-labelledby="runtime-wiz-question" ${numeric} value="${escapeCodeHtml(val == null ? "" : String(val))}" onkeydown="if(event.key==='Enter'){event.preventDefault();runtimeWizNext();}">${extra}`;
+          return `<input id="runtime-wiz-input" class="runtime-wiz-input" aria-labelledby="runtime-wiz-question" ${numeric} value="${escapeCodeHtml(val == null ? "" : String(val))}" onkeydown="if(event.key==='Enter'){event.preventDefault();runtimeWizNext();}"><p id="runtime-wiz-error" role="alert"></p>${extra}`;
         }
+// Render the existing controller's real step and input in the signed-in panel.
+// Read the active branch every time so choosing systemd updates the step count.
+function renderSetupStep(host,step) {
+  const labels = {
+    entrypoint: "Entry file or binary (optional)", unit: "Systemd unit", working_directory: "Absolute directory",
+    health: "Local health path", port: "Application port", route: "Incoming route", gateway: "Gateway port",
+    install: "Install command (optional)", start: "Start command"
+  };
+  const kind=step.type==="kind";
+  const title=kind ? "Choose a runtime" : step.q.replace(/^Optional: (.)/,(_,first)=>first.toUpperCase());
+  const help={
+    kind: "A managed deployment packages your files and runs your start command. Choose an existing systemd service to monitor it without uploading source code.",
+    entrypoint: "This name helps identify the app. It won’t upload a file. Make sure the start command can reach the file on your server.",
+    install: "Leave this blank if the dependencies are already available. Otherwise enter the command to run before the managed app starts."
+  }[step.key] || step.help;
+  const label=labels[step.key];
+  host.dataset.setupField=step.type;
+  host.innerHTML=`
+    <div class="setup-copy">
+      <h2 id="runtime-wiz-question" class="runtime-wiz-q">${escapeCodeHtml(title)}</h2>
+      ${help ? `<p class="runtime-wiz-help" id="runtime-wiz-help">${escapeCodeHtml(help)}</p>` : ""}
+    </div>
+    <div class="runtime-wiz-field">
+      ${label ? `<label for="runtime-wiz-input">${escapeCodeHtml(label)}</label>` : ""}
+      ${_runtimeWizStepInner()}
+    </div>`;
+  const field=host.querySelector("#runtime-wiz-input");
+  if (field && help) field.setAttribute("aria-description",help);
+  const options=host.querySelector(".runtime-wiz-kinds");
+  if (options) {
+    options.setAttribute("role","group");
+    options.setAttribute("aria-labelledby","runtime-wiz-question");
+    options.setAttribute("aria-describedby","runtime-wiz-help");
+    for (const choice of options.querySelectorAll(".runtime-wiz-kind")) {
+      const selected=choice.classList.contains("selected");
+      if (selected) {
+        choice.setAttribute("aria-current","true");
+        choice.insertAdjacentHTML("beforeend",'<i data-lucide="check" aria-hidden="true"></i>');
+      }
+      choice.setAttribute("aria-description","Select and continue to the next step.");
+    }
+  }
+}
         function renderRuntimeWizard() {
           const host = document.getElementById("runtime-wizard-body");
           if (!host || !_runtimeWiz) return;
           const step = RUNTIME_WIZ_STEPS[_runtimeWiz.step];
           const visible = RUNTIME_WIZ_STEPS.filter((s, i) => _wizStepVisible(i));
           const total = visible.length, curr = visible.indexOf(step) + 1;
+          const signedSetup=document.body?.classList?.contains("iv-signed") && !isDemo() && host.closest("#contract-wiring");
           if (!_runtimeWiz.shellBuilt) {
-            host.innerHTML = `
+            if (signedSetup) {
+              host.innerHTML="<div class=\"runtime-wiz-card\">\n  <header class=\"setup-heading\">\n    <div class=\"setup-target\">\n      <strong>Guided setup</strong>\n      <span data-setup-workload></span>\n    </div>\n    <button type=\"button\" class=\"runtime-wiz-advanced btn-secondary\" onclick=\"closeRuntimeWizard(); showRawRuntimeJson();\"><i data-lucide=\"braces\" aria-hidden=\"true\"></i>Edit JSON</button>\n    <button type=\"button\" class=\"runtime-wiz-close\" onclick=\"closeRuntimeWizard()\" aria-label=\"Close guided setup\"><i data-lucide=\"x\" aria-hidden=\"true\"></i></button>\n  </header>\n  <div class=\"runtime-wiz-progressbar\" aria-hidden=\"true\"><span id=\"runtime-wiz-bar\"></span></div>\n  <div class=\"setup-stage\">\n    <div class=\"runtime-wiz-progress\" id=\"runtime-wiz-stepnum\" role=\"status\" aria-atomic=\"true\"></div>\n    <div id=\"runtime-wiz-step\"></div>\n  </div>\n  <footer class=\"setup-footer\">\n    <p>Applying a draft changes this tab only. Saving prepares a package for review.</p>\n    <div class=\"runtime-wiz-actions\" id=\"runtime-wiz-actions\"></div>\n  </footer>\n</div>";
+              host.querySelector("[data-setup-workload]").textContent=readTarget();
+            } else host.innerHTML = `
               <div class="runtime-wiz-card">
                 <button type="button" class="runtime-wiz-close" onclick="closeRuntimeWizard()" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+                <p class="runtime-wiz-help">${escapeCodeHtml(readTarget())} · ${isDemo()?"Local draft only. This demo cannot save contracts or restart this app from the editor.":"Apply draft keeps changes in this tab. Save and deploy prepares a package for this workload."}</p>
                 <div class="runtime-wiz-progressbar"><span id="runtime-wiz-bar"></span></div>
                 <div class="runtime-wiz-progress" id="runtime-wiz-stepnum"></div>
                 <div id="runtime-wiz-step"></div>
@@ -477,22 +580,56 @@
           const num = document.getElementById("runtime-wiz-stepnum");
           if (num) num.textContent = `Step ${curr} of ${total}`;
           const stepHost = document.getElementById("runtime-wiz-step");
-          if (stepHost) stepHost.innerHTML = `<div class="runtime-wiz-step"><h2 id="runtime-wiz-question" class="runtime-wiz-q">${escapeCodeHtml(step.q)}</h2>${step.help ? `<p class="runtime-wiz-help">${escapeCodeHtml(step.help)}</p>` : ""}<div class="runtime-wiz-field">${_runtimeWizStepInner()}</div></div>`;
+          if (signedSetup && stepHost) renderSetupStep(stepHost,step);
+          else if (stepHost) stepHost.innerHTML = `<div class="runtime-wiz-step"><h2 id="runtime-wiz-question" class="runtime-wiz-q">${escapeCodeHtml(step.q)}</h2>${step.help ? `<p class="runtime-wiz-help">${escapeCodeHtml(step.help)}</p>` : ""}<div class="runtime-wiz-field">${_runtimeWizStepInner()}</div></div>`;
+          const input = document.getElementById("runtime-wiz-input");
+          if(input) input.oninput=()=>{
+            if(input.getAttribute("aria-invalid")==="true" && _readRuntimeWizInput()!==false){
+              input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby");
+              document.getElementById("runtime-wiz-error").textContent="";
+            }
+          };
           const isReview = step.type === "review";
+          const copy = document.getElementById("runtime-wiz-copy");
+          if (copy) copy.onclick=async()=>{
+            try { await navigator.clipboard.writeText(_runtimeWiz.a.start); copy.textContent="Copied"; }
+            catch { copy.textContent="Copy unavailable. Select the command above."; }
+          };
           const actions = document.getElementById("runtime-wiz-actions");
           if (actions) actions.innerHTML = `
             ${_runtimeWiz.step > 0 ? `<button type="button" class="btn-secondary px-5 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="runtimeWizBack()">Back</button>` : `<span></span>`}
             ${isReview
-              ? `<div class="flex gap-2"><button type="button" class="btn-secondary px-5 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="finishRuntimeWizard(false)">Apply draft</button>${isDemo() ? "" : `<button type="button" class="btn-primary px-5 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="finishRuntimeWizard(true)">Review &amp; save</button>`}</div>`
+              ? `<div class="flex gap-2"><button type="button" class="btn-secondary px-5 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="finishRuntimeWizard(false)">Apply draft</button>${isDemo() ? "" : `<button type="button" class="btn-primary px-5 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="finishRuntimeWizard(true)">Save and deploy</button>`}</div>`
               : `<button type="button" class="btn-primary px-6 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="runtimeWizNext()">Continue</button>`}`;
           refreshIcons();
           focusRuntimeWizard();
+if (document.body?.classList?.contains("iv-signed")) {
+            const question=document.getElementById("runtime-wiz-question");
+            const progress=document.getElementById("runtime-wiz-stepnum");
+            if (!question || !progress) return;
+            question.tabIndex=-1;
+            if (isReview) question.focus({preventScroll:true});
+            const scroll=document.getElementById("dashboard-page-scroll");
+            if (!scroll) return;
+            const align=()=>{
+              if (!question.isConnected || !question.getClientRects().length) return;
+              const view=scroll.getBoundingClientRect();
+              const card=host.closest("#contract-wiring") || progress;
+              const bounds=card.getBoundingClientRect();
+              const focus=input || host.querySelector(".runtime-wiz-kind.selected") || question;
+              if (bounds.top<view.top+12 || bounds.bottom>view.bottom-12) {
+                scroll.scrollTop+=Math.round(bounds.top-view.top-16);
+                if (focus.getBoundingClientRect().bottom>view.bottom-12)
+                  focus.scrollIntoView({block:"nearest",behavior:"instant"});
+              }
+            };
+            align();
+            requestAnimationFrame(align);
+          }
         }
-        function finishRuntimeWizard(deploy) {
-          if (_readRuntimeWizInput() === false) return;
+        function wizardDraft() {
           const a = _runtimeWiz.a, gateway = Number(a.gateway) || 18443, port = Number(a.port) || 8080;
-          let previous = {};
-          try { previous = getRuntimeManifestDraft() || {}; } catch (error) {}
+          const previous = _runtimeWiz.base || _runtimeWiz.previous;
           const previousService = (previous.services || [])[0] || {};
           const svc = a.kind === "external"
             ? { ...previousService, name: previousService.name || "app", runtime: "external", manager: "systemd", unit: a.unit, working_directory: a.working_directory, health: a.health, port }
@@ -500,8 +637,6 @@
           if (a.kind === "external") { delete svc.start; delete svc.install; delete svc.build; }
           else { delete svc.manager; delete svc.unit; delete svc.working_directory; }
           const extra = (previous.services || []).slice(1);
-          if (extra.some((service) => (service.runtime === "external") !== (a.kind === "external")))
-            return showToast("Managed and external systemd services need separate workload contracts. Review the existing additional services before changing mode.", "error");
           const services = [svc].concat(extra);
           const routes = Array.isArray(previous.routes) ? previous.routes.map(row => ({...row})) : [];
           const first = routes.find(row => row.service === svc.name);
@@ -514,6 +649,21 @@
             env: { ...(previous.env || {}), INFRAVEIL_GATEWAY_PORT: String(gateway) },
             persistent_paths: previous.persistent_paths || (a.kind === "external" ? [] : [{ path: "data", type: "dir" }]),
           };
+          return {previous:_runtimeWiz.previous,manifest};
+        }
+        function finishRuntimeWizard(deploy) {
+          if (!_runtimeWiz || RUNTIME_WIZ_STEPS[_runtimeWiz.step]?.type !== "review") return;
+          syncCurrentEditorFile();
+          if (_runtimeWiz.target !== readTargetId() || String(readEditorFiles()["infraveil.json"] || "") !== _runtimeWiz.source) {
+            closeRuntimeWizard();
+            showRawRuntimeJson();
+            return showToast("The workload or edited contract changed. Review the current JSON before continuing.", "error");
+          }
+          if (_readRuntimeWizInput() === false) return;
+          const {manifest} = wizardDraft();
+          const services = manifest.services;
+          if (services.some(service => (service.runtime === "external") !== (_runtimeWiz.a.kind === "external")))
+            return showToast("Managed and external systemd services need separate workload contracts. Review the existing additional services before changing mode.", "error");
           applyDraftText(JSON.stringify(manifest, null, 2));
           closeRuntimeWizard();
           const review=document.getElementById("contract-wiring");
@@ -523,14 +673,17 @@
             renderWiring(JSON.stringify(manifest), "Unsaved draft");
             review.focus();
           }
-          showToast(services.length > 1 ? `Local draft configured for ${services.length} services.` : "Local runtime draft configured. Review before saving.", "success");
-          if (deploy && !isDemo()) requestSave();
+          showToast(services.length > 1 ? `Local draft configured for ${services.length} services.` : "Local runtime draft applied to the editor.", "success");
+          if (isDemo() && review) showRawRuntimeJson();
+          else if (deploy) requestSave();
         }
 
     // END exact 9d719758 feature bodies.
 
     function renderWiring(content, source) {
       const map = document.getElementById("contract-wiring-path");
+      const overview=map.closest?.(".setup-overview");
+      if (overview) overview.open=true;
       const caption = document.getElementById("contract-wiring-health");
       map.replaceChildren();
       const el = (tag, text, className) => {
@@ -551,7 +704,7 @@
       const services = config.services || [], routes = config.routes || [];
       const byName = new Map(services.filter(s => typeof s?.name === "string").map(s => [s.name, s]));
       const linked = new Set();
-      caption.textContent = source + (source === "Unsaved draft" ? " · Review before applying." : " · The host reports runtime state separately.");
+      caption.textContent = source + (source === "Unsaved draft" ? (isDemo() ? " · Local demo changes only." : " · Save and deploy prepares a package for this workload.") : " · The host reports runtime state separately.");
       if (!services.length && !routes.length) {
         map.append(el("p","Choose your gateway port, incoming path and local app to see how requests are routed.","iv-caption"));
         return;

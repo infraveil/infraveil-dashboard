@@ -39,6 +39,29 @@
     return `${text}...`;
   }
 
+  // While fitted, keep the distinguishing suffix readable. Full state and
+  // identifiers remain in the inspector and the searchable inventory.
+  function fittedName(ctx, value, box, scale, font, color) {
+    const name = String(value || "");
+    const width = box.width - 28;
+    ctx.fillStyle = color;
+    ctx.font = "600 " + 12 / scale + "px " + font;
+    let label = name;
+    if (ctx.measureText(name).width > width) {
+      const points = Array.from(name);
+      let prefix = 0, suffix = 0;
+      label = "…";
+      while (prefix + suffix < points.length) {
+        if (suffix <= prefix) suffix++;
+        else prefix++;
+        const next = points.slice(0,prefix).join("") + "…" + points.slice(-suffix).join("");
+        if (ctx.measureText(next).width > width) break;
+        label = next;
+      }
+    }
+    ctx.fillText(label,box.x+14,box.y+box.height/2+4/scale);
+  }
+
   function ivDrawFleet(model) {
     const ivFleetCanvas = model.canvas;
     const readSelection = model.selection;
@@ -93,12 +116,16 @@
         }
         ivOctagon(ctx, anchor.x, anchor.y, anchor.width, anchor.height);
         ctx.fillStyle = colors.surface; ctx.fill(); ctx.strokeStyle = ivStatusColor(launcher.status, colors); ctx.lineWidth = 2; ctx.stroke();
-        ctx.fillStyle = colors.muted; ctx.font = "9px " + monoFont;
-        ctx.fillText("LAUNCHER HOST", anchor.x + 16, anchor.y + 15);
-        ctx.fillStyle = colors.text; ctx.font = "700 13px " + sansFont;
-        ctx.fillText(ivCanvasText(ctx, launcher.label, anchor.width - 32), anchor.x + 16, anchor.y + 34);
-        ctx.fillStyle = colors.muted; ctx.font = "9px " + monoFont;
-        ctx.fillText("ROLLOUT #" + launcher.order + " · " + launcher.agent_count + " WORKLOADS", anchor.x + 16, anchor.y + 54);
+        if (ivFleetCanvas.scale >= 1) {
+          ctx.fillStyle = colors.muted; ctx.font = "9px " + monoFont;
+          ctx.fillText("LAUNCHER HOST", anchor.x + 16, anchor.y + 15);
+          ctx.fillStyle = colors.text; ctx.font = "700 13px " + sansFont;
+          ctx.fillText(ivCanvasText(ctx, launcher.label, anchor.width - 32), anchor.x + 16, anchor.y + 34);
+          ctx.fillStyle = colors.muted; ctx.font = "9px " + monoFont;
+          ctx.fillText("ROLLOUT #" + launcher.order + " · " + launcher.agent_count + " WORKLOADS", anchor.x + 16, anchor.y + 54);
+        } else if (ivFleetCanvas.scale >= .28) {
+          fittedName(ctx,launcher.label,anchor,ivFleetCanvas.scale,sansFont,colors.text);
+        }
       }
     }
     const compactNodes = ivFleetCanvas.scale < .28;
@@ -119,6 +146,10 @@
       ctx.fillStyle = ivStatusColor(node.evidenceStatus, colors);
       ctx.fillRect(node.x, compactNodes ? node.y : node.y + 13, compactNodes ? node.width : 4, compactNodes ? 8 : node.height - 26);
       if (compactNodes) return;
+      if (ivFleetCanvas.scale < 1) {
+        fittedName(ctx,node.label,node,ivFleetCanvas.scale,sansFont,colors.text);
+        return;
+      }
       const isLauncher = node.kind === "launcher";
       const left = node.x + 16, right = node.x + node.width - 14;
       const delay = 'DELAY ' + Number(node.delay_seconds || 0) + 'S';

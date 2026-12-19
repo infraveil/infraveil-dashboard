@@ -1,9 +1,15 @@
 
       (function () {
-        var activeDialog = null, dialogSequence = 0;
+        var activeDialog = null, dialogSequence = 0, lastPointer = null;
+        document.addEventListener("click", function (event) {
+          lastPointer = event.detail > 0 ? { x: event.clientX, y: event.clientY, at: performance.now() } : null;
+        }, true);
+        for(const name of ['infraveil:workspace-stale','infraveil:demo-deadline','infraveil:preview-role-changing'])window.addEventListener(name,function(){
+          if(activeDialog)activeDialog.close(activeDialog.cancelValue(),false);
+        });
         function dialog(opts) {
           return new Promise(function (resolve) {
-            var previous = activeDialog;
+            var previous = activeDialog, openingPointer = lastPointer;
             var returnFocus = previous ? previous.returnFocus : document.activeElement;
             if (previous) previous.close(previous.cancelValue(), false);
             var settled = false, background = [];
@@ -53,7 +59,7 @@
             }
             function focusDialog() {
               if (!ownsDialog()) return;
-              var preferred = input || okBtn;
+              var preferred = input || cancelBtn || okBtn;
               (eligible(preferred) ? preferred : focusables()[0] || overlay).focus({ preventScroll: true });
             }
             function protectBackground() {
@@ -98,6 +104,9 @@
             function okVal() { return isPrompt ? (input ? input.value : "") : true; }
             function onKey(e) {
               if (!ownsDialog() || e.isComposing) return;
+              if (e.repeat && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault(); e.stopPropagation(); return;
+              }
               if (e.key === "Escape") {
                 e.preventDefault(); e.stopPropagation(); close(cancelVal()); return;
               }
@@ -116,7 +125,16 @@
             }
             function onFocusIn(e) { if (ownsDialog() && !overlay.contains(e.target)) focusDialog(); }
             function onMouseDown(e) { if (e.target === overlay) close(cancelVal()); }
-            function onOk() { close(okVal()); }
+            function onOk(event) {
+              // Click counts can reset when the second target is a new control.
+              // A deliberate click elsewhere or keyboard activation still works.
+              if (!isAlert && event.detail > 0 && (event.detail > 1 ||
+                  (openingPointer && performance.now() - openingPointer.at < 500 &&
+                   Math.hypot(event.clientX - openingPointer.x, event.clientY - openingPointer.y) <= 8))) {
+                event.preventDefault(); focusDialog(); return;
+              }
+              close(okVal());
+            }
             function onCancel() { close(cancelVal()); }
             overlay.addEventListener("keydown", onKey, true);
             document.addEventListener("focusin", onFocusIn, true);

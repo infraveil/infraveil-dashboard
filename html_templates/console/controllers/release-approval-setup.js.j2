@@ -9,16 +9,25 @@
             .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }).catch(function () { return { ok: r.ok, status: r.status, data: {} }; }); });
         }
         var enrollmentChallenge = "", approvalPending = [], bulkTokenUrl = "";
+        let reviewRead=null, reviewUnavailable="Checking…";
+        function readReleaseReview(read){
+          const response=fetch("/client/api/release-approval/pending",{method:"GET",cache:"no-store",
+            headers:{Accept:"application/json"},credentials:"same-origin",signal:read.signal})
+            .then(async result=>({ok:result.ok,data:await result.json()}));
+          const deadline=setTimeout(()=>read.abort(),10000);
+          const cancelled=new Promise((_,reject)=>read.signal.addEventListener("abort",()=>reject(new Error("Read cancelled")),{once:true}));
+          return Promise.race([response,cancelled]).finally(()=>clearTimeout(deadline));
+        }
         function updateBulkApprovalState() {
           var enrolled = !!(window.APP_STATE && APP_STATE.release_approval_enrolled);
-          var count = approvalPending.length;
+          var count = reviewUnavailable ? 0 : approvalPending.length;
           var badge = el("ra-approve-all-count"), confirmation = el("ra-approve-all-confirm"), button = el("ra-approve-all-button");
           const railCount=el("ns-review-count");
-          if(railCount){railCount.hidden=!count;railCount.textContent=count>999?"999+":String(count);}
+          if(railCount){railCount.hidden=!count;railCount.textContent=reviewUnavailable?"":count>999?"999+":String(count);}
           if (badge) {
-            badge.textContent = String(count);
-            badge.setAttribute("aria-label",count+" pending changes");
-            badge.dataset.state = count ? "warning" : "success";
+            badge.textContent = reviewUnavailable || String(count);
+            badge.setAttribute("aria-label",reviewUnavailable || count+(count===1?" pending change":" pending changes"));
+            badge.dataset.state = reviewUnavailable ? "idle" : count ? "warning" : "success";
           }
           if (confirmation) {
             confirmation.disabled = !enrolled || !count;
@@ -70,6 +79,16 @@
               ? "Review changes on the machine where you registered the key."
               : "Run setup on your Linux server to register the signing key. Existing workloads stay running.";
           }
+          const sample=!!window.ivWorkspace?.context?.synthetic;
+          if(el("ra-key-reminder"))el("ra-key-reminder").hidden=sample||!enrolled;
+          if(sample){
+            if(pill){pill.textContent="Sample only";pill.dataset.tone="idle";}
+            if(el("ra-key-state"))el("ra-key-state").textContent="Example key";
+            if(note)note.textContent="Sample only. Signed example · a reviewed app package. Waiting example · the pending changes listed here.";
+            if(status)status.textContent="No signing or installation is needed in this preview.";
+            if(el("ra-machine-guidance"))el("ra-machine-guidance").textContent="Only connected evaluations use Trust Console to review and sign changes on your own computer.";
+            if(el("ra-advanced-details"))el("ra-advanced-details").hidden=true;
+          }
           if (challengeButton) challengeButton.disabled = enrolled;
           if (registerButton) registerButton.disabled = enrolled;
           if (tokenButton) tokenButton.disabled = !enrolled;
@@ -80,33 +99,54 @@
           }
           updateBulkApprovalState();
         }
-        let reviewSequence=0;
+        let reviewSequence=0, serverFilter="", confirmedAt=0;
         function reviewNotice(message){
           const note=el("ra-list-message");
           if(note){note.hidden=!message;note.textContent=message;}
         }
-        function filterChanges(){
+        function filterChanges(reset=false, received=false){
           const list=el("ra-pending"),total=el("ra-review-total");
-          if(!list||!total)return;
+          if(!list || !total || (!confirmedAt && !received))return;
           const term=(el("ra-find")?.value||"").trim().toLowerCase();
           const rows=[...list.querySelectorAll(".ns-change")];
+          const scope=window.getFleetScope?.();
+          const selected=scope?.kind==="launcher"?scope.id:scope?.kind==="agent"?scope.hostId:"";
+          const match=el("ra-match-server");
+          if(serverFilter!==selected)serverFilter="";
+          if(match){
+            match.hidden=!selected;
+            match.textContent=serverFilter?"Show all servers":"Selected server only";
+            match.onclick=()=>{serverFilter=serverFilter?"":selected;filterChanges(true);};
+          }
           let visible=0;
+          let outside=false;
           for(const row of rows){
-            row.hidden=!!term&&!row.dataset.search.includes(term);
+            const hosts=JSON.parse(row.dataset.servers||"[]");
+            row.hidden=(!!term&&!row.dataset.search.includes(term))||!!serverFilter&&!hosts.includes(serverFilter);
+            if(row.open&&!row.hidden&&selected&&!hosts.includes(selected))outside=true;
             if(!row.hidden)visible++;
           }
-          total.textContent=!rows.length?"No changes to review":!visible?"No matches. Try another app or server.":`${visible} ${visible===1?"change":"changes"}${term?" of "+rows.length:""} · Sign locally in Trust Console`;
+          if(reset)list.scrollTop=0;
+          if(el("ra-scope"))el("ra-scope").textContent=serverFilter?"Showing changes for the selected server":"All servers · Workspace-wide review"+(outside?" · Open review outside your selection":"");
+          const guidance=window.ivWorkspace?.context?.synthetic?"Sample only · no signature needed":window.APP_CONFIG?.release_approval_enrolled?"Sign locally in Trust Console":"Register the release key during server setup first";
+          total.textContent=!rows.length?"No changes to review":!visible?"No matches. Try another app or server.":`${visible} ${visible===1?"change":"changes"}${term||serverFilter?" of "+rows.length:""} · ${guidance}`;
         }
         function pendingError(){
+          reviewUnavailable="Unavailable";
+          updateBulkApprovalState();
           const pending=el("ra-pending");
           if(!pending)return;
           window.ivWorkspacePresentation?.requested(null);
           pending.setAttribute("aria-busy","false");
           for (const button of pending.querySelectorAll(".ra-submit")) button.disabled=true;
-          const badge=el("ra-approve-all-count");
-          if(badge)badge.textContent="Unavailable";
-          if(!pending.querySelector(".ns-change"))pending.replaceChildren();
-          reviewNotice("Refresh failed. Changes may be out of date. Refresh before signing.");
+          if(!confirmedAt){
+            pending.replaceChildren();
+            for(const id of ["ra-enforcement","ra-key-state","ra-policy-state","ra-review-total"]){
+              if(el(id))el(id).textContent="Unavailable";
+            }
+          }
+          reviewNotice(confirmedAt ? "Refresh failed. Changes may be out of date. Refresh before signing."
+            : "Could not read the release key or changes. Refresh to try again.");
         }
         function renderPending(d,pend){
           const labels=new Map();
@@ -119,10 +159,12 @@
           };
           for(const a of d.agents||[]){
             const name=String(a.name||a.agent_id||"Unnamed app"),server=hosts.get(a.launcher_host_id)||"Server not reported";
-            add(a.payload_hash,{name,kind:"App change",server});
-            add(a.runtime_source_hash,{name,kind:"App runtime update",server,from:a.runtime_version,to:a.target_runtime_version});
+            add(a.payload_hash,{name,agent:a.agent_id,kind:"App change",server,host:a.launcher_host_id});
+            add(a.runtime_source_hash,{name,agent:a.agent_id,kind:"App runtime update",server,host:a.launcher_host_id,from:a.runtime_version,to:a.target_runtime_version});
           }
-          for(const h of d.launchers||[])add(h.runtime_source_hash,{name:String(h.name||h.launcher_host_id||"Unnamed server"),kind:"Server update",from:h.runtime_version,to:h.target_runtime_version});
+          for(const h of d.launchers||[])add(h.runtime_source_hash,{name:String(h.name||h.launcher_host_id||"Unnamed server"),kind:"Server update",host:h.launcher_host_id,from:h.runtime_version,to:h.target_runtime_version});
+          const sortKey=hash=>{const item=labels.get(hash)?.[0];return [item?.server||item?.name,item?.name,item?.kind].join(" ");};
+          approvalPending.sort((a,b)=>sortKey(a).localeCompare(sortKey(b),"en",{numeric:true}));
           window.ivWorkspacePresentation?.requested(approvalPending.map(hash=>labels.get(hash)?.[0]||{}));
           const previous=new Map([...pend.children].map(n=>[n.dataset.release,n]));
           const make=(tag,cls,label)=>{
@@ -135,8 +177,12 @@
             const items=labels.get(hh)||[], identity=JSON.stringify([items,synthetic,!!d.enrolled]);
             let card=previous.get(hh);
             if(!card||card.dataset.identity!==identity){
+              const wasOpen=!!card?.open;
               card=make("details","ns-change ns-item");
+              card.open=wasOpen;
               card.dataset.release=hh;
+              card.dataset.servers=JSON.stringify(items.map(item=>item.host));
+              card.addEventListener("toggle",()=>filterChanges());
               card.dataset.identity=identity;
               const first=items[0]||{name:"Unidentified change",kind:"Inspect before signing"};
               const title=first.name+(items.length>1?` + ${items.length-1} more`:"");
@@ -152,11 +198,12 @@
               heading.append(obj,state,target,make("span","ns-disclose","Review"));
               card.append(heading);
               const details=make("div","ns-reveal");
-              const lines=items.map(item=>[item.name,item.kind,item.server,item.to?"v"+item.to:null].filter(Boolean).join(" · "));
+              const lines=items.map(item=>[item.name,item.kind,item.server,item.to?"v"+item.to:null,
+                item.agent ? "Workload ID "+item.agent : item.host ? "Server ID "+item.host : null].filter(Boolean).join(" · "));
               card.dataset.search=(lines.join(" ")+" "+title+" "+hh).toLowerCase();
               const context=make("div","ns-affected");
               for(const line of lines)context.append(make("p","",line));
-              const help=make("p","",!items.length?"No app or server matched this release. Check its identity before proceeding.":synthetic?"This is a sample change. Signing is available in a connected workspace.":"Match these names and the release hash in Trust Console. Use the computer where you registered the release key.");
+              const help=make("p","",!items.length?"No app or server matched this release. Check its identity before proceeding.":synthetic?"This is a sample change. Signing is available in a connected workspace.":!d.enrolled?"Start with Connect a server. Register your release key in Trust Console, then match the names and release hash.":"Match these names and the release hash in Trust Console. Use the computer where you registered the release key.");
               const hash=make("code","ns-hash",hh);
               details.append(context,help,hash);
               if(!synthetic){
@@ -201,26 +248,49 @@
           for(const child of [...pend.children])if(!keep.has(child))child.remove();
           if(!approvalPending.length)pend.append(make("div","ns-empty","No changes are waiting for approval."));
           pend.setAttribute("aria-busy","false");
-          filterChanges();
+          filterChanges(false,true);
           window.lucide?.createIcons();
         }
         function refreshPending(){
           const pend=el("ra-pending"), request=++reviewSequence;
+          reviewRead?.abort();
           if(!window.ivWorkspace?.allowed("release.manage")||window.ivWorkspace.stale||window.ivDashboardAccess?.paused){
+            reviewUnavailable=window.ivWorkspace?.allowed("release.manage")?"Unavailable":"Owner access required";
+            approvalPending=[];confirmedAt=0;updateBulkApprovalState();
+            pend?.setAttribute("aria-busy","false");
             pend?.replaceChildren();reviewNotice("Release access is unavailable for this workspace.");
             return;
           }
+          const read=reviewRead=new AbortController();
           pend?.setAttribute("aria-busy","true");
-          return j("GET","/client/api/release-approval/pending").then(res=>{
+          return readReleaseReview(read).then(res=>{
             if(request!==reviewSequence||window.ivWorkspace?.stale||window.ivDashboardAccess?.paused)return;
             const d=res.data;
-            if(!res.ok||!Array.isArray(d?.pending)||!d.pending.every(h=>typeof h==="string"&&/^[0-9a-f]{64}$/i.test(h)))return pendingError();
+            // A partial refresh cannot replace the last confirmed review with
+            // an empty queue or turn a registered key into a setup prompt.
+            if(!res.ok || typeof d?.enrolled!=="boolean" || typeof d.required!=="boolean" ||
+               !Array.isArray(d.agents) || !d.agents.every(a=>typeof a?.agent_id==="string" && a.agent_id.trim()) ||
+               !Array.isArray(d.launchers) || !d.launchers.every(h=>typeof h?.launcher_host_id==="string" && h.launcher_host_id.trim()) ||
+               !Array.isArray(d.pending) || !d.pending.every(h=>typeof h==="string" && /^[0-9a-f]{64}$/i.test(h)))return pendingError();
             reviewNotice("");
-            setEnrollmentState(d);
             approvalPending=Array.from(new Set(d.pending.map(h=>h.toLowerCase())));
-            updateBulkApprovalState();
-            if(pend)renderPending(d,pend);
-          }).catch(()=>{if(request===reviewSequence)pendingError();});
+            reviewUnavailable="";
+            setEnrollmentState(d);
+            const current=currentSetupCommand() || setupReport;
+            if(current && (!current.phase || current.phase==="expired") && d.enrolled){
+              const host=d.launchers?.find(h=>h.launcher_host_id===current.hostId&&h.setup_completed_expiry===current.expires);
+              if(host)showSetupReport(current,"used",host.name);
+            }
+            if(pend){
+              const focused=pend.contains(document.activeElement);
+              renderPending(d,pend);
+              if(focused&&!pend.contains(document.activeElement))el("ra-find")?.focus({preventScroll:true});
+            }
+            confirmedAt=Date.now();
+            if(el("ra-last-confirmed"))el("ra-last-confirmed").textContent="Checked "+new Date(confirmedAt).toLocaleTimeString();
+            return refreshSetupReport();
+          }).catch(()=>{if(request===reviewSequence)pendingError();})
+            .finally(()=>{if(reviewRead===read)reviewRead=null;});
         }
         var ra = {
           refresh: refreshPending,
@@ -319,6 +389,7 @@
           setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
         }
         var setupCommand = null, setupRequest = null, setupEpoch = 0, setupExpiryTimer = 0;
+        let setupReport=null, checkingSetup=null;
         function setupHostId() {
           var selected = window.currentLauncherHostId || (typeof fleetSelectionState !== "undefined" ? fleetSelectionState.currentLauncherHostId : "");
           return String(typeof canonicalLauncherHostId === "function" ? canonicalLauncherHostId(selected) : selected || "").trim();
@@ -340,6 +411,13 @@
         function clearSetupCommand(message) {
           setupEpoch += 1;
           setupCommand = null;
+          setupReport = null;
+          const generate=el("trust-console-download");
+          if(generate){
+            delete generate.dataset.setupAction;
+            generate.classList.add("btn-primary");generate.classList.remove("btn-secondary");
+            if(!generate.disabled)generate.textContent="Get setup command";
+          }
           clearTimeout(setupExpiryTimer);
           setupExpiryTimer = 0;
           var command = el("trust-console-command"), copy = el("trust-console-copy"), status = el("trust-console-download-status");
@@ -347,11 +425,60 @@
           if (copy) { copy.disabled = true; copy.textContent = "Copy command"; }
           if (status && message) status.textContent = message;
         }
+        function showSetupReport(current,phase,name){
+          // Keep the target and window only. Consumed or expired command text
+          // must never survive while waiting for the first launcher report.
+          const report={hostId:current.hostId,workspaceId:current.workspaceId,issuedAt:current.issuedAt,
+            expires:current.expires,phase,name:name||current.name||"The selected server"};
+          const message=phase==="connected"?report.name+" is connected. Check workload health separately. Only reinstall if needed.":
+            phase==="used"?report.name+" used this command. Waiting for a fresh launcher report. Check app health after the server connects.":
+            phase==="unconfirmed"?report.name+" last reported a connection. Check Servers for a current report before reinstalling.":
+            "The download window has ended. If setup never ran, get a new command. Otherwise check the server report.";
+          clearSetupCommand(message);
+          setupReport=report;
+          const generate=el("trust-console-download");
+          if(generate && phase!=="expired"){
+            generate.dataset.setupAction=phase==="used"?"Get another setup command":"Get reinstall command";
+            generate.classList.remove("btn-primary");generate.classList.add("btn-secondary");
+            generate.textContent=generate.dataset.setupAction;
+          }
+        }
+        function observeSetupHost(host,initial=false){
+          if(!host || !setupAccessAllowed() || setupRequest || window.ivWorkspace?.context?.synthetic)return;
+          const selected=el("setup-target-server")?.value || setupHostId();
+          if(!host.host_id || host.host_id!==selected)return;
+          let current=currentSetupCommand() || setupReport;
+          if(!current && initial)current={hostId:selected,workspaceId:setupWorkspaceId(),issuedAt:0};
+          if(!current || current.hostId!==selected || current.workspaceId!==setupWorkspaceId() || current.reinstall)return;
+          if(host.status==="online" && Number.isFinite(host.last_sync) && host.last_sync>current.issuedAt){
+            if(current.phase!=="connected" || current.name!==host.name)showSetupReport(current,"connected",host.name);
+          }else if(current.phase==="connected")showSetupReport(current,"unconfirmed",host.name);
+        }
+        async function refreshSetupReport(){
+          const report=setupReport;
+          if(!report || report.phase==="expired" || checkingSetup || !el("view-trust-receipts")?.classList.contains("active") ||
+             !setupAccessAllowed() || !window.ivWorkspace?.allowed("workspace.read"))return;
+          // Compact status intentionally omits the host rows. Read just the
+          // selected server on the existing review cadence, never a second timer.
+          const query=new URLSearchParams({kinds:"hosts",scope_kind:"launcher",scope_id:report.hostId,limit:"1"});
+          checkingSetup=report;
+          try{
+            const response=await j("GET","/client/api/fleet/resources?"+query);
+            if(setupReport!==report)return;
+            const host=response.ok && response.data?.resources?.hosts?.items?.find(h=>h.host_id===report.hostId);
+            if(host)observeSetupHost(host);
+            else if(report.phase==="connected")showSetupReport(report,"unconfirmed");
+          }catch{
+            if(setupReport===report && report.phase==="connected")showSetupReport(report,"unconfirmed");
+          }finally{checkingSetup=null;}
+        }
         function currentSetupCommand() {
           if (!setupCommand) return null;
           if (!setupAccessAllowed() || setupCommand.hostId !== setupHostId()
               || setupCommand.workspaceId !== setupWorkspaceId() || performance.now() >= setupCommand.deadline) {
-            clearSetupCommand("Get a fresh command for your selected server.");
+              if(setupAccessAllowed() && setupCommand.hostId===setupHostId() && setupCommand.workspaceId===setupWorkspaceId())
+                showSetupReport(setupCommand,"expired");
+              else clearSetupCommand("Get a fresh command for your selected server.");
             return null;
           }
           return setupCommand;
@@ -360,6 +487,7 @@
           var hostId = setupHostId(), workspaceId = setupWorkspaceId();
           var problem = setupProblem();
           if (problem) throw new Error(problem);
+          const reinstall=setupReport?.hostId===hostId && ["connected","unconfirmed"].includes(setupReport.phase);
           clearSetupCommand();
           var epoch = setupEpoch;
           var button = el("trust-console-download"), status = el("trust-console-download-status");
@@ -378,19 +506,20 @@
                 || !Number.isFinite(ttl) || ttl <= 0 || ttl > 300
                 || !Number.isFinite(expires) || !Number.isFinite(serverNow) || serverNow <= 0
                 || !Number.isFinite(remaining) || remaining <= 0) throw new Error("Setup returned an incomplete or expired command. Try again.");
-            setupCommand = { command: data.command, hostId: hostId, workspaceId: workspaceId,
+            setupCommand = { command: data.command, hostId: hostId, workspaceId: workspaceId,expires,issuedAt:serverNow,reinstall,
               deadline: performance.now() + remaining };
             var command = el("trust-console-command"), copy = el("trust-console-copy");
             if (command) command.textContent = setupCommand.command;
             if (copy) copy.disabled = false;
-            setupExpiryTimer = setTimeout(function () { clearSetupCommand("Command expired. Get a fresh one, then paste it into your server's terminal."); }, remaining);
-            if (status) status.textContent = "Ready. Copy the command, paste it into your selected Linux server's terminal and press Enter. Expires in five minutes—not connected yet.";
+            setupExpiryTimer = setTimeout(function () { if(setupCommand && setupEpoch===epoch)showSetupReport(setupCommand,"expired"); }, remaining);
+            if (status) status.textContent = "Ready. Copy the command, paste it into your selected Linux server's terminal and press Enter. This one-use command expires in five minutes.";
           } finally {
             if (button) { button.disabled = false; button.textContent = "Get setup command"; }
           }
         }
         window.ivTrustConsole = {
           checksSetupTarget: true,
+          observeHost: observeSetupHost,
           clear: clearSetupCommand,
           command: function () {
             if (setupRequest) return setupRequest;
@@ -448,14 +577,42 @@
         ["infraveil:access-paused", "infraveil:workspace-stale", "infraveil:session-expired", "infraveil:launcher-selected", "pagehide"].forEach(function (name) {
           window.addEventListener(name, function () { clearSetupCommand("Get a fresh command when you return to this server."); });
         });
-        window.addEventListener("infraveil:status-receipt", function () { currentSetupCommand(); });
+        window.addEventListener("infraveil:status-receipt", function (event) {
+          const data=event.detail?.data;
+          if(!data||data.client_id!==setupWorkspaceId()||!setupAccessAllowed())return;
+          const host=data.launcher_hosts?.find(h=>h.host_id===setupHostId());
+          if(host)observeSetupHost(host);
+          else currentSetupCommand();
+        });
         window.ivApproval = ra;
+        function resetReleaseReview(){
+          reviewRead?.abort();
+          reviewRead=null;
+          reviewSequence++;confirmedAt=0;approvalPending=[];
+          serverFilter="";reviewUnavailable="Unavailable";updateBulkApprovalState();
+          el("ra-pending")?.replaceChildren();
+          el("ra-pending")?.setAttribute("aria-busy","false");
+          if(el("ra-review-total"))el("ra-review-total").textContent="Unavailable";
+          if(el("ra-find"))el("ra-find").value="";
+          if(el("ra-last-confirmed"))el("ra-last-confirmed").textContent="";
+          window.ivWorkspacePresentation?.requested(null);
+        }
+        for(const event of ["infraveil:preview-role-changing","infraveil:session-expired","infraveil:workspace-stale","infraveil:access-paused"])
+          window.addEventListener(event,resetReleaseReview);
+        window.addEventListener("infraveil:preview-role-changed",refreshPending);
         function boot() {
-          el("ra-find")?.addEventListener("input",filterChanges);
+          el("ra-find")?.addEventListener("input",()=>filterChanges(true));
+          window.addEventListener("iv:fleet-scope-change",()=>filterChanges(true));
           if (window.APP_STATE && APP_STATE.demo_mode) {
             ["ra-reg-approval", "ra-tok-approval", "ra-bulk-approval"].forEach(function (id) { var e = el(id); if (e) { e.style.display = "none"; e.value = ""; } });
           }
           setTimeout(function () { try { ra.refresh(); } catch (e) {} }, 1500);
+          setInterval(()=>{
+            if(document.hidden || !el("view-trust-receipts")?.classList.contains("active") ||
+                !window.ivWorkspace?.allowed("release.manage") || window.ivDashboardAccess?.paused ||
+                el("ra-pending")?.getAttribute("aria-busy")==="true" || Date.now()-confirmedAt<10000)return;
+            ra.refresh();
+          },15000);
         }
         if (document.readyState !== "loading") boot(); else document.addEventListener("DOMContentLoaded", boot);
       })();

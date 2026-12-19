@@ -2,6 +2,12 @@
 <header class="iv-page-head"><div><h2 id="starter-title">Starter API</h2><p>{% if app_config.workspace_context.synthetic %}Example routes for the starter application in this simulated workspace.{% else %}The starter Node application serves these routes after it starts on your evaluation server.{% endif %}</p></div></header>
 <div class="iv-pane"><h3>Starter routes</h3><dl class="starter-routes">
 {% for method,route,description in [('GET','/health','Check application liveness.'),('GET','/api/status','Read the running application identity.'),('GET','/api/data','Read sample event records.'),('GET','/api/products','Read the starter catalog.'),('GET','/api/users','Read example users.'),('POST','/api/orders','Submit a sample order.'),('POST','/api/auth/login','Try the sample sign-in response.'),('GET','/api/headers','Inspect the reported request metadata.'),('GET','/api/slow','Observe a delayed sample response.'),('GET','/api/demo-error','Observe a deliberate sample application error.')] %}
-<div data-starter-route="{{ method }} {{ route }}"><dt><code>{{ method }} {{ route }}</code></dt><dd>{{ description }}</dd></div>{% endfor %}</dl>
+<div data-starter-route="{{ method }} {{ route }}"><dt><code>{{ method }} {{ route }}</code></dt><dd>{{ description }}
+{% if method=='POST' %}
+<p>{% if route=='/api/orders' %}Use a dummy user ID. Without a product ID the starter returns HTTP 202 with status “review”.{% else %}Use a dummy name. Expect HTTP 200 and authenticated set to true. This sample does not start a session.{% endif %}</p>
+<pre><code>curl -i -H 'Content-Type: application/json' -d '{% if route=='/api/orders' %}{"user_id":"sample"}{% else %}{"username":"sample"}{% endif %}' http://127.0.0.1:<span data-example-port>&lt;port&gt;</span>{{ route }}</code></pre>
+{% if app_config.workspace_context.synthetic %}<small>Example only. Replace &lt;port&gt; with the starter gateway port on a connected server.</small>{% else %}
+<button type="button" class="iv-button" data-copy-example disabled>Copy POST example</button>{% endif %}
+{% endif %}</dd></div>{% endfor %}</dl>
 <div class="iv-actions"><button type="button" class="iv-button" onclick="switchView('network')">Gateway requests</button><button type="button" class="iv-button" onclick="switchView('app-logs')">Application output</button></div></div>
 <style>.starter-routes{margin:12px 0 18px}.starter-routes>div{display:grid;grid-template-columns:minmax(135px,220px) 1fr;gap:12px;padding:9px 0;border-bottom:1px solid var(--panel-border)}.starter-routes dd{color:var(--text-muted);overflow-wrap:anywhere}@media(max-width:500px){.starter-routes>div{grid-template-columns:1fr;gap:2px}}</style></section>

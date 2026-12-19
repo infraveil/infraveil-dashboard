@@ -3,12 +3,17 @@
 {% block intro %}{% endblock %}
 {% block content %}
 <section class="ns-intro" aria-label="Explore Infraveil">
-  <div class="ns-brand-star" aria-hidden="true">✦</div>
-  <p class="ns-product">Infraveil &nbsp; / &nbsp; Northstar</p>
+  <svg class="ns-brand-star" viewBox="0 0 32 32" width="48" height="48" aria-hidden="true" fill="currentColor">
+    <path fill-rule="evenodd" d="M16 0C18.3 12 19 13 31 16 19 19 18.3 20 16 32 13.7 20 13 19 1 16 13 13 13.7 12 16 0ZM16 10l-3 6 3 6 3-6Z"/>
+  </svg>
+  <p class="ns-product">Infraveil &nbsp; / &nbsp; North Star</p>
+  {% if request.args.get('recovery') == 'unavailable' %}
+    <p role="status">Your previous demo is unavailable. When a connected evaluation ends, its launcher is asked to stop the starter and agents. Check the test server to confirm they stopped. You can start another demo without signing in or <a href="/client/login">sign in to an existing account</a>.</p>
+  {% endif %}
   <div data-choice="start">
     <h1 tabindex="-1">Have a Linux server for testing?</h1>
-    <p>Bring the Starter API online on one server you control, or explore Northstar with sample data.</p>
-    <a class="ns-choice" href="/demo?tour=production"><strong>Yes, I have a test server</strong><span>Open the connected evaluation. You’ll review setup before anything runs.</span></a>
+    <p>Run the Starter API on your server or explore a sample workspace. Both include a Protected Workloads simulation.</p>
+    <a class="ns-choice" href="/demo?tour=production"><strong>Yes, I have a test server</strong><span>Use Linux with Python 3, venv and Node.js LTS. Review setup before anything runs. After eight hours, Infraveil asks the launcher to stop the demo apps and agents.</span></a>
     <button class="ns-choice" type="button" data-next="mode"><strong>Use a sample workspace</strong><span>Explore for one hour. No installation, invitations or payments.</span></button>
   </div>
   <div data-choice="mode" hidden>
@@ -19,10 +24,10 @@
   </div>
   {% for id,label in [('standard','Normal'),('teams','Teams')] %}
   <div data-choice="{{ id }}" hidden>
-    <h1 tabindex="-1">Include Protected Workloads?</h1>
-    <p>These exercises use simulated data. The protected option adds virtual machines and host review.</p>
-    <button type="button" class="ns-choice" data-demo-experience="{{ id }}"><strong>{{ label }} preview</strong><span>Start with servers, applications and their health.</span></button>
-    <button type="button" class="ns-choice" data-demo-experience="{{ id }}" data-demo-protected="true"><strong>{{ label }} + Protected Workloads</strong><span>Also explore isolation, network access and quarantine.</span></button>
+    <h1 tabindex="-1">Where would you like to start?</h1>
+    <p>Both paths include Protected Workloads. Practice quarantine, freeze and host approval with sample data.</p>
+    <button type="button" class="ns-choice" data-demo-experience="{{ id }}"><strong>{{ label }} preview</strong><span>{{ 'Open Team to compare roles and permissions.' if id == 'teams' else 'Start with servers, applications and their health.' }}</span></button>
+    <button type="button" class="ns-choice" data-demo-experience="{{ id }}" data-demo-protected="true"><strong>Start in Protected Workloads</strong><span>Explore isolation and network access in the {{ label }} preview.</span></button>
   </div>
   {% endfor %}
   <div class="ns-choice-nav"><button type="button" id="ns-entry-back" hidden>← Back</button><button type="button" id="ns-entry-skip">Skip to Normal preview</button></div>

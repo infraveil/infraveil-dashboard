@@ -17,7 +17,7 @@
   <section class="iv-rel-fleet" aria-label="Endpoint coverage">
     <div class="iv-pane-head"><div><h3>Endpoint coverage</h3><p id="reliability-active-note" class="iv-caption">Waiting for settings</p></div><span><strong id="reliability-total">—</strong> configured</span></div>
     <div class="iv-rel-distribution" id="reliability-distribution" aria-hidden="true"></div>
-    <div class="iv-rel-legend"><span><i class="iv-rel-dot" data-state="good"></i><strong id="reliability-passing">—</strong> passing</span><span><i class="iv-rel-dot" data-state="bad"></i><strong id="reliability-failing">—</strong> failing</span><span><i class="iv-rel-dot" data-state="unknown"></i><strong id="reliability-unknown">—</strong> unconfirmed</span></div>
+    <div class="iv-rel-legend"><span><i class="iv-rel-dot" data-state="good"></i><strong id="reliability-passing">—</strong> passing</span><span><i class="iv-rel-dot" data-state="bad"></i><strong id="reliability-failing">—</strong> failing</span><span><i class="iv-rel-dot" data-state="unknown"></i><strong id="reliability-unknown">—</strong> unconfirmed</span><span><i class="iv-rel-dot" data-state="paused"></i><strong id="reliability-paused">—</strong> unscheduled</span></div>
   </section>
 
   <div class="iv-rel-toolbar">
@@ -36,22 +36,24 @@
 
   <section id="reliability-editor" class="iv-rel-editor" aria-labelledby="reliability-form-title" hidden>
     <header class="iv-rel-editor-header"><div><div class="iv-rel-eyebrow">Monitor settings</div><h3 id="reliability-form-title">New monitor</h3><p id="reliability-edit-note">Define a read-only endpoint and what a good response looks like.</p></div><button type="button" id="reliability-cancel" class="btn-secondary iv-rel-action">Cancel</button></header>
+    <div id="reliability-draft-state" class="iv-rel-notice" role="status" hidden><span></span> <button type="button" class="btn-secondary iv-rel-action">Refresh</button></div>
     <form id="reliability-form">
       <fieldset class="iv-rel-fieldset">
         <legend>Endpoint</legend>
         <div class="iv-rel-fields">
           <label for="reliability-name">Monitor name<input id="reliability-name" class="ink-input" name="name" maxlength="80" required autocomplete="off" placeholder="Production API"></label>
-          <label for="reliability-url">Health URL<input id="reliability-url" class="ink-input" name="url" type="url" maxlength="1000" required aria-describedby="reliability-url-help" placeholder="https://api.example.com/health"></label>
+          <label for="reliability-url">Health URL<input id="reliability-url" class="ink-input" name="url" type="url" maxlength="1000" required aria-describedby="reliability-url-help reliability-url-error" placeholder="https://api.example.com/health"></label>
         </div>
+        <p id="reliability-url-error" class="iv-rel-notice" data-tone="error" role="alert" hidden></p>
         <p id="reliability-url-help" class="iv-rel-caption">Public HTTPS on port 443. No credentials, query parameters or redirects. Response bodies are not stored.</p>
       </fieldset>
       <fieldset class="iv-rel-fieldset">
         <legend>Check conditions</legend>
         <div class="iv-rel-fields iv-rel-fields-four">
           <label for="reliability-interval">Check every<select id="reliability-interval" class="ink-input" name="interval"><option value="60">1 minute</option><option value="300" selected>5 minutes</option><option value="900">15 minutes</option></select></label>
-          <label for="reliability-status">Expected HTTP status<input id="reliability-status" class="ink-input" name="status" type="number" min="200" max="299" value="200" required></label>
-          <label for="reliability-latency">Header latency limit (ms)<input id="reliability-latency" class="ink-input" name="latency" type="number" min="100" max="7500" value="2000" required></label>
-          <label for="reliability-target">Good-check target (%)<input id="reliability-target" class="ink-input" name="target" type="number" min="90" max="99.99" step="0.0001" value="99.9" required></label>
+          <label for="reliability-status">Expected HTTP status (200–299)<input id="reliability-status" class="ink-input" name="status" type="number" min="200" max="299" value="200" required></label>
+          <label for="reliability-latency">Header latency (100–7,500 ms)<input id="reliability-latency" class="ink-input" name="latency" type="number" min="100" max="7500" value="2000" required></label>
+          <label for="reliability-target">Good checks (90–99.99%)<input id="reliability-target" class="ink-input" name="target" type="number" min="90" max="99.99" step="0.0001" value="99.9" required></label>
         </div>
       </fieldset>
       <fieldset class="iv-rel-fieldset iv-rel-activation">

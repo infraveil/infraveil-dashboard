@@ -669,6 +669,9 @@
             window.ivCloseDashboardSearch?.();
           },
           readCurrentTab: () => currentTab,
+          readTargetId: () => typeof currentAgentId !== "undefined" ? String(currentAgentId || "") : "",
+          readTarget: () => typeof currentAgentId !== "undefined" && currentAgentId
+            ? agentNames[currentAgentId] || String(currentAgentId) : "Selected workload",
           isDemo: () => APP_STATE.demo_mode,
           syncCurrentEditorFile,
           switchEditorTab,
@@ -749,6 +752,13 @@
           const e = document.getElementById("runtime-config-panel");
           e && e.classList.remove("active");
           initRuntimeContractEditor();
+          if (document.body?.classList?.contains("iv-signed")) {
+            const field = document.getElementById("source-code-editor");
+            field?.focus({preventScroll:true});
+            document.getElementById("contract-wiring-return")?.scrollIntoView({block:"nearest",behavior:"instant"});
+            if (field && field.getBoundingClientRect().top > window.innerHeight - 100)
+              field.scrollIntoView({block:"start",behavior:"instant"});
+          }
         }
         function showRuntimeConfigPanel() {
           // Selecting the manifest updates its contents without switching presentation.
@@ -913,7 +923,9 @@
           if (!t || "Loading runtime contract from server..." === t)
             return void (e.innerHTML =
               '<span style="color: var(--text-subtle)">Start typing to compute...</span>');
-          const n = await sha256hex(t);
+          const source = contractSourceText(t);
+          const n = await sha256hex(source);
+          if (source !== contractSourceText(getEditorValue())) return;
           e.innerHTML = `<span style="color:#93c5fd;font-weight:600">${n.substring(0, 8)}</span>${n.substring(8)}`;
         }
         function copyEditorHash() {

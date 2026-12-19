@@ -196,6 +196,8 @@
     ivFleetViewportUserAdjusted = false;
     ivBuildFleetNodes();
     const padding = 38;
+    const legend = stage.querySelector?.(".iv-fleet-canvas-key")?.offsetHeight || 0;
+    const usableHeight = stage.clientHeight - legend - 16;
     // Fit observed cards, not the artificial minimum world or an empty hidden tab.
     const nodes = ivFleetCanvas.nodes;
     const anchor = ivFleetCanvas.level !== "fleet" ? { left: ivFleetCanvas.worldWidth / 2 - 110, top: 34, right: ivFleetCanvas.worldWidth / 2 + 110, bottom: 104 } : { left: Infinity, top: Infinity, right: 0, bottom: 0 };
@@ -205,9 +207,9 @@
     const height = nodes.length ? bounds.bottom - top : ivFleetCanvas.worldHeight;
     ivFleetCanvas.scale = Math.max(.00001, Math.min(1.25,
       (stage.clientWidth - padding * 2) / Math.max(1, width),
-      (stage.clientHeight - padding * 2) / Math.max(1, height)));
+      (usableHeight - padding * 2) / Math.max(1, height)));
     ivFleetCanvas.offsetX = (stage.clientWidth - width * ivFleetCanvas.scale) / 2 - left * ivFleetCanvas.scale;
-    ivFleetCanvas.offsetY = (stage.clientHeight - height * ivFleetCanvas.scale) / 2 - top * ivFleetCanvas.scale;
+    ivFleetCanvas.offsetY = (usableHeight - height * ivFleetCanvas.scale) / 2 - top * ivFleetCanvas.scale;
     ivFleetViewportUserAdjusted = false;
     if (ivFleetCanvas.nodes.length) ivFleetViewportInitialized = true;
     ivDrawFleet();
@@ -236,12 +238,23 @@
     const selected = ivFleetSelection.kind === "launcher"
       ? data.launchers.filter((item) => ivFleetSelection.ids.has(item.id))
       : data.agents.filter((item) => ivFleetSelection.ids.has(item.id));
-    const action = (name, icon, handler, options = {}) => `<button type="button" onclick="${handler}" ${options.primary ? 'data-primary="true"' : ""} ${options.danger ? 'data-danger="true"' : ""}><i data-lucide="${icon === "terminal" ? "clipboard-copy" : icon}"></i>${ports.text.escape(name)}</button>`;
-    if (!selected.length) {
-      applyInspector(`<div class="iv-fleet-inspector-head"><span>Telemetry scope</span><strong>${ports.text.escape(ivFleetScope.label)}</strong><small>${ivFleetScope.kind === "fleet" ? "Operational pages are showing the entire fleet." : "Operational views follow this scope. Clear it to see the entire fleet."}</small></div><dl class="iv-fleet-detail-grid">${row("Launchers", Number(summary.hosts || data.launchers.length).toLocaleString())}${row("Workloads", Number(summary.services || data.agents.length).toLocaleString())}${row("Capacity", Number(facets.capacity || 0).toLocaleString())}${row("Needs attention", Number(summary.unhealthy_entities || 0).toLocaleString())}</dl><div class="iv-fleet-inspector-note">Click a launcher to open its rollout. Ctrl-click selects multiple peers. Right-click opens commands. Drag nodes to reorder them.</div>${ivFleetScope.kind === "fleet" ? "" : `<div class="iv-fleet-inspector-actions">${action("Clear scope", "scan", "ivClearFleetScope()", { primary: true })}</div>`}`);
+    const heading = (kind,nav) => {
+      const active = ivFleetScope.kind===ivFleetSelection.kind && ivFleetScope.id===nav.id;
+      return ports.text.escape((active ? kind : "Inspecting "+kind.toLowerCase())+" · Viewing "+ivFleetScope.label);
+    };
+    const permitted = handler => {
+      const capability = handler.includes("Install") ? "release.manage" : handler.includes("Contract") ? "source.read" :
+        handler.includes("RunSelection") ? (ivFleetSelection.kind==="launcher"?"fleet.manage":"workloads.control") : "workspace.read";
+      return !window.ivWorkspace || window.ivWorkspace.allowed(capability);
+    };
+    const action = (name, icon, handler, options = {}) => !permitted(handler) ? "" : `<button type="button" onclick="${handler}" ${options.primary ? 'data-primary="true"' : ""} ${options.danger ? 'data-danger="true"' : ""}><i data-lucide="${icon === "terminal" ? "clipboard-copy" : icon}"></i>${ports.text.escape(name)}</button>`;
+    if (!selected.length && ["agent","launcher"].includes(ivFleetScope.kind)) {
+      applyInspector(`<div class="iv-fleet-inspector-head"><span>Current scope</span><strong>${ports.text.escape(ivFleetScope.label)}</strong><small>This target is missing from the current map. Check its inventory for the latest assignment.</small></div><div class="iv-fleet-inspector-actions">${action("Clear scope", "scan", "ivClearFleetScope()", {primary:true})}</div>`);
+    } else if (!selected.length) {
+      applyInspector(`<div class="iv-fleet-inspector-head"><span>Telemetry scope</span><strong>${ports.text.escape(ivFleetScope.label)}</strong><small>${ivFleetScope.kind === "fleet" ? "Operational pages are showing the entire fleet." : "Operational views follow this scope. Clear it to see the entire fleet."}</small></div><dl class="iv-fleet-detail-grid">${row("Launchers", Number(summary.hosts || data.launchers.length).toLocaleString())}${row("Workloads", Number(summary.services || data.agents.length).toLocaleString())}${row("Capacity", Number(facets.capacity || 0).toLocaleString())}${row("Needs attention", Number(summary.unhealthy_entities || 0).toLocaleString())}</dl><div class="iv-fleet-inspector-note">Open a server to see its workloads. Use Inventory to check multiple items and Placement to change startup order, including on a phone.</div>${ivFleetScope.kind === "fleet" ? "" : `<div class="iv-fleet-inspector-actions">${action("Clear scope", "scan", "ivClearFleetScope()", { primary: true })}</div>`}`);
     } else if (selected.length > 1) {
       const label = ivFleetSelection.kind === "launcher" ? "Launchers" : "Workloads";
-      applyInspector(`<div class="iv-fleet-inspector-head"><span>Action selection</span><strong>${selected.length.toLocaleString()} ${label}</strong><small>Commands use the same protected API and generate one receipt per target.</small></div><dl class="iv-fleet-detail-grid">${row("Selected", selected.length.toLocaleString())}${row("Online", selected.filter((item) => item.status === "online").length.toLocaleString())}${row("Offline", selected.filter((item) => item.status !== "online").length.toLocaleString())}${row("Kind", label)}</dl><div class="iv-fleet-inspector-actions">${ivFleetSelection.kind === "launcher" ? [action("Restart", "rotate-cw", "ivFleetRunSelection('restart')", { primary: true }), action("Restart APIs", "server-cog", "ivFleetRunSelection('restart-agents')"), action("Diagnose", "gauge", "ivFleetRunSelection('capacity-diagnostic')"), action("Stop APIs", "server-off", "ivFleetRunSelection('stop-agents')", { danger: true })].join("") : [action("Restart", "rotate-cw", "ivFleetRunSelection('restart')", { primary: true }), action("Stop", "square", "ivFleetRunSelection('stop')", { danger: true })].join("")}</div><div class="iv-fleet-selection-note">Click an empty grid cell to clear the selection and return to the entire fleet.</div>`);
+      applyInspector(`<div class="iv-fleet-inspector-head"><span>Action selection</span><strong>${selected.length.toLocaleString()} ${label}</strong><small>Viewing ${ports.text.escape(ivFleetScope.label)}. Commands affect the checked targets.</small></div><dl class="iv-fleet-detail-grid">${row("Selected", selected.length.toLocaleString())}${row("Online", selected.filter((item) => item.status === "online").length.toLocaleString())}${row("Offline", selected.filter((item) => item.status !== "online").length.toLocaleString())}${row("Kind", label)}</dl><div class="iv-fleet-inspector-actions">${ivFleetSelection.kind === "launcher" ? [action("Restart", "rotate-cw", "ivFleetRunSelection('restart')", { primary: true }), action("Restart APIs", "server-cog", "ivFleetRunSelection('restart-agents')"), action("Diagnose", "gauge", "ivFleetRunSelection('capacity-diagnostic')"), action("Stop APIs", "server-off", "ivFleetRunSelection('stop-agents')", { danger: true })].join("") : [action("Restart", "rotate-cw", "ivFleetRunSelection('restart')", { primary: true }), action("Stop", "square", "ivFleetRunSelection('stop')", { danger: true })].join("")}</div><div class="iv-fleet-selection-note">Click an empty grid cell to clear the selection and return to the entire fleet.</div>`);
     } else if (ivFleetSelection.kind === "launcher") {
       const nav = selected[0] || {};
       const host = catalog.hosts.find((item) => String(item.host_id) === nav.id) || nav;
@@ -253,14 +266,14 @@
       const selectedBackup = data.launchers.find((item) => item.id === selectedBackupId);
       const backupOptions = backupCandidates.map((item) => `<option value="${ports.text.escape(item.id)}" ${item.id === selectedBackupId ? "selected" : ""}>${ports.text.escape(item.label || item.id)}</option>`).join("");
       const backupControl = `<div class="iv-fleet-backup-control"><label for="iv-fleet-backup-select"><span>Backup candidate (reference)</span><select id="iv-fleet-backup-select" onchange="ivFleetSetBackupServer(this.value)" ${backupCandidates.length ? "" : "disabled"}><option value="">${backupCandidates.length ? "No candidate selected" : "Add another launcher first"}</option>${backupOptions}</select></label><p>${backupCandidates.length ? "Records a candidate for operator planning only. It does not move workloads automatically; check the source and target before explicit placement." : "A candidate must be a different launcher. Automatic cross-server recovery is unavailable."}</p></div>`;
-      applyInspector(`<div class="iv-fleet-inspector-head"><span>Launcher · telemetry applied</span><strong>${ports.text.escape(nav.label || nav.id)}</strong><small>${ports.text.escape(nav.id)}</small></div><dl class="iv-fleet-detail-grid">${row("Status", host.status)}${row("Region", host.region)}${row("Rollout", `#${nav.order || host.rollout_order || 1}`)}${row("Delay", `${nav.delay_seconds || host.rollout_delay_seconds || 0}s`)}${row("Workloads", nav.agent_count || (host.assigned_agent_ids || []).length || 0)}${row("Capacity", host.max_apis || nav.capacity || 0)}${row("Backup", selectedBackup?.label || "Not selected")}${row("Draining", host.draining ? "Yes" : "No")}</dl>${backupControl}<div class="iv-fleet-inspector-actions">${action("Install command", "terminal", "ivFleetOpenSelectedInstall()", { primary: true })}${action("Restart", "rotate-cw", "ivFleetRunSelection('restart')")}${action("Diagnose", "gauge", "ivFleetRunSelection('capacity-diagnostic')")}</div>${applied({ labels: host.labels || [], failover_host_id: host.failover_host_id || null, runtime_status: host.runtime_status || {}, current_command_receipt: host.current_command_receipt || null })}`);
+      applyInspector(`<div class="iv-fleet-inspector-head"><span>${heading("Server",nav)}</span><strong>${ports.text.escape(nav.label || nav.id)}</strong><small>${ports.text.escape(nav.id)}</small></div><dl class="iv-fleet-detail-grid">${row("Status", host.status)}${row("Region", host.region)}${row("Rollout", `#${nav.order || host.rollout_order || 1}`)}${row("Delay", `${nav.delay_seconds || host.rollout_delay_seconds || 0}s`)}${row("Workloads", nav.agent_count || (host.assigned_agent_ids || []).length || 0)}${row("Placement limit", host.max_apis || nav.capacity || 0)}${row("Backup", selectedBackup?.label || "Not selected")}${row("Draining", host.draining ? "Yes" : "No")}</dl>${!window.ivWorkspace || window.ivWorkspace.allowed("fleet.manage") ? backupControl : ""}<div class="iv-fleet-inspector-actions">${action("Install command", "terminal", "ivFleetOpenSelectedInstall()", { primary: true })}${action("Restart", "rotate-cw", "ivFleetRunSelection('restart')")}${action("Diagnose", "gauge", "ivFleetRunSelection('capacity-diagnostic')")}</div>${applied({ labels: host.labels || [], failover_host_id: host.failover_host_id || null, runtime_status: host.runtime_status || {}, current_command_receipt: host.current_command_receipt || null })}`);
     } else {
       const nav = selected[0] || {};
       const agent = catalog.agents.find((item) => String(item.service_id || item.agent_id) === nav.id) || nav;
       const host = catalog.hosts.find((item) => String(item.host_id) === String(nav.host_id || agent.launcher_host_id))
         || data.launchers.find((item) => item.id === nav.host_id);
       const evidence = ports.evidence.optional(agent, host);
-      applyInspector(`<div class="iv-fleet-inspector-head"><span>Workload · telemetry applied</span><strong>${ports.text.escape(nav.label || nav.id)}</strong><small>${ports.text.escape(nav.id)}</small></div><dl class="iv-fleet-detail-grid">${row("Agent connection", agent.status)}${row("App state", evidence?.label || "Health not reported")}${row("Runtime", agent.runtime_profile || nav.runtime)}${row("Rollout", `#${nav.order || 1}`)}${row("Delay", `${nav.delay_seconds || 0}s`)}${row("Launcher", nav.host_id || agent.launcher_host_id)}${row("Contract", agent.payload_hash || nav.payload_hash || "Not attached")}${row("Heartbeat", agent.last_heartbeat || nav.last_heartbeat || "Not reported")}${row("CPU / memory", [agent.metrics?.cpu, agent.metrics?.memory].map(value => typeof value === "number" && Number.isFinite(value) ? value + "%" : "No sample").join(" / "))}</dl><div class="iv-fleet-inspector-note">${ports.text.escape(evidence?.explanation || "Agent connection and app health are separate.")}<br>${ports.text.escape(evidence?.ageText || "Report ages unavailable")}</div><div class="iv-fleet-inspector-actions">${action("Runtime contract", "file-search", "ivFleetOpenSelectedContract()", { primary: true })}${action("Restart", "rotate-cw", "ivFleetRunSelection('restart')")}${action("Runtime logs", "terminal", "ivFleetOpenSelectedLogs()")}</div>${applied({ metrics: agent.metrics || {}, runtime: agent.runtime || {}, payload_hash: agent.payload_hash || nav.payload_hash || "" })}`);
+      applyInspector(`<div class="iv-fleet-inspector-head"><span>${heading("Workload",nav)}</span><strong>${ports.text.escape(nav.label || nav.id)}</strong><small>${ports.text.escape(nav.id)}</small></div><dl class="iv-fleet-detail-grid">${row("Agent connection", agent.status)}${row("App state", evidence?.label || "Health not reported")}${row("Runtime", agent.runtime_profile || nav.runtime)}${row("Rollout", `#${nav.order || 1}`)}${row("Delay", `${nav.delay_seconds || 0}s`)}${row("Server", host?.name || host?.label || "Name unavailable")}${row("Contract", agent.payload_hash || nav.payload_hash || "Not attached")}${row("Heartbeat", agent.last_heartbeat || nav.last_heartbeat || "Not reported")}${row("Host CPU / memory", ![agent.metrics?.cpu,agent.metrics?.memory].some(Number.isFinite) ? "No samples" : [agent.metrics?.cpu, agent.metrics?.memory].map(value => typeof value === "number" && Number.isFinite(value) ? value + "%" : "No sample").join(" / "))}</dl><div class="iv-fleet-inspector-note">${ports.text.escape(evidence?.explanation || "Agent connection and app health are separate.")}<br>${ports.text.escape(evidence?.ageText || "Report ages unavailable")}</div><div class="iv-fleet-inspector-actions">${action("Runtime contract", "file-search", "ivFleetOpenSelectedContract()", { primary: true })}${action("Restart", "rotate-cw", "ivFleetRunSelection('restart')")}${action("Runtime logs", "terminal", "ivFleetOpenSelectedLogs()")}</div>${applied({ metrics: agent.metrics || {}, runtime: agent.runtime || {}, payload_hash: agent.payload_hash || nav.payload_hash || "" })}`);
     }
     ports.icons.refresh();
   }
@@ -300,7 +313,7 @@
     const data = ivFleetData(), selected = [...ivFleetSelection.ids];
     const hostIds = ivFleetSelection.kind === "launcher" ? selected : [...new Set(data.agents.filter(item => ivFleetSelection.ids.has(item.id)).map(item => item.host_id))];
     const ids = ivFleetSelection.kind === "launcher" ? data.agents.filter(item => ivFleetSelection.ids.has(item.host_id)).map(item => item.id) : selected;
-    ivSetFleetScope({ kind: "selection", ids, hostIds, selectionType: ivFleetSelection.kind, label: selected.length ? `${selected.length} selected ${ivFleetSelection.kind === "launcher" ? "servers" : "workloads"}` : "No workloads selected" });
+    ivSetFleetScope({ kind: "selection", ids, hostIds, selectionType: ivFleetSelection.kind, label: selected.length ? `${selected.length} selected ${ivFleetSelection.kind === "launcher" ? "server" : "workload"}${selected.length===1?"":"s"}` : "No workloads selected" });
   }
 
   function ivUpdateCheckedSelection() {
@@ -314,7 +327,8 @@
       ivFleetSelection.kind = "";
       ivSetFleetScope({ kind: "fleet", label: "Entire fleet" });
     } else {
-      ivApplyCheckedScope();
+      // Checking a row changes the next command, not the applied viewing filter.
+      ivRenderFleetInspector(); ivDrawFleet();
     }
   }
 
@@ -537,6 +551,7 @@
   function ivCloseFleetMenu(restoreFocus = false) {
     const menu = ports.dom.document().getElementById("iv-fleet-context-menu");
     if (menu) menu.hidden = true;
+    menuTargets?.source?.setAttribute?.("aria-expanded","false");
     if (restoreFocus && menuTargets?.source?.isConnected) menuTargets.source.focus({ preventScroll: true });
     menuTargets = null;
   }
@@ -557,13 +572,28 @@
     const ids = namedRow ? [node.id] : [...ivFleetSelection.ids];
     menuTargets = { kind: node.kind, ids, namedRow, label: node.label, source: event?.currentTarget };
     const many = ids.length > 1;
-    const item = (label, icon, action, danger = false) => `<button type="button" onclick="ivFleetInvokeAction('${action}')" ${danger ? 'data-danger="true"' : ""}><i data-lucide="${icon === "terminal" ? "clipboard-copy" : icon}"></i>${ports.text.escape(label)}</button>`;
+    const allowed = action => {
+      const capability = ({install:"release.manage",contract:"source.read",logs:"workspace.read"})[action] ||
+        (node.kind === "launcher" ? "fleet.manage" : "workloads.control");
+      return !window.ivWorkspace || window.ivWorkspace.allowed(capability);
+    };
+    const item = (label, icon, action, danger = false) => !allowed(action) ? "" : `<button type="button" onclick="ivFleetInvokeAction('${action}')" ${danger ? 'data-danger="true"' : ""}><i data-lucide="${icon === "terminal" ? "clipboard-copy" : icon}"></i>${ports.text.escape(label)}</button>`;
     menu.innerHTML = `<div class="iv-fleet-context-menu-label">${many ? `${ivFleetSelection.ids.size} selected` : ports.text.escape(node.label)}</div>${node.kind === "launcher" ? [!many ? item("Choose backup server", "shield-check", "backup") : "", !many ? item("Deployment command", "terminal", "install") : "", item("Restart launcher", "rotate-cw", "restart"), item("Restart workloads", "server-cog", "restart-agents"), item("Capacity diagnostic", "gauge", "capacity-diagnostic"), item("Stop workloads", "server-off", "stop-agents", true)].join("") : [!many ? item("Runtime contract", "file-search", "contract") : "", !many ? item("Open app logs", "scroll-text", "logs") : "", item("Restart workload", "rotate-cw", "restart"), item("Stop workload", "square", "stop", true)].join("")}`;
     menu.hidden = false;
-    const width = 216, height = menu.offsetHeight || 220;
-    menu.style.left = `${Math.min(ports.viewport.width() - width - 8, Math.max(8, event?.clientX || 8))}px`;
-    menu.style.top = `${Math.min(ports.viewport.height() - height - 8, Math.max(8, event?.clientY || 8))}px`;
+    const source = menuTargets.source;
+    if (namedRow) source?.setAttribute?.("aria-expanded","true");
+    menu.onkeydown = key => {
+      if (key.key === "Escape") { key.preventDefault(); key.stopPropagation(); ivCloseFleetMenu(true); }
+    };
+    menu.onfocusout = key => { if (key.relatedTarget && !menu.contains(key.relatedTarget)) ivCloseFleetMenu(); };
     ports.icons.refresh();
+    const box = namedRow && source?.getBoundingClientRect?.();
+    const width = menu.offsetWidth || 216, height = menu.offsetHeight || 220;
+    const left = box ? box.right - width : event?.clientX || 12;
+    const top = box ? (box.bottom + height + 20 <= ports.viewport.height() ? box.bottom + 8 : box.top - height - 8) : event?.clientY || 12;
+    menu.style.left = `${Math.max(12,Math.min(ports.viewport.width() - width - 12, left))}px`;
+    menu.style.top = `${Math.max(12,Math.min(ports.viewport.height() - height - 12, top))}px`;
+    menu.querySelector?.("button:not([hidden]):enabled")?.focus({preventScroll:true});
   }
 
   const ivFleetInvokeAction = (action) => {
@@ -604,6 +634,7 @@
   };
 
   const openLauncherInstallDialog = (hostId) => {
+    if (ports.dom.document()?.body?.classList?.contains("iv-signed") && typeof window.ivNorthStar?.connectServer === "function") return window.ivNorthStar.connectServer(hostId);
     // Every server entry point uses the same curl setup flow, including its
     // first connection. Enrollment is performed there, not a prerequisite to it.
     // Select first so a fresh workspace never generates the default host's
@@ -640,12 +671,31 @@
     ivFleetBound = true;
     back?.addEventListener("click", ivFleetBack);
     fit?.addEventListener("click", ivFitFleet);
+    for (const [id,factor] of [["iv-fleet-zoom-in",1.25],["iv-fleet-zoom-out",0.8]]) {
+      ports.dom.document().getElementById(id)?.addEventListener("click",()=>{
+        const previous=ivFleetCanvas.scale;
+        ivFleetCanvas.scale=Math.max(.00001,Math.min(2.2,previous*factor));
+        const ratio=ivFleetCanvas.scale/previous;
+        const focus=ivFleetSelection.ids.size===1 && ivFleetCanvas.nodes.find(node=>
+          node.kind===ivFleetSelection.kind && ivFleetSelection.ids.has(node.id));
+        if (factor>1 && focus) {
+          const legend=stage.querySelector?.(".iv-fleet-canvas-key")?.offsetHeight || 0;
+          ivFleetCanvas.offsetX=stage.clientWidth/2-(focus.x+focus.width/2)*ivFleetCanvas.scale;
+          ivFleetCanvas.offsetY=(stage.clientHeight-legend)/2-(focus.y+focus.height/2)*ivFleetCanvas.scale;
+        } else {
+          ivFleetCanvas.offsetX=stage.clientWidth/2-(stage.clientWidth/2-ivFleetCanvas.offsetX)*ratio;
+          ivFleetCanvas.offsetY=stage.clientHeight/2-(stage.clientHeight/2-ivFleetCanvas.offsetY)*ratio;
+        }
+        ivFleetViewportUserAdjusted=true;
+        ivDrawFleet();
+      });
+    }
     search?.addEventListener("input", () => {
       ivFleetCanvas.search = search.value.trim().toLowerCase();
       const match = ivFleetCanvas.nodes.find((node) => `${node.label} ${node.id}`.toLowerCase().includes(ivFleetCanvas.search));
       ivFleetCanvas.hovered = match || null;
       if (match && ivFleetCanvas.search) {
-        ivFleetViewportUserAdjusted = true;
+        // Search is a temporary focus, not a manual zoom preference.
         ivFleetCanvas.offsetX = stage.clientWidth / 2 - (match.x + match.width / 2) * ivFleetCanvas.scale;
         ivFleetCanvas.offsetY = stage.clientHeight / 2 - (match.y + match.height / 2) * ivFleetCanvas.scale;
       }
@@ -777,11 +827,23 @@
     ivFleetPayload = intelligence;
     ports.status.publishTopology(intelligence);
     const data = ivFleetData();
-    if (ivFleetScope.kind === "launcher" && !data.launchers.some((item) => item.id === ivFleetScope.id)) ivFleetScope = ivNormalizeFleetScope(null);
-    if (ivFleetScope.kind === "agent" && !data.agents.some((item) => item.id === ivFleetScope.id)) ivFleetScope = ivNormalizeFleetScope(null);
+    // A compact or older topology can omit a newly registered target. Losing
+    // graph detail must never silently broaden an inventory or command scope.
+    if (menuTargets && !menuTargets.namedRow) {
+      const nodes = menuTargets.kind === "launcher" ? data.launchers : data.agents;
+      if (menuTargets.ids.some(id => !nodes.some(node => node.id === id))) ivCloseFleetMenu();
+    }
     if (ivFleetSelection.kind === "launcher") ivFleetSelection.ids = new Set([...ivFleetSelection.ids].filter((id) => data.launchers.some((item) => item.id === id)));
     if (ivFleetSelection.kind === "agent") ivFleetSelection.ids = new Set([...ivFleetSelection.ids].filter((id) => data.agents.some((item) => item.id === id)));
-    if (!ivFleetSelection.ids.size) ivFleetSelection.kind = "";
+    if (!ivFleetSelection.ids.size) {
+      ivFleetSelection.kind = "";
+      if (!explicitBatch && ["agent","launcher"].includes(ivFleetScope.kind)) {
+        const nodes = ivFleetScope.kind === "launcher" ? data.launchers : data.agents;
+        if (nodes.some(node => node.id === ivFleetScope.id)) {
+          ivFleetSelection = {kind:ivFleetScope.kind, ids:new Set([ivFleetScope.id])};
+        }
+      }
+    }
     ivBindFleetNavigator();
     ivSetFleetScope(ivFleetScope, { silent: true });
     ivBuildFleetNodes();
@@ -856,7 +918,7 @@
     {
       const recovery = document.createElement("details");
       const heading = document.createElement("summary");
-      heading.textContent = "A previous attempt says “No module named pip”";
+      heading.textContent = "Troubleshooting the December 5 installer only · “No module named pip”";
       const instructions = document.createElement("p");
       instructions.textContent = "If the December 5 installer stopped before enrollment, install python3-venv first. Run this as your normal user in the same directory as the failed setup, then get a fresh command.";
       const pre = document.createElement("pre"), code = document.createElement("code");
@@ -881,7 +943,7 @@
     const issuedCommand = document.getElementById("trust-console-command");
     if (issuedCommand) {
       const labelCommand = () => {
-        if (!generate.disabled) generate.textContent = issuedCommand.textContent ? "Get a fresh setup command" : "Get setup command";
+        if (!generate.disabled) generate.textContent = issuedCommand.textContent ? "Get a fresh setup command" : generate.dataset.setupAction || "Get setup command";
       };
       new MutationObserver(labelCommand).observe(issuedCommand, {childList:true});
       new MutationObserver(labelCommand).observe(generate, {attributes:true, attributeFilter:["disabled"]});
@@ -920,7 +982,7 @@
     function scopeTarget() {
       const scope = window.getFleetScope?.();
       if (scope?.kind === "launcher") return String(scope.id || "");
-      if (scope?.kind === "selection" && scope.selectionType === "launcher" && scope.ids?.length === 1) return String(scope.ids[0]);
+      if (scope?.kind === "selection" && scope.selectionType === "launcher" && scope.hostIds?.length === 1) return String(scope.hostIds[0]);
       if (!scope && typeof fleetSelectionState !== "undefined") return String(fleetSelectionState.launcherUserPinnedHostId || "");
       return "";
     }
@@ -947,7 +1009,7 @@
       next.textContent = action?.[1] || "";
       next.onclick = action?.[2] || null;
       if (blocked) status.textContent = reason[0];
-      else if (!document.getElementById("trust-console-command")?.textContent && (!generate.disabled || targetChanged)) {
+      else if (!generate.dataset.setupAction && !document.getElementById("trust-console-command")?.textContent && (!generate.disabled || targetChanged)) {
         status.textContent = "Get the command for " + hosts.get(chosen).name + ", then paste it into that server’s Linux terminal. Each command allows one download and expires in five minutes.";
       }
     }
@@ -968,19 +1030,23 @@
     function addHosts(items) {
       for (const host of items) {
         if (typeof host.host_id !== "string" || !host.host_id) continue;
-        hosts.set(host.host_id, {name:String(host.name || host.host_id), revoked:host.revoked, locked:host.locked});
+        hosts.set(host.host_id, {host_id:host.host_id,name:String(host.name || host.host_id), revoked:host.revoked, locked:host.locked,
+          status:host.status,last_sync:host.last_sync});
       }
     }
 
     async function load(number) {
       loading?.abort();
       if (accessProblem() || !active()) { loading = null; render(); return; }
-      const request = new AbortController(), context = workspace(), target = chosen;
+      const request = new AbortController(), context = workspace(), scope = window.getFleetScope?.();
+      const workload = number === 1 && scope?.kind === "agent";
+      let target = chosen;
       loading = request;
       failed = false;
       render();
       async function list(kind, id, n) {
         const query = new URLSearchParams({kinds:"hosts", scope_kind:kind, scope_id:id, page:String(n), limit:"50", sort:"name"});
+        if (kind === "agent") query.set("resolve_agent_host","1");
         const response = await fetch("/client/api/fleet/resources?" + query, {signal:request.signal, cache:"no-store"});
         if (!response.ok) throw Error("server list unavailable");
         const data = (await response.json()).resources?.hosts;
@@ -988,6 +1054,13 @@
         return data;
       }
       try {
+        // A workload may have moved since the map or deep link was created.
+        // Resolve the current owner from its identity, never from a saved hint.
+        if (workload) {
+          const owner = await list("agent", scope.id || "", 1);
+          if (loading !== request || accessProblem() || context !== workspace() || !active()) return;
+          target = scope.id && owner.page.total_items === 1 && owner.items.length === 1 ? owner.items[0]?.host_id || "" : "";
+        }
         const data = await list("fleet", "", number);
         let extra = [];
         if (target && !data.items.some(row => row.host_id === target) && (number === 1 || !hosts.has(target)) && data.page.total_pages > 1) {
@@ -997,11 +1070,15 @@
         if (number === 1) hosts.clear();
         addHosts(data.items); addHosts(extra);
         page = data.page.number; pages = data.page.total_pages; total = data.page.total_items;
-        if (!chosen && total === 1 && hosts.size === 1) chosen = hosts.keys().next().value;
+        if (workload) chosen = target;
+        else if (!chosen && total === 1 && hosts.size === 1) chosen = hosts.keys().next().value;
       } catch (error) {
         if (loading === request && !request.signal.aborted) { failed = true; consoleUI.clear(); }
       } finally {
-        if (loading === request) { loading = null; options(); }
+        if (loading === request) {
+          loading = null; options();
+          if(!message())consoleUI.observeHost?.(hosts.get(chosen),true);
+        }
       }
     }
 
@@ -1043,7 +1120,7 @@
       if (!hosts.has(select.value) || accessProblem()) { options(); return; }
       chosen = select.value;
       consoleUI.clear();
-      if (typeof selectLauncherHost === "function") selectLauncherHost(chosen);
+      if (typeof selectLauncherHost === "function") selectLauncherHost(chosen,{label:hosts.get(chosen).name});
       render(true);
     });
     function enter() {
@@ -1061,7 +1138,13 @@
     new MutationObserver(viewChanged).observe(view, {attributes:true, attributeFilter:["class"]});
     window.addEventListener("iv:fleet-scope-change", () => {
       const id = scopeTarget();
-      if (id === chosen) return;
+      if (window.getFleetScope?.()?.kind === "agent") {
+        // The same blank selection can represent two different workloads.
+        // Never reuse the earlier lookup while a new assignment is resolving.
+        if (active()) enter();
+        return;
+      }
+      if (id === chosen && !loading) return;
       chosen = id;
       consoleUI.clear();
       if (!active()) return;
@@ -1092,7 +1175,7 @@
     const endpoints = document.getElementById("view-api-reference");
     if (!document.getElementById("evaluation-next") || !endpoints || !window.ivWorkspace || window.ivWorkspace.context.synthetic) return;
     const space = window.ivWorkspace;
-    const usable = () => space.id === window.APP_CONFIG?.client_id && !space.stale &&
+    const usable = () => space.id === window.APP_CONFIG?.client_id && !space.stale && !space.checkingAccess &&
       !window.ivDashboardAccess?.paused && !window.APP_STATE?.payment_required && !window.APP_STATE?.workspace_locked;
     const activeView = () => document.querySelector(".view-section.active")?.id?.slice(5);
     const steps = [
@@ -1113,7 +1196,7 @@
       const here = activeView() === s.view;
       const show = panel.querySelector("[data-tour-show]");
       if (!show) return;
-      text(show, here ? "Back to connection progress" : s.title);
+      text(show, here ? "View connection progress on Overview" : s.title);
       text(panel.querySelector(".iv-tour-prompt"), here ? s.here : s.hint);
       const status = panel.querySelector("[data-tour-status]");
       if (here && status?.textContent === "You can return here when you’re ready.") text(status, "");
@@ -1129,6 +1212,11 @@
         if (!s || !space.canView(s.view)) return;
         event.preventDefault(); event.stopImmediatePropagation();
         const back = activeView() === s.view;
+        const starter=window.ivEvaluation?.starter?.();
+        if(!back && starter && s.view==="deployments" && window.ivWorkspacePresentation?.inspect){
+          window.ivWorkspacePresentation.inspect("agent",starter.id,starter.name,starter.hostId,event.target.closest("[data-tour-show]"));
+          return;
+        }
         window.switchView(back ? "overview" : s.view);
         requestAnimationFrame(() => {
           describe();
@@ -1188,47 +1276,143 @@
     line.style.whiteSpace = "pre-wrap";line.style.overflowWrap = "anywhere";
     const copy = document.createElement("button");copy.type = "button";copy.className = "iv-button";copy.textContent = "Copy test command";
     const retry = document.createElement("button");retry.type = "button";retry.className = "iv-button";retry.textContent = "Refresh gateway port";
-    box.append(title, note, line, copy, retry);pane.prepend(box);
-    let pending = null, value = "", timer = 0;
-    function reset(message) {
+    const controls=document.createElement("div");controls.className="ns-actions";controls.style.gap="12px";
+    const picker=document.createElement("select");
+    picker.className="ink-input";picker.setAttribute("aria-label","Starter workload");
+    picker.hidden=true;
+    const change=document.createElement("button");
+    change.type="button";change.className="iv-button";change.hidden=true;
+    change.textContent="Choose a different starter";
+    change.addEventListener("click",()=>readPort(true));
+    picker.addEventListener("change",()=>{
+      const item=picker.selectedOptions[0];
+      if(!usable() || !item?.value)return;
+      const before=scopeKey();
+      window.setGlobalFleetScope({kind:"agent",id:item.value,label:item.textContent,hostId:item.dataset.host});
+      if(before===scopeKey())readPort();
+    });
+    controls.append(copy,retry,change);box.append(title,picker,note,line,controls);pane.prepend(box);
+    function examples(port){
+      endpoints.querySelectorAll("[data-example-port]").forEach(span=>text(span,port?String(port):"<port>"));
+      endpoints.querySelectorAll("[data-copy-example]").forEach(button=>{
+        button.disabled=!port;
+        text(button,"Copy POST example");
+      });
+    }
+    endpoints.querySelectorAll("[data-copy-example]").forEach(button=>button.addEventListener("click",async()=>{
+      if (button.disabled || !currentCommand())return;
+      const current=version;
+      const snippet=button.closest("dd").querySelector("code"),command=snippet.textContent;
+      try {
+        await navigator.clipboard.writeText(command);
+        if(current===version && snippet.textContent===command)text(button,"Copied");
+      }catch{
+        if(current!==version)return;
+        const range=document.createRange();
+        range.selectNodeContents(snippet);
+        const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+        text(button,"Selected for copying");
+      }
+    }));
+    let pending = null, value = "", timer = 0, version=0, validUntil=0, commandScope="", automaticTarget=null;
+    function currentCommand() {
+      if (!value || !usable() || !endpoints.classList.contains("active")) return false;
+      if(performance.now()>=validUntil || commandScope!==scopeKey() || !sameStarter(automaticTarget)){
+        readPort();return false;
+      }
+      return true;
+    }
+    function sameStarter(target){
+      if(!target)return true;
+      const current=window.ivEvaluation?.starter?.();
+      return current?.verified && current.id===target.id && current.hostId===target.hostId;
+    }
+    function reset(message,keepChoice=false) {
+      ++version;
+      examples(null);
+      if(!keepChoice){picker.hidden=true;picker.replaceChildren();change.hidden=true;}
       clearTimeout(timer);pending?.abort();pending = null;value = "";text(code,"");text(note,message);line.hidden = copy.hidden = true;copy.textContent = "Copy test command";
     }
     function scopeKey() {
       const scope = window.getFleetScope?.() || {kind:"fleet"};
       return [scope.kind,scope.id || "",scope.hostId || "",(scope.ids || []).join(",")].join("|");
     }
-    async function readPort() {
-      reset("Reading the starter’s reported gateway port…");
-      if (!endpoints.classList.contains("active") || !usable() || !space.allowed("workspace.read")) return;
+    async function readPort(choose=false) {
+      if (!endpoints.classList.contains("active") || !usable() || !space.allowed("workspace.read")) {
+        reset("Refresh the workspace to read the current gateway.");return;
+      }
+      const starter = window.ivEvaluation?.starter?.();
+      const selected = window.getFleetScope?.() || {kind:"fleet"};
+      const automatic=choose!==true && selected.kind==="fleet" && starter?.verified ? starter : null;
+      const scope = choose===true ? {kind:"fleet"} : automatic ? {kind:"agent",id:starter.id,hostId:starter.hostId} : selected, key = scopeKey();
+      // Keep the chooser during a scoped refresh. Its options never supply a port.
+      const known=scope.kind==="agent"&&[...picker.options].some(item=>item.value===scope.id&&item.dataset.host===scope.hostId);
+      reset("Reading the starter’s reported gateway port…",known);
+      if(known)picker.value=scope.id;
+      change.hidden=known||scope.kind!=="agent";
       const controller = new AbortController();pending = controller;
-      const scope = window.getFleetScope?.() || {kind:"fleet"}, key = scopeKey();
       if (scope.kind === "selection") {reset("Select one starter workload or its Linux server in Fleet overview.");return;}
-      const query = new URLSearchParams({kinds:"agents",scope_kind:scope.kind,scope_id:scope.id || "",scope_host_id:scope.hostId || "",page:"1",limit:"10"});
+      // A connected evaluation can register 100 starters. A partial first
+      // page must never select the only starter that happened to be returned.
+      const query = new URLSearchParams({kinds:"agents",scope_kind:scope.kind,scope_id:scope.id || "",scope_host_id:scope.hostId || "",page:"1",limit:"100"});
       try {
         const response = await fetch("/client/api/fleet/resources?" + query,{cache:"no-store",signal:controller.signal});
         if (!response.ok || response.headers.get("X-Infraveil-Workspace-ID") !== space.id) throw Error("unavailable");
         const result = (await response.json()).resources?.agents;
         if (pending !== controller || !usable() || key !== scopeKey() || !endpoints.classList.contains("active")) return;
-        const apps = (result?.items || []).filter(a => a.starter_service_name && (scope.kind !== "agent" || a.agent_id === scope.id) &&
+        if(!sameStarter(automatic)){reset("The verified starter changed. Refresh to check the current selection.",true);return;}
+        if(!Array.isArray(result?.items) || result?.page?.number!==1 || result.page.total_pages!==1 ||
+           result.items.length!==result.page.total_items ||
+           !result.items.every(a=>a && typeof a.agent_id==="string" && a.agent_id) ||
+           new Set(result.items.map(a=>a.agent_id)).size!==result.items.length) {
+          reset("The starter list is incomplete. Refresh the gateway port or choose one workload in Overview.");
+          return;
+        }
+        const apps = (result?.items || []).filter(a => a.starter_service_name && (scope.kind !== "agent" || (a.agent_id === scope.id && (!scope.hostId || a.launcher_host_id === scope.hostId))) &&
           (scope.kind !== "launcher" || a.launcher_host_id === scope.id));
+        if (apps.length>1 && result?.page?.total_pages===1) {
+          const prompt=new Option("Choose a starter workload","");
+          prompt.disabled=true;picker.append(prompt);
+          for(const app of apps){
+            const option=new Option(app.name || app.agent_id,app.agent_id);
+            option.dataset.host=app.launcher_host_id||"";
+            picker.append(option);
+          }
+          picker.hidden=false;
+          picker.value="";
+          if(choose===true)picker.focus();
+          text(note,"Choose the workload to test on its Linux server.");
+          return;
+        }
         if (result?.page?.total_pages !== 1 || apps.length !== 1) {reset("Select one starter workload in Fleet overview to see its gateway command.");return;}
         const app = apps[0], runtime = app.runtime_status, port = runtime?.port_allocation?.ports?.gateway?.assigned;
-        if (app.status !== "online" || app.operator_stopped || runtime?.gateway_alive !== true || !Number.isInteger(port) || port < 1 || port > 65535) {
-          reset("Waiting for the starter to report its gateway port. Finish server setup, then refresh here.");
+        const now = window.workloadEvidenceClock?.() ?? Date.parse(response.headers.get("Date"))/1000;
+        const ages=[app.last_heartbeat,app.runtime_status_at].map(stamp=>window.workloadReportAge?.(stamp,now));
+        const fresh=ages.every(age=>Number.isFinite(age)&&age<70);
+        if (app.status !== "online" || app.operator_stopped || !fresh || !app.payload_hash || app.payload_hash!==runtime?.payload_hash ||
+            runtime?.gateway_alive !== true || !Number.isInteger(port) || port < 1 || port > 65535) {
+          reset("Waiting for a current gateway port from the assigned starter. Finish server setup, then refresh here.",true);
           timer = setTimeout(readPort, 10000);return;
         }
+        validUntil=performance.now()+(70-Math.max(...ages))*1000;
+        commandScope=key;automaticTarget=automatic;
+        timer=setTimeout(readPort,Math.max(1,validUntil-performance.now()));
         value = "curl --fail --show-error http://127.0.0.1:" + port + "/api/status";
+        examples(port);
         text(code,value);text(note,"Run this command in a second terminal on the Linux server running " + (app.name || "the starter") + ". A successful response contains JSON.");
         line.hidden = copy.hidden = false;
       } catch (error) {
-        if (pending === controller) reset("The gateway port could not be read. Refresh to try again.");
+        if (pending === controller) reset("The gateway port could not be read. Refresh to try again.",true);
       } finally {if (pending === controller) pending = null;}
     }
     copy.addEventListener("click",async()=>{
-      if (!value || !usable()) return;
-      const current = value;
-      try {await navigator.clipboard.writeText(current);if (value === current) text(copy,"Copied");}
-      catch {const range=document.createRange();range.selectNodeContents(code);const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);code.focus();text(note,"The command is selected. Copy it and run it on the starter’s Linux server.");}
+      if (!currentCommand()) return;
+      const current = value, captured=version;
+      try {await navigator.clipboard.writeText(current);if (captured===version) {
+        text(copy,"Copy test command · Copied");
+        setTimeout(()=>{if(captured===version)text(copy,"Copy test command");},2200);
+      }}
+      catch {if(captured!==version)return;const range=document.createRange();range.selectNodeContents(code);const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);code.focus();text(note,"The command is selected. Copy it and run it on the starter’s Linux server.");}
     });
     retry.addEventListener("click",readPort);
     new MutationObserver(readPort).observe(endpoints,{attributes:true,attributeFilter:["class"]});

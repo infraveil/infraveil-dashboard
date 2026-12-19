@@ -47,6 +47,11 @@
         function lockRequiresBilling() {
           return APP_STATE.payment_required || APP_STATE.workspace_locked;
         }
+        function lockedWorkspaceView() {
+          const preferred = APP_STATE.payment_required ? "billing" : "support";
+          return [preferred, "teams", "auth-settings"].find(view =>
+            window.ivWorkspace?.canView(view) && document.getElementById("view-" + view));
+        }
         function isBillingAccessibleWhileLocked(e) {
           return [
             "teams",
@@ -72,7 +77,7 @@
             ["feedback-page-content", "settings-feedback-panel"],
             ["feedback-page-content", "settings-activity-panel"],
             ["usage-page-content", "billing-usage-panel"],
-            ["usage-page-content", "billing-diagnostics-panel"],
+
             ["scale-page-content", "billing-scale-panel"],
           ].forEach(([e, t]) => {
             const n = document.getElementById(e),
@@ -122,7 +127,8 @@
               !APP_STATE.demo_mode &&
               !isBillingAccessibleWhileLocked(getCurrentViewId()))
           ) {
-            document.getElementById("view-billing") && switchView("billing");
+            const destination = lockedWorkspaceView();
+            if (destination) switchView(destination);
           }
           applyPlanVisibility();
         }
@@ -158,12 +164,20 @@
             return void (_securityPolicy && !n
               ? (ensurePipelineStateFromPolicy(_securityPolicy.global || {}), renderPipelineBuilder(), !_securityInsights && o(fetchPipelineInsights()))
               : o(fetchSecuritySettings()));
+          if (["console", "network", "internal-network", "pipeline-logs"].includes(e)) {
+            const clear=document.querySelector("#view-"+e+' button[onclick^="clear"]');
+            if(clear)clear.hidden=!canClearLogView(e);
+          }
           if ("pipeline-logs" === e)
             return void o(refreshPipelineAnalytics());
           if ("remediation" === e)
             return void o(window.ivMcpRefresh?.());
-          if ("support" === e)
+          if ("support" === e) {
+            // The opening request starts the usual support refresh interval.
+            // A previously due poll must not replace Retry on first paint.
+            dashboardLastAncillaryRefreshAt = Date.now();
             return void o(refreshSupportTickets(!1));
+          }
           if (["app-logs", "console", "network", "internal-network"].includes(e))
             return void (
               ("app-logs" === e && _appLogs.length && renderAppLogs()),
@@ -193,24 +207,21 @@
               ? renderStatusSubView(e, window.__latestStatusPayload, !0)
               : o(updateDashboardData()));
         }
-        function switchView(e) {
+        function switchView(e, via) {
+          const previousView = document.querySelector(".view-section.active")?.id?.replace(/^view-/, "");
           if(window.ivWorkspace && !window.ivWorkspace.canView(e))e=window.ivWorkspace.defaultView();
-          ("api-reference" !== e ||
-              APP_STATE.demo_mode ||
-              (showToast(
-                "API Reference is only available in demo workspaces.",
-                "error",
-              ),
-              (e = "overview")),
-            !lockRequiresBilling() ||
-              APP_STATE.demo_mode ||
-              isBillingAccessibleWhileLocked(e) ||
-              (showToast(
-                "This workspace is locked until billing is active.",
-                "error",
-              ),
-              (e = "billing")),
-            "editor" !== e && typeof closeRuntimeWizard === "function" && closeRuntimeWizard({ restoreFocus: false }),
+          if (e === "api-reference" && !APP_STATE.demo_mode) {
+            showToast("API Reference is only available in demo workspaces.", "error");
+            e = "overview";
+          }
+          if (lockRequiresBilling() && !APP_STATE.demo_mode && !isBillingAccessibleWhileLocked(e)) {
+            showToast(APP_STATE.payment_required
+              ? "This workspace is locked until billing is active."
+              : "This workspace is locked. Contact your workspace administrator.", "error");
+            e = lockedWorkspaceView();
+          }
+          if (!e || (window.ivWorkspace && !window.ivWorkspace.canView(e))) return;
+          ("editor" !== e && typeof closeRuntimeWizard === "function" && closeRuntimeWizard({ restoreFocus: false }),
             toggleMobileNav(!1),
             document.querySelectorAll(".view-section").forEach((e) => {
               (e.classList.remove("active"),
@@ -221,6 +232,7 @@
               .querySelectorAll(".nav-item")
               .forEach((e) => e.classList.remove("active")));
           const t = document.getElementById("view-" + e);
+          if(previousView!==e)window.ivDiscardStreamRead?.();
           t &&
             ((t.style.display = "block"),
             t.classList.remove("hidden"),
@@ -267,7 +279,6 @@
               docs: "Documentation",
               remediation: "MCP Control",
             }[e] || "Console"),
-            "rollout" !== e && resetPlacementDraft(),
             "status-page" === e && typeof loadStatusLink === "function" && loadStatusLink(),
             "integrations" === e && refreshIntegrations(!1),
             "editor" === e && initRuntimeContractEditor(),
@@ -280,23 +291,52 @@
           hydrateActiveView(e);
           FLEET_SURFACES[e] && hydrateFleetSurface(e, { force: true });
           const o = document.getElementById("feedback-view");
-          if (o && o.tagName === "SELECT") {
+          if (o?.tagName === "SELECT" && window.ivWorkspacePresentation?.destinations) {
+            const accountPage = key => key && key !== "account" ? "auth-settings-" + key : "auth-settings";
             if (!o.options.length) {
-              for (const page of document.querySelectorAll('.view-section[id^="view-"]')) {
-                const id = page.id.slice(5);
-                if (window.ivWorkspace?.canView(id) && (id !== "api-reference" || APP_STATE.demo_mode)) {
-                  const title = {updates:"Releases",deployments:"Workloads",launcher:"Servers","app-logs":"Application output",console:"Agent logs",rollout:"Placement","trust-receipts":"Approvals","auth-settings":"Access & security",remediation:"MCP connections"};
-                  o.add(new Option(title[id] || humanizeTelemetryKey(id), id));
-                }
+              const groups = new Map();
+              const pages = window.ivWorkspacePresentation.destinations();
+              // Billing readers can inspect the local Capacity tab without access
+              // to the Scale shortcut for changing purchased capacity.
+              if (pages.some(page => page.view === "billing") && !pages.some(page => page.view === "scale")) {
+                pages.push({view:"billing-capacity",label:"Capacity",detail:"Billing & usage"});
               }
+              for (const item of pages) {
+                if (!groups.has(item.detail)) {
+                  const group = document.createElement("optgroup");
+                  group.label = item.detail;
+                  groups.set(item.detail,group);
+                  o.append(group);
+                }
+                const duplicate = pages.some(other => item !== other && item.label === other.label);
+                const title = duplicate ? item.detail + " · " + item.label : item.label;
+                groups.get(item.detail).append(new Option(title, item.settings ? accountPage(item.settings) : item.view));
+              }
+              feedbackController.bindDestinations();
             }
-            if (!["feedback","support","docs"].includes(e) && !document.getElementById("feedback-message")?.value.trim() &&
-                [...o.options].some(opt => opt.value === e)) o.value = e;
+            // Account and billing subpages can change without switchView. Read the
+            // selected tab when leaving the surface, before suggesting a page.
+            const openingHelp=e==="docs" && via==="help-section";
+            if ((openingHelp || e === "feedback") && !o.dataset.explicit && !document.getElementById("feedback-message")?.value.trim()) {
+              let suggestion = previousView==="docs" && o.dataset.helpOrigin ? o.dataset.helpOrigin : previousView || "feedback";
+              if (suggestion === "auth-settings") suggestion = accountPage(
+                document.querySelector("#auth-settings-content [data-settings-key].active")?.dataset.settingsKey);
+              if (suggestion === "billing") {
+                const subpage = document.querySelector("#view-billing [data-iv-local-key].active")?.dataset.ivLocalKey;
+                if (subpage === "usage") suggestion = "usage";
+                if (subpage === "capacity") suggestion = [...o.options].some(opt => opt.value === "scale") ? "scale" : "billing-capacity";
+              }
+              if(openingHelp)o.dataset.helpOrigin=suggestion;
+              else o.value = [...o.options].some(opt => opt.value === suggestion) ? suggestion : "feedback";
+            }
+            if(!openingHelp)delete o.dataset.helpOrigin;
           }
-          (
-            _lastTrackedView !== e &&
-              ((_lastTrackedView = e),
-              trackDashboardEvent("view", e, "", { source: "switchView" })));
+          if (_lastTrackedView !== e && !(window.APP_CONFIG?.demo_mode && document.getElementById("north-star-guide")?.open)) {
+            const source = _lastTrackedView ? "switchView" : "initial-load";
+            _lastTrackedView = e;
+            const recorded = trackDashboardEvent("view", e, "", { source });
+            if (e === "feedback") void refreshDashboardActivity(recorded);
+          }
         }
         function selectLauncherHost(e, t = {}) {
           const { user: o = !0 } = t;
@@ -307,7 +347,7 @@
           ((fleetSelectionState.currentLauncherHostId = n || null),
             o && (fleetSelectionState.launcherUserPinnedHostId = fleetSelectionState.currentLauncherHostId),
             o && n && (window.getFleetScope?.().kind!=="launcher" || window.getFleetScope?.().id!==n) &&
-              window.setGlobalFleetScope?.({kind:"launcher",id:n,label:(window.__launcherHosts||[]).find(host=>launcherHostMatches(host,n))?.name||n}),
+              window.setGlobalFleetScope?.({kind:"launcher",id:n,label:(window.__launcherHosts||[]).find(host=>launcherHostMatches(host,n))?.name||t.label||n}),
             saveStoredCurrentLauncherHost(),
             document
               .querySelectorAll("[data-launcher-host-id]")
@@ -398,8 +438,9 @@
             t.innerHTML = `<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-5 py-5 text-sm" style="color: var(--text-muted)">No capacity diagnostic has been reported for ${escapeHtml(o)} yet. Run the diagnostic here, then open Capacity Audit for the full report.</div>`;
             return;
           }
-          const r = Number(n.safe_agent_capacity || 0),
-            s = Number(n.burst_agent_capacity || 0),
+          const estimate = value => value != null && value !== "" && Number.isFinite(Number(value)) ? Number(value) : "Not reported";
+          const r = estimate(n.safe_agent_capacity),
+            s = estimate(n.burst_agent_capacity),
             a = String(n.rating || "unknown"),
             i = String(n.limiting_resource || "unknown"),
             l = n.generated_at ? new Date(1e3 * Number(n.generated_at)).toLocaleString() : "latest report";
@@ -407,8 +448,8 @@
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
               <div>
                 <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Latest for ${escapeHtml(o)}</div>
-                <div class="text-xl text-white mt-2 font-mono-cli">${escapeHtml(a.toUpperCase())} · ${r || "-"} safe APIs</div>
-                <div class="text-xs mt-2" style="color: var(--text-muted)">Burst ${s || "-"} · limiter ${escapeHtml(i)} · ${escapeHtml(l)}</div>
+                <div class="text-xl text-white mt-2 font-mono-cli">${escapeHtml(a.toUpperCase())} · Estimated steady slots ${r}</div>
+                <div class="text-xs mt-2" style="color: var(--text-muted)">Burst ${s} · limiter ${escapeHtml(i)} · ${escapeHtml(l)}</div>
               </div>
               <button onclick="switchView('capacity-audit')" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest flex items-center gap-2">
                 <i data-lucide="arrow-right" class="w-4 h-4"></i> Open Capacity Audit
@@ -423,99 +464,99 @@
         function capacityAuditHostName(e) {
           return e?.name || e?.host_id || e?.launcher_host_id || e?.id || "server";
         }
-        function renderCapacityAudit(e) {
+        function renderCapacityAudit() {
           const t = document.getElementById("capacity-audit-summary"),
             n = document.getElementById("capacity-audit-list");
           if (!t || !n) return;
+          const e = fleetSurfacePayload("capacity-audit");
+          const status = document.getElementById("capacity-result");
+          const sample = !!window.ivWorkspace?.context?.synthetic;
+          const canAudit = !sample && !!window.ivWorkspace?.allowed("fleet.manage");
+          document.getElementById("capacity-inventory").textContent = canAudit ? "Select servers in Inventory" : "Server inventory";
+          document.getElementById("capacity-guidance").textContent = sample
+            ? "Live audits are unavailable in this preview. Expand the sample report to see how to read an estimate."
+            : canAudit ? "Run an audit on a connected server below. For a batch, check servers in Inventory and choose Actions → Diagnose."
+            : "Your role can view reports. A workspace member with server management access can request an audit.";
+          if (!e || fleetSurfaceReadState("capacity-audit") === "unavailable") {
+            status.textContent = fleetSurfaceReadState("capacity-audit") === "unavailable" ? "Reports unavailable. Refresh to try again." : "Loading reports…";
+            t.replaceChildren(); n.replaceChildren(); n.lastReport = null; return;
+          }
           const metricValue = (report, path) => {
             const value = diagnosticValue(report, path);
             return (typeof value === "number" || (typeof value === "string" && value.trim())) && Number.isFinite(Number(value)) ? value : "-";
           };
           const metricBar = (report, path, label, detail) => {
             const value = metricValue(report, path);
-            return capacityBar(value === "-" ? 0 : value, label, value === "-" ? `${detail} · utilization not reported` : detail);
+            return value === "-" ? `<p class="text-sm">${escapeHtml(label)} · Not reported</p>` : capacityBar(value, label, detail);
           };
           const o = Array.isArray(e?.launcher_hosts) ? e.launcher_hosts : [],
             inventory = e?.inventory || {},
             r = o.map((e) => ({ host: e, report: capacityAuditDiagnosticForHost(e) })),
             s = r.filter((e) => !!e.report),
             a = s.reduce((e, t) => e + Number(t.report.safe_agent_capacity || 0), 0),
-            i = s.reduce((e, t) => e + Number(t.report.burst_agent_capacity || 0), 0),
-            l = s.reduce((e, t) => e + Number(t.report.current_agents || 0), 0),
+            estimates = Number(inventory.estimated_hosts ?? s.filter(item => metricValue(item.report,"safe_agent_capacity") !== "-").length),
             c = (inventory.limiters || []).map((item) => item.key).join(", ") || [...new Set(s.map((e) => String(e.report.limiting_resource || "unknown")).filter(Boolean))].join(", ") || "-",
             fleetHosts = Number(inventory.hosts ?? o.length),
             auditedHosts = Number(inventory.audited_hosts ?? s.length),
             safeCapacity = Number(inventory.safe_capacity ?? a);
           t.innerHTML = [
-            ["Servers", fleetHosts.toLocaleString(), "Launcher hosts in this workspace."],
+            ["Servers", fleetHosts.toLocaleString(), "Servers in the current scope."],
             ["Audited", `${auditedHosts.toLocaleString()}/${fleetHosts.toLocaleString()}`, "Hosts with capacity diagnostic reports."],
-            ["Estimated workload slots", safeCapacity.toLocaleString() || "-", "Advisory estimates, not measured throughput or reserved resources."],
+            ["Estimated workload slots", estimates ? safeCapacity.toLocaleString() : "No estimate", estimates < auditedHosts ? "Only reported estimates are included." : "Advisory estimates, not measured throughput or reserved resources."],
             ["Limiters", c, "Resources currently limiting capacity."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
-          const d = document.getElementById("capacity-audit-filter")?.value || "all",
-            u = document.getElementById("capacity-audit-sort")?.value || "capacity";
-          let p = r.filter(({ report: e }) => {
-            if ("with-report" === d) return !!e;
-            if ("missing" === d) return !e;
-            if ("limited" === d) return !!e && !["strong", "healthy", "excellent"].includes(String(e.rating || "").toLowerCase());
-            return !0;
-          });
-          p.sort((e, t) => {
-            const n = capacityAuditHostName(e.host),
-              o = capacityAuditHostName(t.host),
-              r = e.report || {},
-              s = t.report || {};
-            if ("name" === u) return String(n).localeCompare(String(o));
-            if ("limiter" === u) return String(r.limiting_resource || "").localeCompare(String(s.limiting_resource || ""));
-            if ("recent" === u) return Number(s.generated_at || 0) - Number(r.generated_at || 0);
-            return Number(s.safe_agent_capacity || 0) - Number(r.safe_agent_capacity || 0);
-          });
-          n.innerHTML = p.map(({ host: e, report: t }) => {
+          // Filtering and ordering precede pagination on the scoped server inventory.
+          const p = r;
+          const matching = Number(fleetSurfaceViewState("capacity-audit").payloads.hosts?.page?.total_items ?? p.length);
+          status.textContent = matching + " of " + fleetHosts + " servers in this scope match the filters.";
+          const markup = p.map(({ host: e, report: t }) => {
             const n = capacityAuditHostName(e),
               o = launcherHostIdentity(e),
               r = Array.isArray(e.assigned_agent_ids) ? e.assigned_agent_ids.length : (window.__launcherAgents || []).filter((e) => launcherHostIdentity(e.launcher_host_id || "") === o).length,
-              s = e.status === "online";
+              s = e.status === "online",
+              blocked = sample ? "Sample data only. Live diagnostics are unavailable." : !canAudit ? "View only" : !s ? "Connect this server before requesting an audit." : "",
+              audit = blocked ? `<p class="text-sm">${blocked}</p>` : `<button data-audit-host="${escapeHtml(o)}" onclick="sendLauncherCommand('capacity-diagnostic', ${escapeHtml(JSON.stringify(o))})" class="btn-secondary px-4 py-3 rounded-xl">${t ? "Rerun" : "Run"} audit</button>`;
             if (!t)
-              return `<div class="rounded-2xl border border-dashed border-white/10 bg-black/20 p-5">
+              return `<div data-iv-row-key="audit:${escapeHtml(o)}" class="rounded-2xl border border-dashed border-white/10 bg-black/20 p-5">
                 <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                   <div>
                     <div class="text-sm font-semibold text-white">${escapeHtml(n)}</div>
                     <div class="text-xs mt-2" style="color: var(--text-muted)">${escapeHtml(e.region || "global")} · ${r} assigned workloads · ${s ? "online" : "offline"}</div>
                     <div class="text-xs mt-2" style="color: var(--text-subtle)">No capacity audit has been reported for this server yet.</div>
                   </div>
-                  <button onclick="selectLauncherHost(${escapeHtml(JSON.stringify(o))}); sendLauncherCommand('capacity-diagnostic', ${escapeHtml(JSON.stringify(o))})" class="btn-primary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Run Audit</button>
+                  ${audit}
                 </div>
               </div>`;
             const a = Number(t.safe_agent_capacity || 0),
-              c = Number(t.burst_agent_capacity || 0),
-              d = Number(t.current_agents || r || 0),
-              u = Math.min(100, a ? (d / a) * 100 : 0),
+              d = metricValue(t,"current_agents"),
+              planningMemory = metricValue(t,"memory.planning_per_agent_mb"),
+              u = Math.min(100, a && d !== "-" ? (Number(d) / a) * 100 : 0),
               p = String(t.rating || "unknown"),
               m = String(t.limiting_resource || "unknown"),
               g = t.generated_at ? new Date(1e3 * Number(t.generated_at)).toLocaleString() : "latest report",
               h = Array.isArray(t.recommendations) ? t.recommendations : [];
-            return `<div class="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-5">
+            return `<div data-iv-row-key="audit:${escapeHtml(o)}" class="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-5">
               <p class="text-xs" style="color:var(--text-muted)">${t.estimate_only === true ? `Planning estimate · ${escapeHtml(t.resource_scope || "resource scope unknown")} · ${Number(t.duration_seconds || 0)}s sample · not a load test` : "Legacy estimate: container limits were not verified. Rerun with the updated launcher."}</p>
               <div class="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4">
                 <div>
                   <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Server</div>
                   <div class="text-2xl text-white mt-2">${escapeHtml(n)}</div>
-                  <div class="text-xs mt-2" style="color: var(--text-muted)">${escapeHtml(e.region || "global")} · ${d} running workloads · ${s ? "online" : "offline"} · generated ${escapeHtml(g)}</div>
+                  <div class="text-xs mt-2" style="color: var(--text-muted)">${escapeHtml(e.region || "global")} · ${d === "-" ? "Running agents not reported" : Number(d)+" running agents"} · ${s ? "online" : "offline"} · generated ${escapeHtml(g)}</div>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <button onclick="selectLauncherHost(${escapeHtml(JSON.stringify(o))}); sendLauncherCommand('capacity-diagnostic', ${escapeHtml(JSON.stringify(o))})" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Rerun Audit</button>
-                  <button data-host="${escapeHtml(o)}" onclick="selectLauncherHost(this.dataset.host); switchView('launcher')" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Open Server</button>
+                  ${audit}
+                  <button data-host="${escapeHtml(o)}" data-name="${escapeHtml(n)}" onclick="window.ivDesk.openScope('launcher',this.dataset.host,this.dataset.name,this.dataset.host,'launcher')" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">View server inventory</button>
                 </div>
               </div>
               <div class="grid md:grid-cols-2 xl:grid-cols-4 gap-3">
-                ${evidenceCard("Rating", p.toUpperCase(), `Limiter: ${m}`)}
-                ${evidenceCard("Estimated steady slots", a || "-", "Normal steady-state placement target.")}
-                ${evidenceCard("Estimated burst slots", c || "-", "Short spike or test ceiling.")}
-                ${evidenceCard("Per-workload memory", `${diagnosticValue(t, "memory.planning_per_agent_mb", 180)} MB`, "Planning estimate used for this host.")}
+                ${evidenceCard("Rating", p.toUpperCase(), `Sample limiter: ${m}. Utilization shows how much of the estimate is in use.`)}
+                ${evidenceCard("Estimated steady slots", metricValue(t,"safe_agent_capacity"), `Placement limit ${e.max_apis ?? "unknown"} · ${metricValue(t,"safe_agent_capacity") === "-" || d === "-" ? "remaining unknown" : Math.max(0,a-d)+" estimated remaining"}`)}
+                ${evidenceCard("Estimated burst slots", metricValue(t,"burst_agent_capacity"), "Short spike or test ceiling.")}
+                ${evidenceCard("Memory per agent", planningMemory === "-" ? "Not reported" : planningMemory+" MB", "Planning estimate used for this host.")}
               </div>
               <div class="grid xl:grid-cols-2 gap-5">
                 <div class="rounded-2xl border border-white/10 bg-black/20 p-5 space-y-5">
-                  ${capacityBar(u, "Safe capacity used", `${d}/${a || "?"} workloads`)}
+                  ${a > 0 && d !== "-" ? capacityBar(u, "Estimated steady capacity used", `${Number(d)}/${a} agents`) : "Steady utilization unavailable."}
                   ${metricBar(t, "cpu.average_percent", "CPU average", `${metricValue(t, "cpu.average_percent")}% avg · ${metricValue(t, "cpu.peak_percent")}% peak`)}
                   ${metricBar(t, "memory.average_percent", "Memory average", `${metricValue(t, "memory.available_mb")} MB available`)}
                   ${metricBar(t, "disk.average_percent", "Disk used", `${metricValue(t, "disk.free_mb")} MB free`)}
@@ -533,6 +574,7 @@
               ${h.length ? `<div class="grid md:grid-cols-3 gap-3">${h.slice(0, 6).map((e) => `<div class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs" style="color: var(--text-muted)">${escapeHtml(e)}</div>`).join("")}</div>` : ""}
             </div>`;
           }).join("") || '<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-5 py-5 text-sm" style="color: var(--text-muted)">No capacity audit rows match the current filter.</div>';
+          if (n.lastReport !== markup) {window.ivStableLogRows(n, markup); n.lastReport = markup;}
           window.lucide && lucide.createIcons();
         }
         function launcherHostIdentity(...args) { return fleetSelection.launcherHostIdentity(...args); }
@@ -568,7 +610,24 @@
           reconcileDashboardSelections(window.__launcherHosts, window.__launcherAgents, completeInventory);
           const n = document.getElementById("launcher-host-grid"),
             o = document.getElementById("launcher-fleet-count");
+          const maintenance=document.getElementById("launcher-maintenance-review");
+          if (maintenance) {
+            const total=window.__launcherHosts.length;
+            const caption=total ? "Review "+total+(total===1?" server":" servers")+" to clear" : "No servers to clear";
+            if (maintenance.textContent!==caption)maintenance.textContent=caption;
+            maintenance.disabled=!total || !window.ivWorkspace?.allowed("fleet.manage");
+          }
           if (n && o) {
+          if (!window.__launcherHosts.length && !completeInventory && typeof fleetSurfaceViewState === "function" && fleetSurfaceViewState("launcher").query) {
+            o.textContent = "0 matches";
+            n.innerHTML = '<div class="ns-empty">No servers match this search. <button type="button" class="btn-secondary">Clear search</button></div>';
+            n.querySelector("button").onclick = () => {
+              const input = ensureFleetSurfaceToolbar("launcher").querySelector("input");
+              input.value = ""; input.focus(); ivQueueFleetInventoryQuery("launcher", "");
+            };
+            updateLauncherBulkActions();
+            return;
+          }
             const hostIds = hostIdSet(window.__launcherHosts);
             if (!hostIds.size) {
               fleetSelectionState.currentLauncherHostId = null;
@@ -609,10 +668,10 @@
                   s = commandReceiptBadge(e.current_command_receipt),
                   l = Number(e.rollout_order || 1),
                   c = Number(e.rollout_delay_seconds || 0);
-                return `\n                        <div role="button" tabindex="0" aria-selected="${o ? "true" : "false"}" data-iv-row-key="host:${escapeHtml(i)}" data-launcher-host-id="${escapeHtml(i)}" onclick="if(!window.ivWorkspacePresentation?.inspect?.('launcher',this.dataset.launcherHostId,this.querySelector('.iv-server-name').textContent,this.dataset.launcherHostId,this)) selectLauncherHost(${hostArg})" onkeydown="if (event.target===this && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); this.click(); }" class="launcher-host-card iv-server-row ${o ? "launcher-host-card-active" : ""}">\n                            <div class="iv-server-select" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()"><input type="checkbox" data-launcher-select="${escapeHtml(i)}" ${a ? "checked" : ""} onchange="toggleLauncherHostSelection(${hostArg}, event, this.checked)" class="infraveil-check" aria-label="Select ${escapeHtml(e.name || "server")}"></div>\n                            <div class="iv-server-identity"><span class="ns-glyph"><i data-lucide="server"></i></span>\n                                <div class="iv-server-name">${escapeHtml(e.name || "unnamed-host")}</div>\n                                <div class="iv-server-meta">${escapeHtml(e.region || "global")} · ${escapeHtml(r)}</div>\n                            </div>\n                            <div class="iv-server-stat ns-connection"><span>Status</span><strong class="${n ? "is-online" : "is-offline"}">${n ? "Online" : "Offline"}</strong></div>\n                            <div class="ns-platform">${escapeHtml(e.runtime_status?.platform?.system||"Platform unreported")}</div>
+                return `\n                        <div role="group" data-iv-row-key="host:${escapeHtml(i)}" data-launcher-host-id="${escapeHtml(i)}" onclick="if(!window.ivWorkspacePresentation?.inspect?.('launcher',this.dataset.launcherHostId,this.querySelector('.iv-server-name').textContent,this.dataset.launcherHostId,this)) selectLauncherHost(${hostArg})" class="launcher-host-card iv-server-row ${o ? "launcher-host-card-active" : ""}">\n                            <div class="iv-server-select" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()"><input type="checkbox" data-launcher-select="${escapeHtml(i)}" ${a ? "checked" : ""} onchange="toggleLauncherHostSelection(${hostArg}, event, this.checked)" class="infraveil-check" aria-label="Select ${escapeHtml(e.name || "server")}"></div>\n                            <div class="iv-server-identity"><span class="ns-glyph"><i data-lucide="server"></i></span>\n                                <button type="button" class="iv-server-name" aria-label="Server details · ${escapeHtml(e.name || "unnamed-host")}">${escapeHtml(e.name || "unnamed-host")}</button>\n                                <div class="iv-server-meta">${escapeHtml(e.region || "global")} · ${escapeHtml(r)}</div>\n                            </div>\n                            <div class="iv-server-stat ns-connection"><span>Status</span><strong class="${n ? "is-online" : "is-offline"}">${n ? "Online" : "Offline"}</strong></div>\n                            <div class="ns-platform">${escapeHtml(e.runtime_status?.platform?.system||"Platform unreported")}</div>
                             ${serverMeter(e.runtime_status,"cpu","CPU",n)}
                             ${serverMeter(e.runtime_status,"memory","Memory",n)}
-                            <div class="iv-server-stat ns-assigned"><span>Workloads</span><strong>${t.length.toLocaleString()}</strong></div>\n                            <div class="iv-server-stat ns-capacity"><span>Capacity</span><strong>${Number(e.max_apis || 25).toLocaleString()}</strong></div>\n                            <div class="iv-server-stat ns-rollout"><span>Rollout</span><strong>#${l} · +${c}s</strong></div>\n                            <div class="iv-server-actions" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()">\n                                <button type="button" class="iv-server-action" onclick="openLauncherInstallDialog(${hostArg})" title="Deployment command" aria-label="Deployment command"><i data-lucide="terminal"></i></button>\n                                <button type="button" class="iv-server-action" onclick="selectLauncherHost(${hostArg}); sendLauncherCommand('restart', ${hostArg})" title="Restart launcher" aria-label="Restart launcher"><i data-lucide="rotate-cw"></i></button>\n                                <button type="button" class="iv-server-action" onclick="selectLauncherHost(${hostArg}); sendLauncherCommand('capacity-diagnostic', ${hostArg})" title="Run capacity diagnostic" aria-label="Run capacity diagnostic"><i data-lucide="gauge"></i></button>\n                                <button type="button" class="iv-server-action" onclick="ivOpenLauncherRowMenu(event, ${hostArg})" title="More server actions" aria-label="More server actions"><i data-lucide="ellipsis"></i></button>\n                            </div>\n                            ${e.current_command_receipt ? `<div class="iv-server-receipt">${s}</div>` : ""}\n                        </div>\n                    `;
+                            <div class="iv-server-stat ns-assigned"><span>Workloads</span><strong>${t.length.toLocaleString()}</strong></div>\n                            <div class="iv-server-stat ns-capacity"><span>Placement limit</span><strong>${Number(e.max_apis || 25).toLocaleString()}</strong></div>\n                            <div class="iv-server-stat ns-rollout"><span>Rollout</span><strong>#${l} · +${c}s</strong></div>\n                            <div class="iv-server-actions" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()">\n                                <button type="button" class="iv-server-action" onclick="openLauncherInstallDialog(${hostArg})" title="Connect this server" aria-label="Connect server"><i data-lucide="terminal"></i></button>\n                                <button type="button" class="iv-server-action" onclick="sendLauncherCommand('restart', ${hostArg})" title="Restart launcher" aria-label="Restart launcher"><i data-lucide="rotate-cw"></i></button>\n                                <button type="button" class="iv-server-action" onclick="sendLauncherCommand('capacity-diagnostic', ${hostArg})" ${!n || window.ivWorkspace?.context?.synthetic ? "disabled" : ""} title="Run capacity diagnostic" aria-label="Run capacity diagnostic"><i data-lucide="gauge"></i></button>\n                                ${!window.ivWorkspace || window.ivWorkspace.allowed("fleet.manage") ? `<button type="button" class="iv-server-action" onclick="ivOpenLauncherRowMenu(event, ${hostArg})" aria-expanded="false" aria-controls="iv-fleet-context-menu" title="More server actions" aria-label="More server actions"><i data-lucide="ellipsis"></i></button>` : ""}\n                            </div>\n                            ${e.current_command_receipt ? `<div class="iv-server-receipt">${s}</div>` : ""}\n                        </div>\n                    `;
               })
               .join("");
             if(window.ivStableLogRows)window.ivStableLogRows(n,gridMarkup);
@@ -628,73 +687,95 @@
           }
         }
         async function launchPowerStack() {
-          if (lockRequiresBilling())
-            return showToast(
-              "Activate billing before launching a test stack.",
-              "error",
-            );
-          const e = Number(
-              document.getElementById("power-stack-count")?.value || 3,
-            ),
-            t = Number(
-              document.getElementById("power-stack-host-count")?.value || 2,
-            ),
-            n = (
-              document.getElementById("power-stack-prefix")?.value || "stack"
-            ).trim(),
-            o = (
-              document.getElementById("power-stack-placement-mode")?.value ||
-              "spread"
-            ).trim(),
-            r = (
-              document.getElementById("power-stack-region")?.value || "any"
-            ).trim(),
-            s = (
-              document.getElementById("power-stack-labels")?.value || ""
-            ).trim(),
-            a = async (a = "") => {
-              try {
-                const i = { "Content-Type": "application/json" };
-                APP_STATE.demo_mode || (i["X-Infraveil-Approval"] = a);
-                const l = await fetch("/client/api/power-stack/create", {
-                    method: "POST",
-                    headers: i,
-                    body: JSON.stringify({
-                      count: e,
-                      host_count: t,
-                      ...window.ivCommercial?.host("stack-host-country"),
-                      prefix: n,
-                      placement_mode: o,
-                      preferred_region: r,
-                      required_labels: s,
-                    }),
-                  }),
-                  c = await l.json().catch(() => ({}));
-                if (!l.ok || !c.success)
-                  throw new Error(
-                    c.error || "Could not launch power-user stack.",
-                  );
-                (showToast(
-                  `Launched ${c.created.length} starter API hosts.`,
-                  "success",
-                ),
-                  await updateDashboardData(),
-                  switchView("launcher"));
-              } catch (e) {
-                showToast(
-                  e.message || "Could not launch power-user stack.",
-                  "error",
-                );
-              }
+          const form = document.getElementById("power-stack-form");
+          const submit = document.getElementById("power-stack-submit");
+          if (!form || !submit || submit.disabled || APP_STATE.demo_mode) return;
+          const feedback = document.getElementById("power-stack-feedback");
+          const links = document.getElementById("power-stack-links");
+          const report = (message, prefix) => {
+            feedback.hidden = false;
+            feedback.textContent = message;
+            links.hidden = !prefix;
+            for (const link of links.querySelectorAll("[data-stack-inventory]")) {
+              link.disabled = !prefix || !allowed();
+              link.onclick = () => {
+                if (!prefix || !allowed()) return;
+                window.ivWorkspacePresentation?.searchInventory(link.dataset.stackInventory, prefix);
+              };
+            }
+          };
+          const allowed = () => !window.ivWorkspace?.stale && !window.ivDashboardAccess?.paused &&
+            window.ivWorkspace?.allowed("fleet.manage") && !lockRequiresBilling();
+          if (!allowed()) return report("Check your workspace access before registering a test stack.");
+          if (!window.PublicKeyCredential) return report("Use a browser with passkeys to approve this registration.");
+          const field = name => document.getElementById("power-stack-" + name);
+          const count = field("count").valueAsNumber, hostCount = field("host-count").valueAsNumber;
+          const prefix = field("prefix").value.trim().toLowerCase().replace(/[^a-z0-9:_/-]+/g, "-").replace(/^-+|-+$/g, "");
+          for (const input of form.querySelectorAll("input,select")) {
+            if (!input.reportValidity()) return report(input.validationMessage);
+          }
+          if (hostCount > count) return report("Request at least one starter API per new server.");
+          if (!prefix) return report("Enter a name prefix with letters or numbers.");
+          field("prefix").value = prefix;
+          let payload;
+          try {
+            payload = {
+              count, host_count: hostCount, prefix,
+              placement_mode: field("placement-mode").value,
+              preferred_region: field("region").value.trim() || "any",
+              required_labels: field("labels").value.trim(),
+              ...window.ivCommercial?.host("stack-host-country"),
             };
-          if (APP_STATE.demo_mode) return a();
-          showActionPrompt("Launch power-user test stack", async (e) => a(e));
+          } catch (error) {
+            return report(error.message);
+          }
+          const controls = [...form.querySelectorAll("input:enabled,select:enabled,button:enabled")];
+          controls.forEach(control => { control.disabled = true; });
+          report("Waiting for passkey approval.");
+          const unknown = "Registration is unconfirmed. Check both inventories before trying again.";
+          showActionPrompt("Register test stack", async approval => {
+            try {
+              const response = await fetch("/client/api/power-stack/create", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Infraveil-Approval": approval },
+                body: JSON.stringify(payload),
+              });
+              const data = await response.json().catch(() => null);
+              if (window.ivWorkspace?.stale) return;
+              const valid = (rows, total, key) => Array.isArray(rows) && rows.length === total &&
+                rows.every(row => typeof row?.[key] === "string" && row[key].trim()) &&
+                new Set(rows.map(row => row[key])).size === total;
+              if (!response.ok && response.status < 500 && data?.error) {
+                report(data.error, response.status === 409 ? prefix : "");
+              } else if (!response.ok || data?.success !== true ||
+                  !valid(data.created, count, "agent_id") || !valid(data.launcher_hosts, hostCount, "host_id")) {
+                report(unknown, prefix);
+              } else {
+                report("Registered " + hostCount + (hostCount === 1 ? " server and " : " servers and ") +
+                  count + (count === 1 ? " starter API." : " starter APIs.") +
+                  " Check the inventory for assignment and connection status.", prefix);
+                try {
+                  await updateDashboardData();
+                } catch {
+                  if (allowed()) report("The stack was registered. Refresh the inventory to see its current status.", prefix);
+                }
+              }
+            } catch (error) {
+              if (!allowed()) return;
+              if (error.name === "NotAllowedError") report("Passkey approval cancelled. Nothing was registered.");
+              else report(unknown, prefix);
+            } finally {
+              if (!window.ivWorkspace?.stale && window.ivWorkspace?.allowed("fleet.manage")) {
+                controls.forEach(control => { control.disabled = false; });
+              }
+            }
+          });
         }
         function renderRolloutPlan(e) {
           const t = document.getElementById("rollout-launcher-list"),
             n = document.getElementById("rollout-api-list");
           if (!t || !n) return;
-          if (placementRolloutDirty && "rollout" === getCurrentViewId()) return;
+          if (placementRolloutDirty || t.contains(document.activeElement) || n.contains(document.activeElement)) return;
           const o = Array.isArray(e?.launcher_hosts)
               ? e.launcher_hosts.slice()
               : [],
@@ -702,6 +783,10 @@
             s = e?.rollout_plan || { launcher_order: [], api_order: [] },
             a = new Map((s.launcher_order || []).map((e) => [e.host_id, e])),
             i = new Map((s.api_order || []).map((e) => [e.agent_id, e]));
+          t.savedPlan = s;
+          t.savedHosts = new Map(o.map(host => [host.host_id, {
+            max_apis: host.max_apis ?? 25, weight: host.weight ?? 100, failover_host_id: host.failover_host_id || null
+          }]));
           ((t.innerHTML =
             o
               .sort(
@@ -722,7 +807,7 @@
                     Array.isArray(e.labels) && e.labels.length
                       ? e.labels.join(", ")
                       : "no labels";
-                return `\n                        <div class="rounded-xl border border-white/10 bg-black/20 px-5 py-4 space-y-4" data-rollout-launcher-host="${escapeHtml(e.host_id)}">\n                            <div class="grid lg:grid-cols-[1.2fr_90px_110px_110px_110px_1fr_auto] gap-3 items-end">\n                                <div class="min-w-0">\n                                    <div class="text-sm font-semibold text-white truncate">${escapeHtml(e.name)}</div>\n                                    <div class="text-[11px] mt-1 truncate" style="color: var(--text-muted)">${escapeHtml(e.assigned_agent_ids?.length || 0)} APIs • ${escapeHtml(e.region || "global")} • ${escapeHtml(s)}</div>\n                                </div>\n                                <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Use Order</div><input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-launcher-order" value="${escapeHtml(n.order || e.rollout_order || t + 1)}"></label>\n                                <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Delay Sec</div><input type="number" min="0" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-launcher-delay" value="${escapeHtml(n.delay_seconds || e.rollout_delay_seconds || 0)}"></label>\n                                <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Max APIs</div><input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-launcher-max-apis" value="${escapeHtml(e.max_apis || 25)}"></label>\n                                <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Placement Weight</div><input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-launcher-weight" value="${escapeHtml(e.weight || 100)}"></label>\n                                <label class="block min-w-0"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Backup Host</div><select class="ink-input rounded-lg px-3 py-2 text-sm w-full rollout-launcher-failover"><option value="">No backup selected</option>${r}</select></label>\n                                <button type="button" data-rollout-toggle-drain="${escapeHtml(e.host_id)}" data-rollout-drain="${e.draining ? "false" : "true"}" class="btn-secondary rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-widest whitespace-nowrap" title="Maintenance prevents new assignments and requests reassignment of eligible workloads.">${e.draining ? "Use Host" : "Maintenance"}</button>\n                            </div>\n                            <div class="text-[11px]" style="color: var(--text-muted)">Maintenance prevents new assignments. Review each reassignment and its runtime reports. A higher placement weight favors this host among eligible hosts.</div>\n                        </div>\n                    `;
+                return `\n                        <div class="rounded-xl border border-white/10 bg-black/20 px-5 py-4 space-y-4" data-rollout-launcher-host="${escapeHtml(e.host_id)}">\n                            <div class="grid lg:grid-cols-[1.2fr_90px_110px_110px_110px_1fr_auto] gap-3 items-end">\n                                <div class="min-w-0">\n                                    <div class="text-sm font-semibold text-white truncate">${escapeHtml(e.name)}</div>\n                                    <div class="text-[11px] mt-1 truncate" style="color: var(--text-muted)">${escapeHtml(e.assigned_agent_ids?.length || 0)} APIs • ${escapeHtml(e.region || "global")} • ${escapeHtml(s)}</div>\n                                </div>\n                                <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Saved order</div><input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-launcher-order" readonly value="${escapeHtml(n.order || e.rollout_order || t + 1)}"></label>\n                                <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Saved delay (s)</div><input type="number" min="0" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-launcher-delay" readonly value="${escapeHtml(n.delay_seconds || e.rollout_delay_seconds || 0)}"></label>\n                                <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Max APIs</div><input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-launcher-max-apis" required max="1000" value="${escapeHtml(e.max_apis || 25)}"></label>\n                                <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Placement Weight</div><input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-launcher-weight" required max="1000" value="${escapeHtml(e.weight || 100)}"></label>\n                                <label class="block min-w-0"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Backup Host</div><select class="ink-input rounded-lg px-3 py-2 text-sm w-full rollout-launcher-failover"><option value="">No backup selected</option>${r}</select></label>\n                                <button type="button" data-rollout-toggle-drain="${escapeHtml(e.host_id)}" data-rollout-drain="${e.draining ? "false" : "true"}" class="btn-secondary rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-widest whitespace-nowrap" title="Maintenance prevents new assignments and requests reassignment of eligible workloads.">${e.draining ? "Use Host" : "Maintenance"}</button>\n                            </div>\n                            <div class="text-[11px]" style="color: var(--text-muted)">Maintenance prevents new assignments. Review each reassignment and its runtime reports. A higher placement weight favors this host among eligible hosts.</div>\n                        </div>\n                    `;
               })
               .join("") ||
             '<div class="text-sm" style="color: var(--text-muted)">No launcher hosts to order yet.</div>'),
@@ -741,10 +826,22 @@
                       fleetSelectionState.currentLauncherHostId ||
                       o[0]?.host_id ||
                       "";
-                  return `\n                        <div class="rounded-xl border border-white/10 bg-black/20 px-5 py-4 grid lg:grid-cols-[1.3fr_90px_1fr_110px] gap-3 items-end" data-rollout-api-agent="${escapeHtml(e.agent_id)}">\n                            <div class="min-w-0">\n                                <div class="text-sm font-semibold text-white truncate">${escapeHtml(e.name)}</div>\n                                <div class="text-[11px] mt-1 truncate" style="color: var(--text-muted)">${escapeHtml(e.runtime_profile || "Multi-language")} · ${escapeHtml(e.type || "API workload")}</div>\n                            </div>\n                            <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Start Order</div><input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-api-order" value="${escapeHtml(n.order || t + 1)}"></label>\n                            <label class="block min-w-0"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Run On Host</div><select class="ink-input rounded-lg px-3 py-2 text-sm w-full rollout-api-host">${o.map((e) => `<option value="${escapeHtml(e.host_id)}" ${e.host_id === r ? "selected" : ""}>${escapeHtml(e.name)}</option>`).join("")}</select></label>\n                            <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Delay Sec</div><input type="number" min="0" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-api-delay" value="${escapeHtml(n.delay_seconds || 0)}"></label>\n                        </div>\n                    `;
+                  return `\n                        <div class="rounded-xl border border-white/10 bg-black/20 px-5 py-4 grid lg:grid-cols-[1.3fr_90px_1fr_110px] gap-3 items-end" data-rollout-api-agent="${escapeHtml(e.agent_id)}">\n                            <div class="min-w-0">\n                                <div class="text-sm font-semibold text-white truncate">${escapeHtml(e.name)}</div>\n                                <div class="text-[11px] mt-1 truncate" style="color: var(--text-muted)">${escapeHtml(e.runtime_profile || "Multi-language")} · ${escapeHtml(e.type || "API workload")}</div>\n                            </div>\n                            <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Saved order</div><input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-api-order" readonly value="${escapeHtml(n.order || t + 1)}"></label>\n                            <label class="block min-w-0"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Run On Host</div><select class="ink-input rounded-lg px-3 py-2 text-sm w-full rollout-api-host">${o.map((e) => `<option value="${escapeHtml(e.host_id)}" ${e.host_id === r ? "selected" : ""}>${escapeHtml(e.name)}</option>`).join("")}</select></label>\n                            <label class="block"><div class="text-[9px] uppercase tracking-widest mb-1" style="color: var(--text-subtle)">Saved delay (s)</div><input type="number" min="0" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli w-full rollout-api-delay" readonly value="${escapeHtml(n.delay_seconds || 0)}"></label>\n                        </div>\n                    `;
                 })
                 .join("") ||
               '<div class="text-sm" style="color: var(--text-muted)">No APIs to order yet.</div>'));
+          // An assignment or backup may be outside the active inventory page.
+          // Never silently substitute the first visible host for that target.
+          for (const el of t.querySelectorAll("[data-rollout-launcher-host]")) {
+            const select = el.querySelector(".rollout-launcher-failover");
+            const backup = t.savedHosts.get(el.dataset.rolloutLauncherHost).failover_host_id;
+            if (backup && !select.value) select.add(new Option("Saved backup outside this view",backup,true,true));
+          }
+          for (const el of n.querySelectorAll("[data-rollout-api-agent]")) {
+            const select = el.querySelector(".rollout-api-host");
+            const target = i.get(el.dataset.rolloutApiAgent)?.launcher_host_id;
+            if (target && select.value !== target) select.add(new Option("Assigned server outside this view",target,true,true));
+          }
           t.querySelectorAll("[data-rollout-toggle-drain]").forEach((button) => {
             button.addEventListener("click", () =>
               toggleLauncherDrain(button.dataset.rolloutToggleDrain, button.dataset.rolloutDrain === "true"),
@@ -752,15 +849,66 @@
           });
           bindPlacementDraftInputs();
         }
-        let leavingPreviewRole = false;
-        window.addEventListener("infraveil:preview-role-changed", () => { leavingPreviewRole = true; });
+        window.addEventListener("infraveil:preview-role-changing", () => {
+          dashboardAccess.switchingPreview=true;
+          dashboardAccess.epoch++;
+          for(const entry of dashboardAccess.requests.values())entry.controller.abort();
+          dashboardAccess.requests.clear();
+          clearTimeout(dashboardPollingInterval);clearTimeout(dashboardDrainTimer);
+          dashboardPollingInterval=dashboardDrainTimer=null;
+          dashboardRefreshQueuedAll=false;dashboardRefreshQueuedSections.clear();
+          dashboardRefreshQueuedReason="";pendingDashboardSections.clear();
+          dashboardRevision=pendingDashboardRevision=dashboardLastFullRefreshAt=0;
+          dashboardRevisionEpoch=pendingDashboardEpoch="";
+          accountReadGeneration++;
+          accountReadAt="";
+          fleetSelectionState.selectedWorkloadIds.clear();
+          fleetSelectionState.selectedLauncherHostIds.clear();
+          fleetSelection.saveStoredLauncherSelection();
+          fleetSelection.updateLauncherBulkActions();
+          updateWorkloadBulkActions();
+          window.ivClearFleetScope?.();
+          window.__ivFleetScopeGeneration=(window.__ivFleetScopeGeneration||0)+1;
+          for(const timer of fleetInventoryQueryTimers.values())clearTimeout(timer);
+          fleetInventoryQueryTimers.clear();
+          for(const state of fleetSurfaceState.values()){
+            state.refreshQueued=false;state.queryRevision++;state.payloads={};state.errorContext=null;
+          }
+          _opsState=_securityPolicy=_securityInsights=null;
+          window.__latestStatusPayload=window.__latestInfoPayload=window.__ivSecurityOverview=null;
+          window.__launcherHosts=[];window.__launcherAgents=[];window.__latestSecurityEvents=[];
+          _appLogs=[];_consoleLogs=[];_networkLogs=[];_internalNetworkLogs=[];_pipelineLogs=[];
+          lastDeploymentsSignature=lastAppLogsRenderSignature=lastIncidentRenderSignature="";
+          lastStatusPageRenderSignature=lastServiceCatalogRenderSignature="";
+          setLatestCommandReceipts([]);
+          for(const id of ["period-requests","usage-network","usage-servers","usage-security","usage-nodes"]){
+            const node=document.getElementById("billing-"+id);
+            if(node)node.textContent="—";
+          }
+          for(const id of ["launcher-host-grid","app-log-feed","console-feed","network-feed",
+              "internal-network-feed","pipeline-logs-feed","trust-receipt-list","capacity-audit-list"])
+            document.getElementById(id)?.replaceChildren();
+        });
+        window.addEventListener("infraveil:preview-role-changed", event => {
+          dashboardAccess.switchingPreview=false;
+          if(window.ivWorkspace.stale||dashboardAccess.paused)return;
+          const canRead=window.ivWorkspace.allowed("workspace.read");
+          for(const id of ["billing-request-window","billing-usage-window"]){
+            const node=document.getElementById(id);
+            if(node)node.textContent=canRead?"Awaiting operational reports.":"Your role does not include operational metrics.";
+          }
+          refreshAccountProjection(event.detail.account);
+          if(canRead){
+            updateDashboardData({reason:"preview-role",force:true});
+            startDashboardPolling();
+          }
+        });
         ((window.__demoAccessCode = APP_STATE.demo_access_code || ""),
           (window.__demoUsername = APP_STATE.demo_username || ""),
           setTimeout(() => setFeedbackSentiment("neutral"), 0),
           window.addEventListener("beforeunload", () => {
             try {
-              // A role transition has already replaced this document's revision.
-              if (leavingPreviewRole || window.ivWorkspace?.stale || logoutInProgress) return;
+              if (dashboardAccess.switchingPreview || window.ivWorkspace?.stale || logoutInProgress) return;
               // Beacon cannot carry this tab's explicit scope/CSRF headers.
               // Use the same scoped transport as other requests, once only.
               fetch(API.telemetry,{method:'POST',keepalive:true,
@@ -783,22 +931,70 @@
             }, 500));
         let placementPolicyDirty = !1,
           placementRolloutDirty = !1;
+        let placementSaving = false;
+        const assignmentFields = ".rollout-launcher-max-apis, .rollout-launcher-weight, .rollout-launcher-failover, .rollout-api-host";
+        const samplePlacement = () => !!window.ivWorkspace?.context?.synthetic;
+        window.ivPlacementPending = () => placementRolloutDirty || placementSaving;
+        function syncPlacementControls() {
+          const root = document.getElementById("view-rollout");
+          if (!root) return;
+          const sample = samplePlacement(), sequence = !!window.ivSequencePending?.();
+          const save = root.querySelector('[onclick="saveRolloutPlan()"]');
+          root.querySelector("#placement-sample-note").hidden = !sample;
+          const discard = root.querySelector("#discard-assignments");
+          discard.hidden = !placementRolloutDirty;
+          discard.disabled = placementSaving;
+          save.disabled = sample || !placementRolloutDirty || sequence || placementSaving;
+          for (const input of root.querySelectorAll(assignmentFields)) input.disabled = sample || sequence || placementSaving;
+          for (const action of root.querySelectorAll('[data-rollout-toggle-drain],[onclick="clearPlacementPlan()"],[onclick="rebalancePlacement()"]')) {
+            action.disabled = sample || sequence || placementSaving || placementRolloutDirty || placementPolicyDirty;
+          }
+          for (const input of root.querySelectorAll('#rollout-step-1 input, #rollout-step-1 select, #placement-required-labels, [onclick="savePlacementPolicy()"]')) {
+            input.disabled = sample || placementSaving;
+          }
+          if (!placementRolloutDirty && !placementSaving) {
+            root.querySelector("#assignment-status").textContent = sample ? "Sample assignments are read-only." :
+              sequence ? "Finish or reload the startup sequence before changing saved assignments." :
+              "Order and delays show saved values. Change them in Startup sequence.";
+          }
+        }
+        window.ivSyncPlacementControls = syncPlacementControls;
+        function discardAssignmentDraft() {
+          if (placementSaving) return;
+          placementRolloutDirty = false;
+          for (const input of document.querySelectorAll(assignmentFields)) input.value = input.dataset.savedValue;
+          syncPlacementControls();
+          window.ivSyncSequenceControls?.();
+          hydrateFleetSurface("rollout", {force:true});
+        }
+        function lockPlacementSave(busy) {
+          placementSaving = busy;
+          syncPlacementControls();
+          window.ivSyncSequenceControls?.();
+        }
         function resetPlacementDraft() {
           placementPolicyDirty = !1;
           placementRolloutDirty = !1;
+          window.ivResetSequence?.();
+          syncPlacementControls();
         }
         function markPlacementPolicyDirty() {
-          placementPolicyDirty = !0;
+          placementPolicyDirty = [...document.querySelectorAll('#view-rollout [data-policy-value]')].some(input => input.dataset.policyValue !== input.value);
+          document.getElementById("placement-policy-state").textContent = placementPolicyDirty ? "Save defaults or undo your edits before applying them to existing apps." : "";
+          syncPlacementControls();
         }
         function markPlacementRolloutDirty() {
-          placementRolloutDirty = !0;
+          placementRolloutDirty = [...document.querySelectorAll(assignmentFields)].some(input => input.dataset.savedValue !== input.value);
+          document.getElementById("assignment-status").textContent = "Unsaved server settings or app assignments. Save or discard these edits before changing the startup sequence.";
+          syncPlacementControls();
+          window.ivSyncSequenceControls?.();
         }
         function renderPlacementPolicy(e) {
           if (placementPolicyDirty) return;
           const t = e?.placement_policy || {},
             n = (e, t) => {
               const n = document.getElementById(e);
-              null != n && null != t && (n.value = t);
+              null != n && null != t && (n.value = t, n.dataset.policyValue = n.value);
             };
           (n("placement-mode", t.mode || "spread"),
             n("placement-region", t.preferred_region || "any"),
@@ -823,10 +1019,15 @@
           if (note && t.automatic_failover_unavailable_reason) note.textContent = t.automatic_failover_unavailable_reason;
         }
         function createLauncherHost() {
-          const e =
-              (
-                document.getElementById("launcher-host-name")?.value || ""
-              ).trim() || `launcher-${Math.floor(1e3 * Math.random())}`,
+          const register = document.getElementById("ns-register");
+          const submit = register?.querySelector('button[onclick="createLauncherHost()"]');
+          if (samplePlacement() || submit?.disabled || !window.ivWorkspace?.allowed("fleet.manage")) return;
+          const input = document.getElementById("launcher-host-name");
+          if (!input?.value.trim()) {
+            input?.focus();
+            return showToast("Enter a name for the server before registering it.", "error");
+          }
+          const e = input.value.trim(),
             t = (
               document.getElementById("launcher-host-region")?.value || "global"
             ).trim(),
@@ -840,6 +1041,7 @@
               document.getElementById("launcher-host-weight")?.value || 100,
             ),
             s = async (s = "") => {
+              if (submit) submit.disabled = true;
               try {
                 const a = { "Content-Type": "application/json" };
                 APP_STATE.demo_mode || (a["X-Infraveil-Approval"] = s);
@@ -856,8 +1058,8 @@
                     }),
                   }),
                   l = await i.json().catch(() => ({}));
-                if (!i.ok || !l.success)
-                  throw new Error(l.error || "Could not create launcher host.");
+                if (!i.ok || !l.success || !l.host_id)
+                  throw new Error(l.error || "Registration could not be confirmed. Check the inventory before retrying.");
                 const d = document.getElementById("launcher-host-name"),
                   u = document.getElementById("launcher-host-region"),
                   p = document.getElementById("launcher-host-labels"),
@@ -868,15 +1070,19 @@
                   u && (u.value = ""),
                   p && (p.value = ""),
                   m && (m.value = "25"),
-                  g && (g.value = "100"),
-                  await updateDashboardData(),
-                  switchView("launcher"));
-                if (l.host_id) window.ivWorkspacePresentation?.registered(l.host_id, l.name || e, "launcher");
+                  g && (g.value = "100"));
+                if (register && !register.hidden) document.getElementById("ns-new-server")?.click();
+                if (document.body.classList.contains("iv-signed") && window.ivNorthStar) window.ivNorthStar.serverRegistered(l.host_id,l.name || e);
+                else if (getCurrentViewId() === "launcher") window.ivWorkspacePresentation?.registered(l.host_id, l.name || e, "launcher");
+                try { await updateDashboardData(); }
+                catch { showToast("Registered. Refresh Servers to see its connection status.", "info"); }
               } catch (e) {
                 showToast(
                   e.message || "Could not create launcher host.",
                   "error",
                 );
+              } finally {
+                if (submit) submit.disabled = false;
               }
             };
           if (APP_STATE.demo_mode) return s();
@@ -929,7 +1135,7 @@
         async function deleteSelectedLauncherHosts() {
           const ids = [...fleetSelectionState.selectedLauncherHostIds];
           const title = "Delete selected servers";
-          if (!(await reviewFleetTargets(title, "server", ids, { danger: true }))) return;
+          if (!(await reviewFleetTargets(title, "server", ids, { danger: true, serverCommand:"delete-server" }))) return;
           const submit = async (approval = "") => {
             const headers = { "Content-Type": "application/json" };
             if (!APP_STATE.demo_mode) headers["X-Infraveil-Approval"] = approval;
@@ -952,7 +1158,25 @@
           };
           return APP_STATE.demo_mode ? submit() : showActionPrompt(title, submit);
         }
-        function markLauncherCommandPending(e, t) {
+// Workload fan-out returns per-agent command IDs in the receipt ledger. Never synthesize a
+// launcher receipt for a fan-out request, even when there is just one workload.
+async function readLauncherResult(response,command) {
+  const result=await response.json().catch(()=>null)
+  return launcherResult(result,command,response.ok)
+}
+function launcherResult(result,command,ok=true){
+  const ids=result?.command_ids
+  const fanout=command==='restart-agents'||command==='stop-agents'
+  if(!ok || result?.success!==true || result.command!==command ||
+     !Array.isArray(ids) || (!fanout && ids.length!==1) ||
+     ids.some(id=>typeof id!=='string'||!id.trim()||id.trim()!==id) ||
+     new Set(ids).size!==ids.length){
+    const label=command==='capacity-diagnostic'?'capacity request':'command'
+    throw new Error('No '+label+' receipt was confirmed. Check Recent operations before retrying.')
+  }
+  return {count:ids.length, launcherReceipt:fanout?null:ids[0]}
+}
+        function markLauncherCommandPending(e, t, receiptId="") {
           const n = new Set((Array.isArray(e) ? e : [e]).map(canonicalLauncherHostId).filter(Boolean));
           if (!n.size || !Array.isArray(window.__launcherHosts)) return;
           const o = Math.floor(Date.now() / 1000);
@@ -962,7 +1186,7 @@
             return {
               ...e,
               current_command_receipt: {
-                ...(e.current_command_receipt || {}),
+                ...(receiptId ? {command_id:receiptId,launcher_host_id:r} : e.current_command_receipt || {}),
                 command: t,
                 status: "queued",
                 queued_at: o,
@@ -984,8 +1208,18 @@
               "capacity-diagnostic": "Run capacity diagnostic",
               "clear-workspace": "Clear workspace",
             };
-          if (!(await reviewFleetTargets(n[e] || e, "server", t, { danger: ["stop", "stop-agents", "clear-workspace"].includes(e) }))) return;
+          const diagnosticBlocked = () => {
+            if (e !== "capacity-diagnostic") return false;
+            const reason = fleetSelection.capacityDiagnosticBlock(t);
+            if (reason) showToast("Diagnostic unavailable. " + reason + ".", "error");
+            return !!reason;
+          };
+          if (diagnosticBlocked()) return;
+          if (!(await reviewFleetTargets(n[e] || e, "server", t, { serverCommand:e, danger: ["stop", "stop-agents", "clear-workspace"].includes(e) }))) return;
+          if (diagnosticBlocked()) return;
           const o = async (o = "") => {
+            if (diagnosticBlocked()) return;
+            let emptyServers = 0;
             const { completed: c, failed: s, cancelled } = await runFleetTargetRequests(t, async a => {
                 const t = { "Content-Type": "application/json" };
                 APP_STATE.demo_mode || (t["X-Infraveil-Approval"] = o);
@@ -995,9 +1229,26 @@
                   body: JSON.stringify({ command: e, launcher_host_id: a }),
                 });
                 if (!i.ok) throw new Error("Action denied");
-                markLauncherCommandPending([a], e);
+                if (APP_STATE.demo_mode) markLauncherCommandPending([a], e);
+                else {
+                  const ticket = await readLauncherResult(i,e);
+                  if (!ticket.count) emptyServers++;
+                  if (ticket.launcherReceipt) markLauncherCommandPending([a],e,ticket.launcherReceipt);
+                }
             });
-            const r = c.length;
+            const r = c.length-emptyServers;
+            if (!APP_STATE.demo_mode) {
+              updateDashboardData();
+              if(r && e==="capacity-diagnostic")setTimeout(()=>switchView("capacity-audit"),250);
+              const summary=[];
+              if(r)summary.push(e==="capacity-diagnostic"
+                ? "Capacity audit requested for "+r+" selected server"+(r===1?"":"s")+". Reports arrive separately."
+                : (n[e]||e)+" queued on "+r+" server"+(r===1?"":"s")+".");
+              if(emptyServers)summary.push("No assigned workloads on "+emptyServers+" server"+(emptyServers===1?"":"s")+".");
+              if(s)summary.push(s+" unconfirmed or rejected. Check Recent operations before retrying.");
+              showToast(summary.join(" ")+cancelled,s?"error":cancelled||!r?"info":"success");
+              return;
+            }
             (c.length && markLauncherCommandPending(c, e),
               updateDashboardData(),
               r && "restart" === e &&
@@ -1022,9 +1273,18 @@
         async function clearAllLaunchers() {
           const ids = (window.__launcherHosts || []).map(launcherHostIdentity).filter(Boolean);
           if (!ids.length) return void showToast("No launcher hosts to clear.", "error");
+          const panel=document.getElementById("launcher-maintenance");
+          if (panel) {
+            const shown=new Set(Array.from(document.querySelectorAll("#launcher-host-grid [data-launcher-host-id]"),
+              row=>row.dataset.launcherHostId));
+            if (panel.inert || shown.size !== ids.length || ids.some(id=>!shown.has(id))) {
+              return void showToast("The server list changed. Refresh it and review the visible servers again.", "error");
+            }
+          }
           const title = "Clear launcher workspaces";
           if (!(await reviewFleetTargets(title, "server", ids, {
-            danger: true, detail: "Clear local workspace data on these launchers. The servers stay registered and the dashboard can rehydrate them.",
+            danger: true, serverCommand:"clear-workspace", detail: "Stop managed apps on "+ids.length+(ids.length===1?" server":" servers")+
+              " and remove local working files and runtime logs. This can interrupt traffic. Registration and approvals remain. Apps may start again on sync. There is no undo.",
           }))) return;
           const submit = async (approval = "") => {
             const headers = { "Content-Type": "application/json" };
@@ -1034,8 +1294,15 @@
                 method: "POST", headers, body: JSON.stringify({ command: "clear-workspace", launcher_host_id: id }),
               });
               if (!response.ok) throw new Error("Action denied");
+              if(!APP_STATE.demo_mode)await readLauncherResult(response,"clear-workspace");
             });
             await updateDashboardData();
+            if(!APP_STATE.demo_mode){
+              showToast("Clear workspace queued on "+completed.length+" server"+(completed.length===1?"":"s")+"."+
+                (failed?" "+failed+" unconfirmed or rejected. Check Recent operations before retrying.":"")+cancelled,
+                failed?"error":cancelled?"info":"success");
+              return;
+            }
             showToast(`Clear sent to ${completed.length} launcher${completed.length === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""}.${cancelled}`,
               failed ? "error" : cancelled ? "info" : "success");
           };
@@ -1100,87 +1367,72 @@
             },
           });
         }
-        function saveRolloutPlan() {
-          const e = Array.from(
-              document.querySelectorAll("[data-rollout-launcher-host]"),
-            ).map((e) => ({
-              host_id: e.getAttribute("data-rollout-launcher-host"),
-              order: Number(
-                e.querySelector(".rollout-launcher-order")?.value || 1,
-              ),
-              delay_seconds: Number(
-                e.querySelector(".rollout-launcher-delay")?.value || 0,
-              ),
-              max_apis: Number(
-                e.querySelector(".rollout-launcher-max-apis")?.value || 25,
-              ),
-              weight: Number(
-                e.querySelector(".rollout-launcher-weight")?.value || 100,
-              ),
-              failover_host_id:
-                e.querySelector(".rollout-launcher-failover")?.value || null,
-            })),
-            t = Array.from(
-              document.querySelectorAll("[data-rollout-api-agent]"),
-            ).map((e) => ({
-              agent_id: e.getAttribute("data-rollout-api-agent"),
-              order: Number(e.querySelector(".rollout-api-order")?.value || 1),
-              launcher_host_id:
-                e.querySelector(".rollout-api-host")?.value ||
-                fleetSelectionState.currentLauncherHostId ||
-                "",
-              delay_seconds: Number(
-                e.querySelector(".rollout-api-delay")?.value || 0,
-              ),
-            })),
-            existingPlan = window.__latestStatusPayload?.rollout_plan || {},
-            launcherOrder = new Map((existingPlan.launcher_order || []).map((item) => [String(item.host_id || ""), item])),
-            apiOrder = new Map((existingPlan.api_order || []).map((item) => [String(item.agent_id || ""), item])),
-            n = async (n = "") => {
-              e.forEach((item) => launcherOrder.set(String(item.host_id || ""), item));
-              t.forEach((item) => apiOrder.set(String(item.agent_id || ""), item));
-              const o = { "Content-Type": "application/json" };
-              APP_STATE.demo_mode || (o["X-Infraveil-Approval"] = n);
-              const r = await fetch("/client/api/rollout/order", {
-                  method: "POST",
-                  headers: o,
-                  body: JSON.stringify({
-                    rollout_plan: {
-                      launcher_order: Array.from(launcherOrder.values()),
-                      api_order: Array.from(apiOrder.values()),
-                    },
-                  }),
-                }),
-                s = await r.json().catch(() => ({}));
-              if (!r.ok || !s.success)
-                throw new Error(s.error || "Could not save rollout order.");
-              return s;
-            };
-          if (APP_STATE.demo_mode)
-            return n()
-              .then(() => {
-                (placementRolloutDirty = !1,
-                  showToast("Rollout order saved.", "success"),
-                  updateDashboardData());
-              })
-              .catch((e) =>
-                showToast(
-                  e.message || "Could not save rollout order.",
-                  "error",
-                ),
-              );
-          showActionPrompt("Save rollout order", async (e) => {
-            try {
-              (await n(e),
-                (placementRolloutDirty = !1),
-                showToast("Rollout order saved.", "success"),
-                await updateDashboardData());
-            } catch (e) {
-              showToast(e.message || "Could not save rollout order.", "error");
+        async function saveRolloutPlan() {
+          if (samplePlacement() || placementSaving) return;
+          if (!placementRolloutDirty) return showToast("No changes to server settings or assignments.");
+          if (window.ivSequencePending?.()) return showToast("Save or reload the startup sequence first. Assignment changes are retained.", "error");
+          const invalid = document.querySelector("#ns-placement-choices [data-rollout-launcher-host] input:invalid");
+          if (invalid) {
+            document.querySelector('[data-ns-placement="2"]').click();
+            return invalid.reportValidity();
+          }
+          const editor = document.getElementById("rollout-launcher-list");
+          const saved = editor.savedPlan;
+          const plan = structuredClone(saved);
+          const servers = new Map(plan.launcher_order.map(row => [row.host_id,row]));
+          const apps = new Map(plan.api_order.map(row => [row.agent_id,row]));
+          const changedSettings = [];
+          for (const item of document.querySelectorAll("[data-rollout-launcher-host]")) {
+            const row = servers.get(item.dataset.rolloutLauncherHost);
+            if (!row) return showToast("Reload to see the current server assignments.", "error");
+            for (const [key,suffix] of [["max_apis","max-apis"],["weight","weight"],["failover_host_id","failover"]]) {
+              const input = item.querySelector(".rollout-launcher-" + suffix);
+              if (input.dataset.savedValue === input.value) continue;
+              row[key] = key === "failover_host_id" ? input.value || null : input.valueAsNumber;
+              changedSettings.push([row.host_id,key,editor.savedHosts.get(row.host_id)[key]]);
             }
-          });
+          }
+          for (const item of document.querySelectorAll("[data-rollout-api-agent]")) {
+            const row = apps.get(item.dataset.rolloutApiAgent);
+            const target = item.querySelector(".rollout-api-host").value;
+            if (!row || !target) return showToast("Reload to see the current workload assignments.", "error");
+            if (target !== item.querySelector(".rollout-api-host").dataset.savedValue) row.launcher_host_id = target;
+          }
+          const save = async (approval = "") => {
+            const read = await fetch("/client/api/rollout/order", {cache:"no-store"});
+            if (!read.ok) throw Error("Could not check the saved assignments.");
+            const current = await read.json();
+            if (!current.revision || JSON.stringify(current.rollout_plan) !== JSON.stringify(saved) ||
+                changedSettings.some(([id,key,previous]) => current.server_settings?.[id]?.[key] !== previous)) {
+              throw Error("The saved settings or assignments changed. Discard your edits and review the latest values.");
+            }
+            const headers = {"Content-Type":"application/json"};
+            if (!APP_STATE.demo_mode) headers["X-Infraveil-Approval"] = approval;
+            const response = await fetch("/client/api/rollout/order", {
+              method:"POST", headers, body:JSON.stringify({rollout_plan:plan,expected_revision:current.revision}),
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw Error(result.error || "Could not save assignments.");
+            placementRolloutDirty = false;
+            window.ivResetSequence?.();
+            showToast("Server settings and assignments saved. Check runtime reports separately.", "success");
+            await updateDashboardData();
+            if (getCurrentViewId() === "rollout") await hydrateFleetSurface("rollout",{force:true});
+          };
+          const submit = async approval => {
+            lockPlacementSave(true);
+            try {await save(approval);}
+            catch (error) {
+              document.getElementById("assignment-status").textContent = error.message;
+              showToast(error.message,"error");
+            } finally {lockPlacementSave(false);}
+          };
+          if (APP_STATE.demo_mode) return submit();
+          showActionPrompt("Save server settings and app assignments",submit);
         }
         function savePlacementPolicy() {
+          if (samplePlacement() || placementSaving) return;
+          if (!document.getElementById("placement-max-apis").reportValidity()) return;
           const e = {
               mode:
                 document.getElementById("placement-mode")?.value || "spread",
@@ -1215,25 +1467,19 @@
                   placement_policy: r.placement_policy,
                 }));
             };
-          if (APP_STATE.demo_mode)
-            return t()
-              .then(() => showToast("Placement policy saved.", "success"))
-              .catch((e) =>
-                showToast(
-                  e.message || "Could not save placement policy.",
-                  "error",
-                ),
-              );
-          showActionPrompt("Save placement policy", async (e) => {
+          const submit = async approval => {
+            lockPlacementSave(true);
+            const state = document.getElementById("placement-policy-state");
             try {
-              (await t(e), showToast("Placement policy saved.", "success"));
-            } catch (e) {
-              showToast(
-                e.message || "Could not save placement policy.",
-                "error",
-              );
-            }
-          });
+              await t(approval);
+              state.textContent = "Defaults saved for new apps. Existing assignments have not changed.";
+              showToast("Placement defaults saved.", "success");
+            } catch (error) {
+              state.textContent = error.message || "Could not save placement defaults.";
+            } finally {lockPlacementSave(false);}
+          };
+          if (APP_STATE.demo_mode) return submit();
+          showActionPrompt("Save placement policy",submit);
         }
         function bindPlacementDraftInputs() {
           [
@@ -1248,6 +1494,7 @@
           ].forEach((e) => {
             const t = document.getElementById(e);
             if (!t || "1" === t.dataset.dirtyBound) return;
+            t.dataset.policyValue = t.value;
             const n = "checkbox" === t.type ? "change" : "input";
             (t.addEventListener(n, () => {
               markPlacementPolicyDirty();
@@ -1258,56 +1505,51 @@
                 }),
               (t.dataset.dirtyBound = "1"));
           });
-          document
-            .querySelectorAll(
-              ".rollout-launcher-order, .rollout-launcher-delay, .rollout-launcher-max-apis, .rollout-launcher-weight, .rollout-launcher-failover, .rollout-api-order, .rollout-api-host, .rollout-api-delay",
-            )
-            .forEach((e) => {
+          document.querySelectorAll(assignmentFields).forEach((e) => {
               if (!e || "1" === e.dataset.rolloutDirtyBound) return;
+              e.dataset.savedValue = e.value;
               const t = "SELECT" === e.tagName ? "change" : "input";
               (e.addEventListener(t, markPlacementRolloutDirty),
                 "input" === t && e.addEventListener("change", markPlacementRolloutDirty),
                 (e.dataset.rolloutDirtyBound = "1"));
             });
+          syncPlacementControls();
         }
         function rebalancePlacement() {
-          const e = {
-              mode:
-                document.getElementById("placement-mode")?.value || "spread",
-              preferred_region:
-                document.getElementById("placement-region")?.value || "any",
-              required_labels:
-                document.getElementById("placement-required-labels")?.value ||
-                "",
-            },
-            t = async (t = "") => {
-              const n = { "Content-Type": "application/json" };
-              APP_STATE.demo_mode || (n["X-Infraveil-Approval"] = t);
-              const o = await fetch("/client/api/placement/rebalance", {
-                  method: "POST",
-                  headers: n,
-                  body: JSON.stringify(e),
-                }),
-                r = await o.json().catch(() => ({}));
-              if (!o.ok || !r.success)
-                throw new Error(r.error || "Could not rebalance fleet.");
-              (await updateDashboardData(),
-                showToast(
-                  `Rebalanced ${Array.isArray(r.assignments) ? r.assignments.length : 0} APIs across the fleet.`,
-                  "success",
-                ));
-            };
-          if (APP_STATE.demo_mode)
-            return t().catch((e) =>
-              showToast(e.message || "Could not rebalance fleet.", "error"),
-            );
-          showActionPrompt("Rebalance fleet placement", async (e) => {
+          if (samplePlacement() || placementSaving || placementPolicyDirty || placementRolloutDirty || window.ivSequencePending?.()) return;
+          const submit = async (approval = "") => {
+            lockPlacementSave(true);
+            const panel = document.getElementById("placement-result");
+            panel.hidden = false;
+            panel.textContent = "Checking assignments across this workspace…";
             try {
-              await t(e);
-            } catch (e) {
-              showToast(e.message || "Could not rebalance fleet.", "error");
-            }
-          });
+              const headers = { "Content-Type": "application/json" };
+              if (!APP_STATE.demo_mode) headers["X-Infraveil-Approval"] = approval;
+              // No overrides. The server resolves its currently saved policy.
+              const response = await fetch("/client/api/placement/rebalance", {method:"POST",headers,body:"{}"});
+              const result = await response.json();
+              if (!response.ok || !Array.isArray(result.assignments) || !Array.isArray(result.blocked)) {
+                throw Error(result.error || "The placement outcome could not be confirmed. Check the assignments before retrying.");
+              }
+              const moved = result.assignments.filter(item => item.host_id !== item.previous_host_id).length;
+              const unchanged = result.assignments.length - moved;
+              panel.textContent = moved + " reassigned · " + unchanged + " unchanged · " + result.blocked.length + " blocked. Check runtime reports separately.";
+              const names = new Map((window.__launcherAgents || []).map(item => [item.agent_id,item.name]));
+              const hosts = new Map((window.__launcherHosts || []).map(item => [item.host_id,item.name]));
+              for (const item of [...result.blocked,...result.assignments.filter(row => row.host_id !== row.previous_host_id)]) {
+                const line = document.createElement("p");
+                line.textContent = (names.get(item.agent_id) || item.agent_id) + " · " +
+                  (item.reason || (item.previous_host_id ? (hosts.get(item.previous_host_id) || item.previous_host_id) + " → " + (hosts.get(item.host_id) || item.host_id) : "Assignment blocked."));
+                panel.append(line);
+              }
+              window.ivResetSequence?.();
+              await updateDashboardData();
+            } catch (error) {
+              panel.textContent = error.message + " Check current assignments before retrying.";
+            } finally {lockPlacementSave(false);}
+          };
+          if (APP_STATE.demo_mode) return submit();
+          showActionPrompt("Apply saved defaults across this workspace",submit);
         }
         function showLauncherDrainResult(hostId, requestedDrain, result, refreshWarning = "") {
           const actions = Array.isArray(result.actions) ? result.actions : [],
@@ -1448,7 +1690,7 @@
             document
               .getElementById("demo-questionnaire-modal")
               ?.classList.add("hidden"),
-            !lockRequiresBilling() && (e || t))
+            !APP_STATE.demo_mode && !lockRequiresBilling() && document.getElementById("power-stack-form") && (e || t))
           ) {
             const r = t ? o : 1,
               s = e ? n : 1;

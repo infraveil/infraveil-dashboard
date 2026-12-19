@@ -41,10 +41,21 @@
               .map((e) => e.trim())
               .filter(Boolean),
           );
+          const label=value=>value.replaceAll("_"," ").replace(/^./,letter=>letter.toUpperCase());
+          const summary=document.getElementById(t+"-summary");
+          if(summary)summary.textContent=s.size?[...s].map(label).join(" · "):"None selected";
+          r.oninput=()=>{
+            const key={"sec-learn-tools":"allowed_tools","sec-learn-sources":"sources","sec-learn-objectives":"objectives"}[t];
+            if(key){
+              _learningEngine[key]=r.value.split(",").map(value=>value.trim()).filter(Boolean);
+              window.ivPipelineDraftDirty=true;
+            }
+            renderLearningValueChips(e,t,n);
+          };
           o.innerHTML = n
             .map((e) => {
               const n = s.has(e);
-              return `<button type="button" data-field="${escapeHtml(t)}" data-value="${escapeHtml(e)}" onclick="toggleLearningValue(this.dataset.field, this.dataset.value)" class="px-2.5 py-1.5 rounded-lg text-[10px] font-mono-cli border transition-colors ${n ? "text-blue-300" : "text-gray-400"}" style="border-color:${n ? "rgba(59,130,246,0.35)" : "var(--table-border)"};background:${n ? "rgba(59,130,246,0.12)" : "var(--nav-hover)"}">${escapeHtml(e)}</button>`;
+              return `<button type="button" aria-pressed="${n}" data-field="${escapeHtml(t)}" data-value="${escapeHtml(e)}" onclick="toggleLearningValue(this.dataset.field, this.dataset.value)" class="px-2.5 py-1.5 rounded-lg text-[10px] font-mono-cli border transition-colors ${n ? "text-blue-300" : "text-gray-400"}" style="border-color:${n ? "rgba(59,130,246,0.35)" : "var(--table-border)"};background:${n ? "rgba(59,130,246,0.12)" : "var(--nav-hover)"}">${escapeHtml(label(e))}</button>`;
             })
             .join("");
         }
@@ -57,8 +68,9 @@
               .filter(Boolean),
             r = new Set(o);
           (r.has(t) ? r.delete(t) : r.add(t),
-            (n.value = Array.from(r).join(", ")),
-            renderLearningEngine());
+            (n.value = Array.from(r).join(", ")));
+          n.dispatchEvent(new Event("input",{bubbles:true}));
+          [...document.getElementById(e+"-quick").children].find(b=>b.dataset.value===t)?.focus({preventScroll:true});
         }
         function _hasDimension(e) {
           return (_telemetryDimensions || [])
@@ -407,9 +419,9 @@
               (n.innerHTML = [
                 _renderMetricCard(
                   "activity",
-                  "Requests Seen",
+                  "Stored requests · workspace",
                   summaryCount(i.network_events),
-                  "retained request reports",
+                  window.ivWorkspace?.context?.synthetic ? "Preview examples below are not stored reports." : "Retained workspace reports, independent of the viewing filter.",
                 ),
                 _renderMetricCard(
                   "shield",
@@ -497,7 +509,16 @@
             e,
           );
         }
+        function showPipelineTargets() {
+          const note=document.getElementById("pipeline-save-targets");
+          if(!note)return;
+          const stacks=(_pipelineStacks||[]).map(stack=>pipelineTargetLabel(stack));
+          note.textContent="Viewing "+(window.getFleetScopeLabel?.()||"Entire fleet")+" · "+
+            (window.ivPipelineDraftDirty?"Unsaved changes · ":"")+(stacks.join(" · ")||"Loading stack targets…");
+        }
+        window.addEventListener("iv:fleet-scope-change",showPipelineTargets);
         function renderPipelineBuilder() {
+          showPipelineTargets();
           if (shouldPreserveActiveView("pipelines")) return;
           (persistActivePipelineStackFromEditor(),
             renderPipelineStackManager(),
@@ -516,6 +537,7 @@
             renderLearningEngine(),
             renderLearningTools());
           const e = document.getElementById("sec-telemetry-dimensions");
+          if (e && typeof starDimensionFeedback==="function")starDimensionFeedback(e);
           (e && (e.value = (_telemetryDimensions || []).join(", ")),
             renderLearningInsights(),
             lucide.createIcons());
@@ -534,6 +556,10 @@
           const stacks = Array.isArray(_pipelineStacks) && _pipelineStacks.length
             ? _pipelineStacks : [{ name: "Current stack", telemetry_pipeline: _telemetryPipeline, response_pipeline: _responsePipeline }];
           stacks.forEach((stack) => {
+            if (typeof starDimensionsError==="function" && stack.telemetry_dimensions){
+              const reason=starDimensionsError(stack.telemetry_dimensions);
+              if(reason)errors.push((stack.name||"Stack")+" · "+reason);
+            }
             const telemetry = Array.isArray(stack.telemetry_pipeline) ? stack.telemetry_pipeline : [];
             const response = Array.isArray(stack.response_pipeline) ? stack.response_pipeline : [];
             [[telemetry, "telemetry", "Capture"], [response, "response", "Action"]].forEach(([stages, kind, label]) => stages.forEach((stage, index) => {
@@ -547,6 +573,22 @@
           });
           return errors;
         }
+        function pipelineTargetLabel(stack, review=false) {
+          const workloads=stack.target_mode==="agents",
+            ids=(workloads ? stack.target_agent_ids : stack.target_launcher_host_ids)||[],
+            noun=workloads?"workload":"server",
+            scope=window.getFleetScope?.(),
+            hosts=window.__macroStatusPayload?.launcher_hosts||window.__latestStatusPayload?.launcher_hosts||[];
+          let target=review?"every app in this workspace":"Entire workspace";
+          if (workloads || stack.target_mode==="launcher_hosts") {
+            const names=ids.slice(0,3).map(id=>{
+              if(scope?.id===id && scope.label)return scope.label;
+              return (workloads?agentNames[id]:hosts.find(h=>h.host_id===id)?.name) || "Name unavailable";
+            });
+            target=ids.length+" "+noun+(ids.length===1?"":"s")+(names.length?" ("+names.join(", ")+(ids.length>3?", …":"")+")":"");
+          }
+          return (stack.name||"Stack")+(stack.enabled===false?" (disabled)":"")+" → "+target;
+        }
         function pipelineDraftSnapshot() {
           const controls = [...(document.getElementById("view-pipelines")?.querySelectorAll("input,select,textarea") || [])].map((control) => ({ id: control.id || "", value: control.value, checked: !!control.checked }));
           return JSON.stringify({ stacks: _pipelineStacks, telemetry: _telemetryPipeline, response: _responsePipeline, modules: _customDefenseModules, learning: _learningEngine, controls });
@@ -556,10 +598,11 @@
             return showToast("Resolve workspace access before saving a pipeline.", "error");
           persistActivePipelineStackFromEditor();
           const validationErrors = validatePipelineBeforeSave();
+          if(window.ivGatewayStageEditor?.reviewFeedback?.(validationErrors))return;
           if (validationErrors.length) return showToast(validationErrors[0], "error");
           const reviewedDraft = pipelineDraftSnapshot();
           if (!APP_STATE.demo_mode) {
-            const targets = (_pipelineStacks || []).map((stack) => `${stack.name || "Stack"}: ${stack.target_mode === "agents" ? `${(stack.target_agent_ids || []).length} named apps` : stack.target_mode === "launcher_hosts" ? `${(stack.target_launcher_host_ids || []).length} named servers` : "every app in this workspace"}`).join("\n") || "Current stack: every app in this workspace";
+            const targets = (_pipelineStacks || []).map(stack=>pipelineTargetLabel(stack,true)).join("\n") || "Current stack: every app in this workspace";
             if (!(await ivConfirm(`Apply the reviewed pipeline configuration to these targets?\n\n${targets}\n\nCapture and action stages can change live gateway decisions.`, { title: "Review pipeline targets", confirmText: "Continue to approval" }))) return;
             if (window.ivDashboardAccess?.paused || APP_STATE.payment_required || APP_STATE.workspace_locked) return;
           }
@@ -751,25 +794,28 @@
                 },
               );
         }
-        async function exportPipelineStack() {
+        async function exportPipelineStack(button=document.activeElement) {
+          const allowed=reportAccess("security.manage");
+          if(!allowed()||activeExport)return;
+          const report=reportStatus(button,"Saved pipeline configuration · All stacks");
+          const request=activeExport=new AbortController();
+          const timeout=setTimeout(()=>request.abort(),12000);
           try {
-            const e = await fetch("/client/api/security/pipeline-stack");
-            if (!e.ok) throw new Error("Failed to export stack");
-            const t = await e.json(),
-              n = new Blob([JSON.stringify(t, null, 2)], {
-                type: "application/json",
-              }),
-              o = URL.createObjectURL(n),
-              r = document.createElement("a");
-            ((r.href = o),
-              (r.download = `infraveil-pipeline-stack-${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
-              document.body.appendChild(r),
-              r.click(),
-              r.remove(),
-              URL.revokeObjectURL(o),
-              showToast("Pipeline stack exported.", "info"));
-          } catch (e) {
-            showToast(e.message || "Failed to export pipeline stack", "error");
+            report("Preparing saved settings. Unsaved edits are excluded.");
+            const response=await fetch("/client/api/security/pipeline-stack",{cache:"no-store",signal:request.signal});
+            if(!response.ok)throw new Error();
+            const data=await response.json();
+            if(!allowed() || request!==activeExport)return;
+            if(request.signal.aborted || data?.client_id!==window.ivWorkspace.id || !Array.isArray(data.pipeline_stacks))
+              throw new Error();
+            const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+            deliverReport("infraveil-pipeline-stack-"+Date.now()+".json",blob,report,allowed,"Unsaved edits are excluded.");
+          }catch{
+            if(allowed() && request===activeExport)
+              report("Saved settings unavailable. No download requested. Check access and try again.");
+          }finally{
+            clearTimeout(timeout);
+            if(activeExport===request)activeExport=null;
           }
         }
         function triggerPipelineImport() {
@@ -784,78 +830,15 @@
           showToast("Local draft reset to defaults. Review targets and save deliberately to apply.", "info");
         }
         async function clearInternalNetworkLogs() {
-          if (APP_STATE.demo_mode) {
-            try {
-              const e = await fetch(API.internalNetworkClear, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({}),
-              });
-              if (!e.ok) {
-                const t = await e.json().catch(() => ({}));
-                throw new Error(
-                  t.error || `Failed to clear internal trace (${e.status})`,
-                );
-              }
-            } catch (e) {
-              return void showToast(
-                e.message || "Failed to clear internal trace",
-                "error",
-              );
-            }
-            ((_internalNetworkLogs = []),
-              expandedInternalNetworkIds.clear(),
-              (internalNetworkClearedNoticeActive = !0));
-            const e = document.getElementById("internal-network-feed");
-            return (
-              e &&
-                (e.innerHTML =
-                  '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)"><i data-lucide="check-circle" class="w-6 h-6 mx-auto mb-2 text-emerald-500"></i> Demo: Internal trace cleared.</div>'),
-              lucide.createIcons(),
-              showToast("Demo: Internal trace cleared!", "info"),
-              void setTimeout(() => {
-                ((internalNetworkClearedNoticeActive = !1),
-                  updateDashboardData());
-              }, 2e3)
-            );
-          }
-          showActionPrompt("Clear internal trace", async (e) => {
-            const t = document.getElementById("internal-network-feed");
-            t &&
-              (t.innerHTML =
-                '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Clearing internal trace...</div>');
-            try {
-              const n = await fetch(API.internalNetworkClear, {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-Infraveil-Approval": e,
-                },
-                body: JSON.stringify({}),
-              });
-              if (!n.ok) {
-                const e = await n.json().catch(() => ({}));
-                throw new Error(
-                  e.error || `Failed to clear internal trace (${n.status})`,
-                );
-              }
-              ((_internalNetworkLogs = []),
-                expandedInternalNetworkIds.clear(),
-                (internalNetworkClearedNoticeActive = !0),
-                t &&
-                  (t.innerHTML =
-                    '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)"><i data-lucide="check-circle" class="w-6 h-6 mx-auto mb-2 text-emerald-500"></i> Internal trace cleared.</div>'),
-                lucide.createIcons());
-            } catch (e) {
-              (t &&
-                (t.innerHTML =
-                  '<div class="p-4 text-center text-xs" style="color: var(--text-subtle)">Internal trace clear failed.</div>'),
-                showToast(
-                  e.message || "Failed to clear internal trace",
-                  "error",
-                ));
-            }
-          });
+          return clearLogView("internal-network", API.internalNetworkClear, "Clear workspace control history?",
+            "Clear retained control calls for the whole workspace, including records outside the current filter?",
+            {}, () => {
+              _internalNetworkLogs = [];
+              lastControlRead = "";
+              expandedInternalNetworkIds.clear();
+              document.getElementById("internal-network-feed").replaceChildren();
+              document.getElementById("internal-network-summary-bar").replaceChildren();
+            });
         }
         async function handlePipelineImport(event) {
           const file = event.target.files && event.target.files[0];

@@ -4,23 +4,149 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="icon" type="image/svg+xml" href="/static/enterprise/brand/favicon.svg?v={{ app_config.asset_version }}">
-    <title>{% block console_title %}Infraveil Console{% endblock %}</title>
-    <link rel="preload" href="/static/enterprise/fonts/SourceSans3VF-Upright.ttf.woff2" as="font" type="font/woff2" crossorigin />
+    <title>{% block console_title %}North Star · Infraveil{% endblock %}</title>
+    {% block console_font %}<link rel="preload" href="/static/enterprise/fonts/SourceSans3VF-Upright.ttf.woff2" as="font" type="font/woff2" crossorigin />{% endblock %}
+    {% macro console_styles() %}
     <link rel="stylesheet" href="/static/console/ui/workspace-utilities.css?v={{ app_config.asset_version }}" />
-    <script src="/static/enterprise/lucide.js"></script>
-    <script src="/static/enterprise/qrcode.min.js"></script>
     <link rel="stylesheet" href="/client/dashboard-assets/{{ app_config.asset_version }}/console.css" />
     <link rel="stylesheet" href="/static/dashboard-modern.css?v={{ app_config.asset_version }}" />
     <link rel="stylesheet" href="/static/console/features/teams/teams.css?v={{ app_config.asset_version }}" />
     <link rel="stylesheet" href="/static/enterprise/typography.css?v={{ app_config.asset_version }}" />
+    {% endmacro %}
+    {% if not app_config.demo_mode %}
+    <style>
+/* Available before the signed stylesheets or application scripts arrive. */
+body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
+#ns-startup:not([hidden]) {
+  position:fixed;inset:0;display:grid;place-items:center;align-content:center;gap:14px;
+  pointer-events:none;text-align:center;padding:24px;box-sizing:border-box;
+  color:#f3f3f3;background:#000;font:400 .875rem/1.4 "Instrument Sans","Segoe UI",sans-serif;
+}
+#ns-startup[data-light] {color:#181818;background:#fff}
+#ns-startup b {display:flex;align-items:center;gap:9px;font-size:1.375rem;font-weight:600;letter-spacing:-.04em}
+#ns-startup svg {width:28px;height:28px}
+#ns-startup span {opacity:.82}
+#ns-startup i {width:150px;height:2px;background:#80808040;overflow:hidden}
+#ns-startup:not([hidden]):has(>a) {
+  position:relative;flex:none;display:flex;flex-wrap:wrap;justify-content:center;
+  gap:0 16px;padding:8px 16px;border-bottom:1px solid var(--table-border,#393939);
+}
+#ns-startup:has(>a) b {display:none}
+#ns-startup a {pointer-events:auto;display:inline-flex;align-items:center;min-height:44px;color:inherit;text-underline-offset:4px}
+#ns-startup a:focus-visible {outline:2px solid currentColor;outline-offset:4px}
+@media (prefers-reduced-motion:no-preference) {
+  #ns-startup[data-motion] i::before {
+    content:"";display:block;background:#2878ff;width:40%;height:100%;
+    animation:ns-opening 1.2s cubic-bezier(.4,0,.2,1) infinite alternate;
+  }
+  @keyframes ns-opening {from{transform:translateX(0)}to{transform:translateX(150%)}}
+}
+    </style>
+    {% else %}
+    {# Paint the recovery surface before any slow dashboard stylesheet.
+       The links still load in order before the first application script. #}
+    <style>
+      #dashboard-loader[open] {
+        position:fixed;inset:0;box-sizing:border-box;margin:0;width:100%;height:100%;
+        max-width:none;max-height:none;border:0;background:#000;color:#f4f4f4;
+        display:grid;place-items:center;align-content:center;gap:16px;overflow:auto;
+        padding:24px;text-align:center;font:16px/1.45 "Source Sans 3","Segoe UI",sans-serif
+      }
+      #dashboard-loader::backdrop {background:#000}
+      #dashboard-loader #dashboard-load-progress {max-width:32ch;color:#ccc}
+      #dashboard-loader #dashboard-load-retry {color:#fff;text-decoration:underline;padding:12px}
+      #dashboard-loader #dashboard-load-retry[hidden] {display:none!important}
+      #dashboard-loader #dashboard-load-retry:focus-visible {outline:2px solid #70a9ff;outline-offset:2px}
+    </style>
+    {% endif %}
   </head>
-  <body data-console-experience="{% block experience %}workspace{% endblock %}" class="iv-workspace h-screen flex antialiased" data-demo-mode="{{ 'true' if app_config.demo_mode else 'false' }}">
+  <body data-console-experience="{% block experience %}workspace{% endblock %}" class="iv-workspace iv-signed h-screen flex antialiased" data-demo-mode="{{ 'true' if app_config.demo_mode else 'false' }}">
     {% if app_config.demo_mode %}
-    <div id="dashboard-loader" class="dashboard-loader" aria-label="Loading dashboard" role="status">
-      <div class="dashboard-loader-spinner" aria-hidden="true"></div>
-    </div>
+    <dialog id="dashboard-loader" class="dashboard-loader" aria-label="Loading dashboard">
+      <img src="/static/enterprise/brand/wordmark.svg" alt="Infraveil" width="121" height="22"/>
+      <div class="ns-guide-mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" fill="currentColor">
+                <path fill-rule="evenodd" d="M16 0C18.3 12 19 13 31 16 19 19 18.3 20 16 32 13.7 20 13 19 1 16 13 13 13.7 12 16 0ZM16 10l-3 6 3 6 3-6Z"/>
+              </svg></div>
+      <strong>North Star · {{ 'Teams sample' if app_config.workspace_context.synthetic and app_config.workspace_context.experience == 'teams' else 'Normal sample' if app_config.workspace_context.synthetic else 'Connected evaluation' }}</strong>
+      <span id="dashboard-load-progress" role="status">Loading navigation and checking access…</span>
+      <a class="iv-view-link" href="/dashboard?workspace={{ app_config.client_id|urlencode }}" hidden id="dashboard-load-retry">Reload this workspace</a>
+    </dialog>
+    <script>
+      (() => {
+        const started=performance.now();
+        const loader=document.getElementById("dashboard-loader");
+        loader.addEventListener("cancel",event=>event.preventDefault());
+        loader.showModal();
+        const retry=document.getElementById("dashboard-load-retry");
+        retry.href=location.pathname+location.search;
+        const message=document.getElementById("dashboard-load-progress");
+        const failed=event=>{
+          const element=event.target;
+          if(!loader.isConnected || !(element instanceof HTMLScriptElement ||
+             element instanceof HTMLLinkElement && element.rel==="stylesheet"))return;
+          clearInterval(tick);
+          loader.dataset.incomplete="true";
+          message.textContent="Part of the dashboard couldn’t load. Check your connection and reload this workspace.";
+          retry.hidden=false;
+        };
+        window.addEventListener("error",failed,true);
+        loader.addEventListener("close",()=>{
+          clearInterval(tick);
+          window.removeEventListener("error",failed,true);
+        },{once:true});
+        const tick=setInterval(()=>{
+          if(!loader.isConnected){clearInterval(tick);return;}
+          const seconds=Math.floor((performance.now()-started)/1000);
+          message.textContent=seconds>=10?"Still loading after "+seconds+" seconds. Check your connection or reload this workspace.":
+            "Loading dashboard controls… "+seconds+" s";
+          if(seconds>=10)retry.hidden=false;
+        },2000);
+      })();
+    </script>
+    {{ console_styles() }}
+    {% else %}
+<div id="ns-startup" hidden data-workspace="{{ app_config.workspace_context.workspace_id or app_config.client_id }}" data-actor="{{ app_config.workspace_context.actor_id }}">
+  <b><svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" fill="currentColor">
+                <path fill-rule="evenodd" d="M16 0C18.3 12 19 13 31 16 19 19 18.3 20 16 32 13.7 20 13 19 1 16 13 13 13.7 12 16 0ZM16 10l-3 6 3 6 3-6Z"/>
+              </svg>North Star</b>
+  <i aria-hidden="true"></i>
+  <span role="status">Opening workspace…</span>
+</div>
+<script>
+  (() => {
+    const panel=document.getElementById('ns-startup')
+    // Read only this person's existing appearance choices. Until a shared
+    // theme has loaded, or if preferences are unavailable, keep the mark still.
+    try {
+      const suffix='.'+JSON.stringify([panel.dataset.workspace,panel.dataset.actor])
+      const saved=key=>localStorage.getItem(key+suffix)??localStorage.getItem(key)
+      const theme=JSON.parse(saved('infraveil-dashboard-theme-config')||'null')
+      const basic=!theme||['light','dark'].includes(theme.preset)
+      const mode=(basic&&saved('infraveil.enterprise.appearance'))||theme?.mode||saved('infraveil-dashboard-theme')
+      panel.toggleAttribute('data-light',mode==='light'||mode==='system'&&matchMedia('(prefers-color-scheme:light)').matches)
+      panel.toggleAttribute('data-motion',!theme?.reduceMotion&&saved('infraveil-dashboard-theme-scope')!=='workspace')
+    }catch{}
+    // The first route may be selected before the theme controller's
+    // DOMContentLoaded callback. Honor the preference on that frame too.
+    document.documentElement.dataset.reducedMotion=String(!panel.hasAttribute('data-motion'))
+    document.documentElement.dataset.theme=panel.hasAttribute('data-light')?'light':'dark'
+    panel.hidden=false
+    document.addEventListener('DOMContentLoaded',()=>{
+      if(window.ivNorthStar){panel.remove();return}
+      panel.querySelector('i').remove()
+      panel.querySelector('span').textContent='Workspace controls could not load.'
+      const retry=document.createElement('a')
+      retry.textContent='Reload workspace'
+      retry.href=location.pathname+location.search
+      panel.append(retry)
+    },{once:true})
+  })()
+</script>
+    {{ console_styles() }}
     {% endif %}
     <div class="bg-overlay"></div>
+    <script src="/static/enterprise/lucide.js"></script>
+    <script src="/static/enterprise/qrcode.min.js"></script>
     <script src="/static/console/core/passkeys.js?v={{ app_config.asset_version }}"></script>
     <script src="/static/console/ui/live-dom.js?v={{ app_config.asset_version }}"></script>
     <script id="app-config-json" type="application/json">{{ (app_config if app_config is defined else {}) | tojson | safe }}</script>
@@ -70,15 +196,6 @@
         </div>
       </form>
     </dialog>
-    <button
-      id="global-ai-access"
-      onclick="switchView('remediation')"
-      aria-label="AI Access"
-      class="fixed top-6 right-6 z-[160] w-11 h-11 rounded-full border border-white/10 bg-black/90 text-white hover:bg-zinc-900 flex items-center justify-center shadow-2xl"
-      title="AI Access — connect your MCP client"
-    >
-      <i data-lucide="plug-zap" class="w-5 h-5"></i><span class="sr-only">AI Access</span>
-    </button>
     <div
       id="alertBanner"
       class="fixed top-6 right-6 z-[100] flex max-w-[calc(100vw-2rem)] w-[24rem] flex-col gap-3 pointer-events-none"
@@ -100,11 +217,12 @@
         </div>
         <div class="flex flex-wrap gap-2 shrink-0">
         <button
+          data-capability="billing.read"
           onclick="switchView('billing')"
           class="btn-secondary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
         >Open Billing</button>
         <button
-          id="workspace-access-retry" onclick="retryDashboardAccess()"
+          id="workspace-access-retry" data-capability="workspace.read" onclick="retryDashboardAccess()"
           class="btn-secondary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
         >
           Retry access
@@ -113,189 +231,45 @@
       </div>
     </div>
 
-    <aside
-      class="dashboard-sidebar w-64 acrylic-panel border-r-0 border-y-0 border-l-0 flex flex-col z-20 h-full relative"
-    >
-      <div class="h-24 flex items-center px-8">
-        <div class="teams-brand-row flex items-center gap-2">
-          <div
-            class="w-2.5 h-2.5 bg-blue-500 rounded-full dot-glow"
-            id="network-status-dot"
-          ></div>
-          <span
-            class="font-semibold text-lg tracking-[0.15em] uppercase"
-            style="color: var(--text-main)"
-            ><img class="iv-brand-wordmark" src="/static/enterprise/brand/wordmark.svg" alt="Infraveil" width="101" height="20" /></span
-          ><span id="workspace-team-badge" class="teams-badge" hidden>Teams</span>
-        </div>
-        <button type="button" class="iv-drawer-close" aria-label="Close navigation drawer" hidden><i data-lucide="x" aria-hidden="true"></i></button>
-      </div>
-      <div class="flex-1 overflow-y-auto py-4 space-y-8 custom-scroll">
-<nav class="desk-primary-nav" aria-label="Fleet navigation"><button type="button" aria-label="Fleet overview" title="Fleet overview"
-              onclick="switchView('overview')"
-              id="nav-overview"
-              class="nav-item active w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="layout-dashboard" class="w-4 h-4"></i><span class="iv-primary-name">Fleet overview</span></button>
-<button type="button" aria-label="Workloads" title="Workloads"
-              onclick="switchView('deployments')"
-              id="nav-deployments"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="box" class="w-4 h-4"></i><span class="iv-primary-name">Workloads</span></button>
-<button type="button" aria-label="Servers" title="Servers"
-              onclick="switchView('launcher')"
-              id="nav-launcher"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="terminal" class="w-4 h-4"></i><span class="iv-primary-name">Servers</span></button>
-<button type="button" aria-label="Incidents" title="Incidents"
-              onclick="switchView('incidents')"
-              id="nav-incidents"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="siren" class="w-4 h-4"></i><span class="iv-primary-name">Incidents</span></button></nav>
-<div><div class="desk-nav-label">Releases</div><nav aria-label="Releases"><button
-              onclick="switchView('rollout')"
-              id="nav-rollout"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="git-branch" class="w-4 h-4"></i> Placement and order </button>
-<button
-              onclick="switchView('updates')"
-              id="nav-updates"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="arrow-up-circle" class="w-4 h-4"></i> Updates
-              <span id="nav-updates-dot" class="ml-auto hidden w-2 h-2 rounded-full" style="background:#60a5fa"></span>
-            </button>
-<button
-              onclick="switchView('trust-receipts')"
-              id="nav-trust-receipts"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="receipt-text" class="w-4 h-4"></i> Connections & History
-            </button>
-<button
-              onclick="switchView('catalog')"
-              id="nav-catalog"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="boxes" class="w-4 h-4"></i> Service Catalog
-            </button></nav></div>
-<div><div class="desk-nav-label">Observability</div><nav aria-label="Observability"><button onclick="switchView('reliability')" id="nav-reliability" class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left">
-              <i data-lucide="activity" class="w-4 h-4"></i> Endpoint health </button>
-<button
-              onclick="switchView('status-page')"
-              id="nav-status-page"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="radio-tower" class="w-4 h-4"></i> Status Page
-            </button>
-<button
-              onclick="switchView('app-logs')"
-              id="nav-app-logs"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left group"
-            >
-              <i data-lucide="scroll-text" class="w-4 h-4"></i> Application output </button>
-<button
-              onclick="switchView('console')"
-              id="nav-console"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left group"
-            >
-              <i data-lucide="terminal-square" class="w-4 h-4"></i> Agent logs </button>
-<button
-              onclick="switchView('runtime-evidence')"
-              id="nav-runtime-evidence"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="fingerprint" class="w-4 h-4"></i> Runtime Control
-            </button>
-<button
-              onclick="switchView('process-supervisor')"
-              id="nav-process-supervisor"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="blocks" class="w-4 h-4"></i> Process Supervisor
-            </button>
-<button
-              onclick="switchView('capacity-audit')"
-              id="nav-capacity-audit"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="gauge" class="w-4 h-4"></i> Capacity Audit
-            </button>
-<button
-              onclick="switchView('cache-queue')"
-              id="nav-cache-queue"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="database-zap" class="w-4 h-4"></i> Cache & Queue
-            </button></nav></div>
-<div><div class="desk-nav-label">Gateway</div><nav aria-label="Gateway"><button
-              onclick="switchView('network')"
-              id="nav-network"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="network" class="w-4 h-4"></i> Gateway requests </button>
-<button
-              onclick="switchView('internal-network')"
-              id="nav-internal-network"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="waypoints" class="w-4 h-4"></i> Control traffic </button>
-<button
-              onclick="switchView('gateway-routes')"
-              id="nav-gateway-routes"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="route" class="w-4 h-4"></i> Gateway & Routes
-            </button>
-<button
-              onclick="switchView('security')"
-              id="nav-security"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="shield" class="w-4 h-4"></i> Traffic protection </button>
-<button
-              onclick="switchView('pipelines')"
-              id="nav-pipelines"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="workflow" class="w-4 h-4"></i> Defense policies </button>
-<button
-              onclick="switchView('pipeline-logs')"
-              id="nav-pipeline-logs"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="activity-square" class="w-4 h-4"></i> Policy decisions </button></nav></div>
-<div><div class="desk-nav-label">Workspace</div><nav aria-label="Workspace"><button onclick="switchView('teams')" id="nav-teams" class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"><i data-lucide="users" class="w-4 h-4"></i> Workspace and team </button>
-<button onclick="switchView('protected-workloads')" id="nav-protected-workloads" class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left" hidden>
-              <i data-lucide="shield-check" class="w-4 h-4"></i> Protected Workloads
-            </button>
-<button
-              onclick="switchView('remediation')"
-              id="nav-remediation"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="plug-zap" class="w-4 h-4"></i> MCP Control
-            </button>
-<button
-              onclick="switchView('docs')"
-              id="nav-docs"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="book-open" class="w-4 h-4"></i> Docs
-            </button>
-<button
-              onclick="switchView('api-reference')"
-              id="nav-api-reference"
-              data-demo-only="true"
-              class="nav-item w-full flex items-center gap-4 px-4 py-3 text-sm text-left"
-            >
-              <i data-lucide="file-code-2" class="w-4 h-4"></i> API Surface
-            </button></nav></div>
-      </div>
+<div class="star" id="star-chrome">
+  <a class="skip" href="#dashboard-page-scroll">Skip to workspace</a>
+  <header id="bar">
+    <nav class="nav" aria-label="Workspace">
+      <button class="brand bare" type="button" data-star="home" aria-label="Workspace home">
+        <img class="iv-brand-wordmark" src="/static/enterprise/brand/wordmark.svg" alt="Infraveil" width="105">
+        <span class="vline"></span><span class="north ns-product"><svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" fill="currentColor">
+                <path fill-rule="evenodd" d="M16 0C18.3 12 19 13 31 16 19 19 18.3 20 16 32 13.7 20 13 19 1 16 13 13 13.7 12 16 0ZM16 10l-3 6 3 6 3-6Z"/>
+              </svg><span>North Star</span></span>
+      </button>
+      <button type="button" class="btn browse" data-star="browse" aria-haspopup="dialog" aria-label="Browse directory" aria-keyshortcuts="Control+k Meta+k">
+        <i class="ic" data-lucide="layout-grid"></i><span>Browse</span><i class="ic dim" data-lucide="chevron-down"></i>
+      </button>
+      <div class="navspace"></div>
+      <button type="button" class="btn searchbtn" data-star="search" aria-haspopup="dialog" aria-label="Search workspace">
+        <i class="ic" data-lucide="search"></i><span>Search workspace</span><kbd>Ctrl K</kbd>
+      </button>
+      <div class="navspace tailspace"></div>
+      <button type="button" class="btn context" data-star="workspace-switch" aria-label="Choose workspace" aria-haspopup="dialog" aria-controls="ns-modal">
+        <i class="ic" data-lucide="layers"></i><span class="wide">{{ app_config.workspace_context.display_name or app_config.business_name }}</span>
+        <i class="ic" data-lucide="chevrons-up-down"></i>
+      </button>
+      <span class="vline navline"></span>
+      <button id="iv-issue-indicator" type="button" class="btn icon bell plain" data-star="notifications" aria-label="Notifications" aria-haspopup="dialog" data-capability="workspace.read">
+        <i data-lucide="bell" class="ic"></i><span class="sr iv-issue-label">Notifications</span><span class="sr iv-issue-count"></span>
+      </button>
+      <button type="button" class="user" id="user-profile-btn" onclick="toggleUserMenu()" aria-label="Workspace account menu" aria-expanded="false" aria-controls="user-menu">
+        <span id="ns-initial">{{ (app_config.username or app_config.workspace_context.role or 'Account')[:1]|upper }}</span><span id="user-menu-chevron" hidden></span>
+        <span id="user-status-dot" class="absolute bottom-0 right-0 w-2.5 h-2.5 bg-gray-500 rounded-full border-2" role="status" aria-label="No runtime configured" title="No runtime configured" hidden></span>
+      </button>
+    </nav>
+  </header>
+  <div id="star-focus" hidden></div>
+  <div id="work-tip" role="tooltip" hidden></div>
+  <div id="ns-progress" hidden aria-hidden="true"></div>
+  <dialog id="ns-modal" aria-labelledby="ns-modal-title"></dialog>
+  <span class="sr" id="page-title">Fleet overview</span>
+  <span class="sr" id="ns-announce" role="status" aria-live="polite"></span>
+</div>
       <div id="user-menu" class="user-menu-popover" hidden>
         {% if app_config.company_workspace %}<a class="menu-item" href="/client/dogfood"><i data-lucide="building-2"></i>Company operations</a>{% endif %}
         <div
@@ -372,109 +346,113 @@
         </button>
         <button type="button"
           id="menu-item-hello"
+          {% if app_config.demo_mode %}hidden disabled{% endif %}
           class="menu-item hidden"
           onclick="startPasskeySetup()"
         >
           <i data-lucide="fingerprint" class="w-4 h-4"></i>
           <span id="menu-passkey-label">Add passkey or security key</span>
         </button>
+        <p class="star-account-summary"><span id="star-account-identity">{{ app_config.workspace_context.display_name }} · {{ app_config.workspace_context.role|capitalize }}</span> <span id="workspace-team-badge" hidden>Teams</span></p>
+        <div id="star-runtime-state" data-capability="workspace.read" hidden>
+          <span id="network-status-dot" aria-hidden="true"></span>
+          <span id="star-runtime-label"></span>
+        </div>
+        <button type="button" class="menu-item" data-star="workspace-switch" aria-haspopup="dialog" aria-controls="ns-modal"><i data-lucide="layers"></i>Switch workspace</button>
+        <button type="button" class="menu-item" id="iv-theme-toggle" aria-label="Switch theme"><i data-lucide="sun"></i></button>
+        <button type="button" data-star="layout" class="menu-item" data-capability="workspace.read"><i data-lucide="panels-top-left"></i>Customize layout</button>
+        <button type="button" data-star="appearance" class="menu-item"><i data-lucide="palette"></i>Appearance and motion</button>
+        <button type="button" data-star="tour" class="menu-item"><i data-lucide="book-open"></i>Workspace tour</button>
+        <button type="button" id="global-ai-access" class="menu-item" aria-label="AI Access" data-capability="mcp.self" onclick="window.ivCloseUserMenu?.();switchView('remediation')"><i data-lucide="plug-zap"></i>AI Access</button>
         <button type="button" class="menu-item danger" onclick="performLogout()">
           <i data-lucide="log-out" class="w-4 h-4"></i> Log Out
         </button>
       </div>
-      <div
-        class="p-4 border-t"
-        style="
-          border-color: var(--table-border);
-          background-color: var(--nav-hover);
-        "
-      >
-        <button type="button"
-          id="user-profile-btn"
-          aria-label="Workspace account menu"
-          aria-expanded="false"
-          aria-controls="user-menu"
-          onclick="toggleUserMenu()"
-          class="w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-white/5 transition-colors cursor-pointer group select-none"
-        >
-          <span
-            class="w-9 h-9 rounded-full bg-gradient-to-br from-blue-900 to-slate-900 border border-white/10 flex items-center justify-center relative shadow-lg"
-          >
-            <span class="text-[10px] font-bold text-white">IV</span>
-            <span
-              id="user-status-dot"
-              class="absolute bottom-0 right-0 w-2.5 h-2.5 bg-gray-500 rounded-full border-2"
-              style="border-color: var(--bg-body)"
-              role="status"
-              aria-label="No runtime configured"
-              title="No runtime configured"
-            ></span>
-          </span>
-          <span class="flex-1 overflow-hidden">
-            <span
-              id="user-profile-name"
-              class="block text-xs font-semibold truncate"
-              style="color: var(--text-main)"
-            >
-              Loading workspace...
-            </span>
-            <span
-              id="user-profile-id"
-              class="block text-[10px] truncate font-mono-cli tracking-wide"
-              style="color: var(--text-muted)"
-            >
-              ID: -
-            </span>
-          </span>
-          <i
-            data-lucide="chevron-up"
-            class="w-4 h-4 transition-transform duration-200"
-            id="user-menu-chevron"
-            style="color: var(--text-subtle)"
-          ></i>
-        </button>
-      </div>
-    </aside>
+
+<noscript>JavaScript is required to load your authorized workspace.</noscript>
+<template id="ns-destinations">
+  <section data-menu="primary" aria-label="Infrastructure">
+    <button type="button" id="nav-overview" class="diropt" data-star="go:overview" data-entry data-icon="layout-grid" data-terms="home fleet health"><span>Fleet overview</span></button>
+    <button type="button" id="nav-deployments" class="diropt" data-star="go:deployments" data-entry data-icon="boxes" data-terms="applications bulk controls create deployment"><span>Workloads</span></button>
+    <button type="button" id="nav-launcher" class="diropt" data-star="go:launcher" data-entry data-icon="server" data-terms="launcher enroll connect"><span>Servers</span></button>
+    <button type="button" id="nav-map" class="diropt" data-star="go:map" data-entry data-icon="network" data-terms="topology placement"><span>Fleet map</span></button>
+    <button type="button" id="nav-catalog" class="diropt" data-star="go:catalog" data-entry data-icon="library" data-terms="inventory"><span>Service catalog</span></button>
+    <button type="button" id="nav-capacity-audit" class="diropt" data-star="go:capacity-audit" data-entry data-icon="gauge" data-terms="resource usage diagnostics"><span>Capacity audit</span></button>
+    <button type="button" id="nav-protected-workloads" class="diropt" data-star="go:protected-workloads" data-entry data-icon="shield-check" data-terms="virtual machines VM freeze restore quarantine"><span>Protected workloads</span></button>
+  </section>
+  <section data-menu="primary" aria-label="Activity">
+    <button type="button" id="nav-incidents" class="diropt" data-star="go:incidents" data-entry data-icon="activity" data-terms="503 investigations attention"><span>Incidents</span></button>
+    <button type="button" id="nav-app-logs" class="diropt" data-star="go:app-logs" data-entry data-icon="list" data-terms="output stdout stderr"><span>Application logs</span></button>
+    <button type="button" id="nav-console" class="diropt" data-star="go:console" data-entry data-icon="terminal" data-terms="agent logs diagnostics"><span>Runtime logs</span></button>
+    <button type="button" id="nav-network" class="diropt" data-star="go:network" data-entry data-icon="route" data-terms="gateway requests traffic HTTP"><span>Request history</span></button>
+    <button type="button" id="nav-pipeline-logs" class="diropt" data-star="go:pipeline-logs" data-entry data-icon="workflow" data-terms="analytics decisions"><span>Pipeline events</span></button>
+    <button type="button" id="nav-reliability" class="diropt" data-star="go:reliability" data-entry data-icon="heart-pulse" data-terms="SLO error budget monitors endpoint health"><span>HTTPS checks</span></button>
+    <button type="button" id="nav-trust-receipts" class="diropt" data-star="go:trust-receipts" data-entry data-icon="history" data-terms="receipts trust approvals setup history"><span>Recent operations</span></button>
+  </section>
+  <section data-menu="primary" aria-label="Controls">
+    <button type="button" id="nav-security" class="diropt" data-star="go:security" data-entry data-icon="shield-check" data-terms="WAF inheritance overrides IP limits traffic rules threat"><span>Security policy</span></button>
+    <button type="button" id="nav-gateway-routes" class="diropt" data-star="go:gateway-routes" data-entry data-icon="network" data-terms="endpoints map"><span>Gateway routes</span></button>
+    <button type="button" id="nav-process-supervisor" class="diropt" data-star="go:process-supervisor" data-entry data-icon="cpu" data-terms="supervisor restart application"><span>Processes</span></button>
+    <button type="button" id="nav-runtime-evidence" class="diropt" data-star="go:runtime-evidence" data-entry data-icon="fingerprint" data-terms="control service status"><span>Runtime evidence</span></button>
+    <button type="button" id="nav-updates" class="diropt" data-star="go:updates" data-entry data-icon="git-branch" data-terms="updates versions automatic"><span>Releases</span></button>
+    <button type="button" id="nav-cache-queue" class="diropt" data-star="go:cache-queue" data-entry data-icon="database" data-terms="delivery backlog"><span>Cache &amp; queue</span></button>
+    <button type="button" id="nav-status-page" class="diropt" data-star="go:status-page" data-entry data-icon="radio-tower" data-terms="public share availability"><span>Status page</span></button>
+  </section>
+  <section data-menu="more" aria-label="Operations">
+    <button type="button" id="nav-editor" class="diropt" data-star="go:editor" data-entry data-icon="file-code" data-terms="source package deployment setup wizard configuration"><span>Runtime contract</span></button>
+    <button type="button" id="nav-rollout" class="diropt" data-star="go:rollout" data-entry data-icon="list-ordered" data-terms="move rebalance drain startup"><span>Placement and order</span></button>
+    <button type="button" id="nav-internal-network" class="diropt" data-star="go:internal-network" data-entry data-icon="waypoints" data-terms="control plane calls traces"><span>Control history</span></button>
+    <button type="button" id="nav-pipelines" class="diropt" data-star="go:pipelines" data-entry data-icon="workflow" data-terms="rules stages defense response"><span>Pipeline builder</span></button>
+    <button type="button" id="nav-remediation" class="diropt" data-star="go:remediation" data-entry data-icon="plug-zap" data-terms="AI client agent"><span>MCP connections</span></button>
+    <button type="button" id="nav-activity" class="diropt" data-star="go:activity" data-entry data-icon="bot" data-terms="reviews requests investigations worker"><span>Agent Activity</span></button>
+    <button type="button" id="nav-integrations" class="diropt" data-star="go:integrations" data-entry data-icon="blocks" data-terms="events webhooks notifications"><span>Integrations</span></button>
+    <button type="button" id="nav-export-data" class="diropt" data-star="go:export-data" data-entry data-icon="download" data-terms="audit evidence proof packet"><span>Export data</span></button>
+  </section>
+  <section data-menu="more" aria-label="Workspace">
+    <button type="button" id="nav-teams" class="diropt" data-star="go:teams" data-entry data-icon="users" data-terms="members invitation seats role access"><span>Workspace and team</span></button>
+    <button type="button" id="nav-billing" class="diropt" data-star="go:billing" data-entry data-icon="credit-card" data-terms="invoices checkout subscription portal"><span>Billing and plan</span></button>
+    <button type="button" id="nav-usage" class="diropt" data-star="go:usage" data-entry data-icon="chart-column" data-terms="summary"><span>Usage</span></button>
+    <button type="button" id="nav-scale" class="diropt" data-star="go:scale" data-entry data-icon="expand" data-terms="purchased extra capacity limits"><span>Capacity</span></button>
+    <button type="button" id="nav-auth-settings" class="diropt" data-star="go:auth-settings" data-entry data-icon="settings" data-terms="profile and preferences"><span>Account settings</span></button>
+    <button type="button" id="nav-authentication" class="diropt" data-star="go:authentication" data-entry data-icon="key-round" data-terms="windows hello authentication recovery"><span>Passkeys and security</span></button>
+    <button type="button" id="nav-appearance" class="diropt" data-star="go:appearance" data-entry data-icon="palette" data-terms="light theme dark color density"><span>Appearance and motion</span></button>
+    <button type="button" id="nav-trust" class="diropt" data-star="go:trust" data-entry data-icon="receipt-text" data-terms="audit evidence"><span>Runtime reports</span></button>
+  </section>
+  <section data-menu="more" aria-label="Guidance">
+{% if app_config.demo_mode %}
+    <button type="button" id="nav-api-reference" class="diropt" data-star="go:api-reference" data-entry data-icon="braces" data-terms="sample api examples GET POST"><span>Starter endpoints</span></button>
+{% endif %}
+    <button type="button" id="nav-docs" class="diropt" data-star="go:docs" data-entry data-icon="book-open" data-terms="setup guides"><span>Documentation</span></button>
+    <button type="button" id="nav-support" class="diropt" data-star="go:support" data-entry data-icon="life-buoy" data-terms="ticket reply help"><span>Support</span></button>
+    <button type="button" id="nav-feedback" class="diropt" data-star="go:feedback" data-entry data-icon="message-square" data-terms="ideas issues"><span>Feedback</span></button>
+    <button type="button" id="nav-fleet-summary" class="diropt" data-star="go:fleet-summary" data-entry data-icon="layers" data-terms="macro totals health servers workload counts"><span>Fleet summary</span></button>
+    <button type="button" id="nav-layout" class="diropt" data-star="go:layout" data-entry data-icon="panels-top-left" data-terms="preview preferences"><span>Customize layout</span></button>
+    <button type="button" id="nav-tour" class="diropt" data-star="go:tour" data-entry data-icon="compass" data-terms="walkthrough"><span>Workspace tour</span></button>
+    <button type="button" id="nav-workspaces" class="diropt" data-star="go:workspaces" data-entry data-icon="layers" data-terms="account select"><span>Switch workspace</span></button>
+  </section>
+</template>
     <div id="dashboard-content-shell" class="flex flex-1 min-w-0 overflow-hidden">
       <main
         class="dashboard-main flex-1 flex flex-col min-h-0 overflow-hidden relative"
       >
-        <header
-          class="h-24 flex items-center justify-between px-10 z-10 shrink-0"
-        >
-          <div class="flex items-baseline gap-3">
-            <button
-              onclick="toggleMobileNav()"
-              aria-label="Open navigation"
-              class="mobile-menu-button w-10 h-10 rounded-lg border border-white/10 text-zinc-300 hover:text-white hover:bg-white/5 items-center justify-center"
-            >
-              <i data-lucide="menu" class="w-5 h-5"></i>
-            </button>
-            <h1
-              id="page-title"
-              class="text-2xl font-light tracking-wide"
-              style="color: var(--text-main)"
-            >
-              Overview
-            </h1>
-            <span
-              class="text-xs tracking-widest uppercase"
-              style="color: var(--text-subtle)"
-              >/ Console</span
-            >
-          </div>
-          <div class="flex items-center gap-4"></div>
-        </header>
-        <div id="dashboard-page-scroll" class="iv-dashboard-page-scroll flex-1 min-h-0 overflow-y-auto custom-scroll p-10 pt-4">
+        <div id="dashboard-page-scroll" tabindex="-1" class="iv-dashboard-page-scroll flex-1 min-h-0 overflow-y-auto custom-scroll p-10 pt-4">
           {% if app_config.workspace_context.synthetic %}<aside class="teams-notice ns-demo-banner" aria-label="Demo boundary">
             <span><strong>{{ 'Teams' if app_config.workspace_context.experience == 'teams' else 'Normal' }} demo preview</strong> · Sample data. No invitations, payments or live actions.</span>
+            {% if app_config.workspace_context.experience == 'teams' %}<button type="button" id="demo-role-shortcut" title="Change preview role">{{ 'Billing-only' if app_config.workspace_context.role == 'billing' else app_config.workspace_context.role|capitalize }} · Change role</button>{% endif %}
             <details><summary>Demo ID</summary><code>{{ app_config.workspace_context.workspace_id }}</code></details>
             <time id="ns-demo-time"></time>
             <a href="/client/demos">Choose a different demo</a>
+          </aside>{% elif app_config.workspace_context.demo %}<aside class="teams-notice ns-demo-banner" aria-label="Demo boundary">
+            <span id="connected-live-boundary"><strong>Connected evaluation</strong> · Server controls affect your machine. At expiry, the launcher is asked to stop the starter and agents. Save reports and edits before access ends.</span>
+            <span id="connected-vm-boundary" hidden><strong>VM simulation</strong> · Practice quarantine, freeze and restoration with sample guests. These actions leave the connected server and starter apps unchanged.</span>
+            <time id="ns-demo-time"></time>
           </aside>{% endif %}
+          {% if app_config.workspace_context.demo %}<p id="demo-expiry-warning" class="teams-notice" role="status" hidden></p>{% endif %}
           <div id="workspace-scope-alert" class="teams-notice" role="alert" hidden><span></span>
-            {% if app_config.workspace_context.synthetic %}
+            {% if app_config.workspace_context.demo %}
+            <span>Starting a demo doesn’t create an account. You can open another demo without signing in.</span>
             <a href="/client/demos" class="teams-button primary">Start a new demo</a>
+            <a href="/client/login" class="teams-button">Sign in</a>
             {% else %}
             <a href="/client/workspaces" class="teams-button">Choose workspace</a>
             <button class="teams-button" onclick="location.reload()">Refresh this page</button>
@@ -493,7 +471,12 @@
           {% include "console/views/capacity-audit.html" %}
           {% include "console/views/console.html" %}
           {% include "console/views/app-logs.html" %}
-          {% include "console/views/api-reference.html" %}
+          {% if app_config.demo_mode %}
+{% include "console/views/api-reference.html" %}
+{% else %}
+
+{% endif %}
+
           {% include "console/views/network.html" %}
           {% include "console/views/remediation.html" %}
           {% include "console/views/docs.html" %}
@@ -597,6 +580,14 @@
         </div>
       </div>
     </div>
+    <dialog id="sign-out-progress" class="iv-modal-card" aria-labelledby="sign-out-title" aria-describedby="sign-out-status">
+      <h2 id="sign-out-title">Sign out</h2>
+      <p id="sign-out-status" role="status"></p>
+      <div class="iv-modal-actions" id="sign-out-actions" hidden>
+        <button type="button" class="btn-secondary" id="sign-out-reload">Reload workspace</button>
+        <button type="button" class="btn-primary" id="sign-out-retry">Retry sign-out</button>
+      </div>
+    </dialog>
     <script src="/client/dashboard-assets/{{ app_config.asset_version }}/release-approval.js"></script>
     <script src="/client/dashboard-assets/{{ app_config.asset_version }}/runtime-update.js"></script>
     <script src="/client/dashboard-assets/{{ app_config.asset_version }}/status-page.js"></script>

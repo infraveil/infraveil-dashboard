@@ -153,6 +153,8 @@
           );
         }
         function validateStageConfigShape(e, t) {
+          const pending=(window.ivGatewayStageEditor?.draftError?.(e)||window.ivGatewayStageEditor?.knownConfigError?.(e));
+          if(pending)return {parsed:null,errors:[pending],warnings:[]};
           const n = e.name || e.stage || "Stage",
             o = (e.config_json || "").trim();
           if (!o) return { parsed: {}, errors: [], warnings: [] };
@@ -216,14 +218,14 @@
                 "Emit Dashboard Signal is most useful when you give it a signal name.",
               ),
             "call_tool" !== e.stage ||
-              r.tool ||
+              r.tool || r.name ||
               a.push(
                 "Call Tool needs a tool name that matches one of your Connected Tools.",
               ),
             "invoke_module" !== e.stage ||
-              r.module ||
+              !Object.hasOwn(r, "module") ||
               a.push(
-                "Invoke Module needs a module name that matches one of your Custom Modules.",
+                "Invoke Module uses the current stack’s modules. Remove the individual module setting.",
               ),
             { parsed: r, errors: [], warnings: a }
           );
@@ -292,6 +294,7 @@
           );
         }
         function applySimpleAction(e) {
+          if(window.ivGatewayStageEditor?.preset)return window.ivGatewayStageEditor.preset(e);
           window.ivPipelineDraftDirty = true;
           let t = "Builder updated";
           ("watch-pages" === e
@@ -690,7 +693,7 @@
                               (t = "Anti-scanner preset applied")),
             renderPipelineBuilder(),
             showToast(
-              `${t}. Review the auto-filled JSON settings, then save.`,
+              `${t}. Review the guided settings and targets, then save.`,
               "info",
             ));
         }
@@ -867,7 +870,254 @@
           else cfg[key] = v;
           st.config_json = JSON.stringify(cfg, null, 2);
         }
+// Local draft presentation only. The existing policy validator and exact-target
+// approval still own saving. Never reconstruct a malformed or unfamiliar value.
+const starGatewayDrafts=new WeakMap();
+const starGatewayRanges={score:[0,1000],threshold:[0,1000000],min_risk:[0,1000000],status:[100,599],window_seconds:[1,86400],risk_threshold:[1,1000000],delay_seconds:[0,300]};
+function starGatewayTransferDrafts(source,target){
+  for(const [index,stage] of (source||[]).entries()){
+    const draft=starGatewayDrafts.get(stage);
+    if(draft&&target?.[index])starGatewayDrafts.set(target[index],draft);
+  }
+}
+function starGatewayDraft(stage){
+  let draft=starGatewayDrafts.get(stage);
+  if(!draft){draft={fields:new Map(),advanced:null};starGatewayDrafts.set(stage,draft);}
+  return draft;
+}
+function starGatewayDraftError(stage){
+  const draft=starGatewayDrafts.get(stage);
+  if(draft?.advanced!==null && draft?.advanced!==undefined)return 'Apply or cancel the advanced settings draft before saving.';
+  return draft && [...draft.fields.values()].find(value=>value.error)?.error || '';
+}
+function starGatewayAllowed(){
+  return !window.ivWorkspace?.stale && !window.ivWorkspace?.checkingAccess && !window.ivDashboardAccess?.paused && window.ivWorkspace?.allowed('security.manage');
+}
+function starGatewayReviewFeedback(errors){
+  const root=document.getElementById('view-pipelines');let status=document.getElementById('gateway-review-status');
+  if(!status){status=document.createElement('p');status.id='gateway-review-status';status.className='star-invalid';status.setAttribute('role','status');status.tabIndex=-1;document.getElementById('pipeline-actions')?.after(status);}
+  status.textContent=errors.length?'Review could not start. '+errors[0]:'';status.hidden=!errors.length;
+  if(!errors.length)return false;
+  const field=root.querySelector('[aria-invalid="true"]:enabled')||status;
+  field.focus({preventScroll:true});field.scrollIntoView({block:'center',behavior:'instant'});return true;
+}
+function starGatewayConfig(stage){
+  try{const value=JSON.parse(stage.config_json||'{}');return value && typeof value==='object'&&!Array.isArray(value)?value:null;}catch{return null;}
+}
+function starGatewayDefinitions(stage){
+  const id=stage.stage||stage.id;
+  const defs=(STAGE_FIELDS[id]||[]).map(d=>({...d}));
+  const extra={detect_pattern:[{key:'headers',label:'Suspicious header patterns',type:'csv',help:'Header patterns use the existing detector matching rules.'}],
+    block_request:[{key:'content_type',label:'Response content type',type:'text',placeholder:'text/plain'}],
+    serve_deception:[{key:'content_type',label:'Response content type',type:'text',placeholder:'application/json'}]};
+  defs.push(...(extra[id]||[]));
+  return defs;
+}
+function starGatewayKnownConfigError(stage,cfg=starGatewayConfig(stage)){
+  if(!cfg)return '';
+  for(const field of starGatewayDefinitions(stage)){
+    if(!Object.hasOwn(cfg,field.key))continue;
+    const value=cfg[field.key],bounds=starGatewayRanges[field.key],name=field.label;
+    if(field.type==='number'&&(typeof value!=='number'||!Number.isInteger(value)||!Number.isFinite(value)))return name+' must be a whole number.';
+    if(field.type==='number'&&bounds&&(value<bounds[0]||value>bounds[1]))return name+' must be from '+bounds[0]+' to '+bounds[1]+'.';
+    if(field.type==='csv'&&(!Array.isArray(value)||value.some(item=>typeof item!=='string')))return name+' must be a list of text values.';
+    if(['text','select'].includes(field.type)&&typeof value!=='string')return name+' must be text.';
+    if(field.type==='select'&&!field.options.some(option=>option[0]===value))return 'Choose a supported '+name.toLowerCase()+'.';
+    if(field.type==='keyvalue'){
+      if(!value||typeof value!=='object'||Array.isArray(value))return name+' must contain named properties.';
+      if(['weights','country_weights'].includes(field.key)&&Object.values(value).some(v=>!Number.isInteger(v)||v< -1000||v>1000))return name+' values must be whole numbers from -1000 to 1000.';
+      if(stage.stage==='tag_route'&&Object.values(value).some(v=>typeof v!=='string'))return name+' values must be text.';
+    }
+  }
+  return '';
+}
+function starGatewayPreset(id){
+  if(!starGatewayAllowed())return;
+  const entry=(stage,config={})=>({stage,config});
+  const observe=entry('observe_request'),count=dimensions=>entry('count_dimension',{dimensions});
+  const signal=(name,dimension)=>entry('emit_dashboard_signal',{name,dimension});
+  const detector=entry('detect_pattern',{paths:['/.env','/wp-login.php','/phpmyadmin/','/.git/config','/server-status','/actuator/env'],user_agents:['sqlmap','nikto','masscan','nmap','acunetix','dirbuster','gobuster'],payloads:['UNION SELECT','<script','../','${jndi:','or 1=1'],score:25});
+  const score=entry('risk_score',{weights:{path:30,payload:35,'user-agent':35}});
+  const rate=entry('rate_shape',{window_seconds:60,risk_threshold:25,score:20});
+  const route=entry('tag_route',{map:{'/':'home','/api':'api','/settings':'settings','/login':'auth','/admin':'admin'}});
+  const options={
+    'watch-pages':{telemetry:[observe,route,count(['path','method','route_group'])],dimensions:['path','method','route_group']},
+    'watch-payloads':{telemetry:[observe,entry('capture_payload_shape'),signal('payload_shapes','payload_shape')],dimensions:['path','method','content_type','content_length','payload_shape']},
+    'watch-countries':{telemetry:[observe,count(['country','path','method']),signal('country_mix','country')],dimensions:['country','path','method']},
+    'watch-fingerprint':{telemetry:[observe,entry('session_fingerprint'),count(['session_fingerprint','path','user_agent']),signal('fingerprint_activity','session_fingerprint')],dimensions:['ip','user_agent','session_fingerprint','path']},
+    'respond-log':{telemetry:[observe,count(['path','method'])],response:[entry('log_event',{message:'Interesting request observed'})],dimensions:['path','method','risk_score']},
+    'respond-score':{telemetry:[observe,detector],response:[score,signal('risk_score_mix','risk_score')],dimensions:['path','method','risk_score','detected_pattern']},
+    'respond-block-scanners':{telemetry:[observe,detector,rate,signal('blocked_scanners','detected_pattern')],response:[score,entry('log_event',{message:'Scanner request inspected'}),entry('block_request',{threshold:30,status:403,body:'Forbidden'})],dimensions:['path','method','ip','user_agent','risk_score','detected_pattern','burst_hits']},
+    'respond-slow':{telemetry:[observe,detector,rate],response:[score,entry('tarpit_request',{threshold:20,delay_seconds:5})],dimensions:['path','method','ip','risk_score','burst_hits']},
+    'preset-observability':{telemetry:[observe,route,count(['path','method','country','route_group']),entry('capture_payload_shape'),signal('top_routes','path')],dimensions:['path','method','country','ip','user_agent','route_group','payload_shape']},
+    'preset-anti-scan':{telemetry:[observe,count(['path','method','ip','user_agent','detected_pattern']),detector,rate,signal('scanner_pressure','detected_pattern')],response:[score,entry('log_event',{message:'Scanner-like request inspected'}),entry('block_request',{threshold:30,status:403,body:'Forbidden'})],dimensions:['path','method','ip','user_agent','risk_score','detected_pattern','burst_hits']}
+  };
+  const preset=options[id];if(!preset)return;
+  // Preflight every affected stage before mutating any of the local draft.
+  for(const [lane,stages] of [['telemetry',_telemetryPipeline],['response',_responsePipeline]]){
+    const additions=(preset[lane]||[]).filter(next=>!stages.some(s=>s.stage===next.stage));
+    if(stages.length+additions.length>64)return starGatewayReviewFeedback(['This preset would exceed the 64-stage limit for '+lane+'.']);
+    for(const next of preset[lane]||[]){
+      const current=stages.find(s=>s.stage===next.stage);
+      if(current&&(starGatewayDraftError(current)||!starGatewayConfig(current)))return starGatewayReviewFeedback(['Finish or repair the existing '+(current.name||current.stage)+' settings before adding this preset.']);
+    }
+  }
+  const merge=(old,next)=>{
+    if(Array.isArray(old)&&Array.isArray(next))return [...new Set([...old,...next])];
+    if(old&&next&&typeof old==='object'&&typeof next==='object'&&!Array.isArray(old)&&!Array.isArray(next)){
+      const value={...old};for(const key of Object.keys(next))Object.defineProperty(value,key,{value:merge(old[key],next[key]),enumerable:true,writable:true,configurable:true});return value;
+    }
+    return next;
+  };
+  for(const [lane,stages] of [['telemetry',_telemetryPipeline],['response',_responsePipeline]])for(const next of preset[lane]||[]){
+    let stage=stages.find(s=>s.stage===next.stage);
+    if(!stage){stage=createPipelineStage(next.stage);stages.push(stage);}
+    stage.config_json=JSON.stringify(merge(starGatewayConfig(stage)||{},next.config),null,2);
+    starGatewayDrafts.delete(stage);
+  }
+  addTelemetryDimensions(preset.dimensions||[]);window.ivPipelineDraftDirty=true;
+  renderPipelineBuilder();showToast('Preset added to this draft. Review guided settings and targets before saving.','info');
+}
+function starGatewayList(elementId,stages,phase){
+  const root=document.getElementById(elementId);if(!root)return;
+  const active=document.activeElement,focus= root.contains(active)?active?.dataset?.gatewayFocus:null;
+  const scroll=root.closest('#dashboard-page-scroll')?.scrollTop;
+  const el=(tag,text,className)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(className)n.className=className;return n;};
+  const button=(text,action,token)=>{const b=el('button',text,'btn-secondary');b.type='button';b.onclick=()=>{if(starGatewayAllowed())action();};if(token)b.dataset.gatewayFocus=token;return b;};
+  const items=stages.map((stage,index)=>{
+    const prefix=phase+'-'+index,draft=starGatewayDraft(stage),cfg=starGatewayConfig(stage);
+    const card=el('section',undefined,'star-gateway-stage');card.dataset.gatewayStage=prefix;
+    const heading=el('header'),title=el('div'),h=el('h3',(phase==='telemetry'?'Capture':'Response')+' '+(index+1)+' · '+(stage.name||stage.stage||'Custom stage'));
+    title.append(h,el('p',getStagePurposeText(stage,phase)));heading.append(title);
+    const tools=el('div',undefined,'star-gateway-actions'),enable=el('label',undefined,'star-gateway-enable'),check=el('input');
+    check.type='checkbox';check.className='infraveil-check';check.checked=stage.enabled!==false;check.dataset.gatewayFocus=prefix+'-enabled';
+    check.onchange=()=>{if(!starGatewayAllowed()){check.checked=stage.enabled!==false;return;}stage.enabled=check.checked;window.ivPipelineDraftDirty=true;};
+    enable.append(check,el('span','Enabled'));tools.append(enable);
+    for(const [label,offset] of [['Earlier',-1],['Later',1]]){
+      const b=button(label,()=>{const other=index+offset;if(other<0||other>=stages.length)return;[stages[index],stages[other]]=[stages[other],stages[index]];window.ivPipelineDraftDirty=true;starGatewayList(elementId,stages,phase);root.querySelector('[data-gateway-focus="'+phase+'-'+other+'-'+label+'"]')?.focus();},prefix+'-'+label);
+      b.disabled=index+offset<0||index+offset>=stages.length;tools.append(b);
+    }
+    tools.append(button('Remove stage',()=>{stages.splice(index,1);window.ivPipelineDraftDirty=true;starGatewayList(elementId,stages,phase);root.querySelector('button')?.focus();},prefix+'-remove'));
+    heading.append(tools);card.append(heading);
+    const validation=validateStageConfigShape(stage,phase),warnings=[...(validation.warnings||[]),...getPipelineStageWarnings(stage,phase,index,stages)];
+    const feedback=el('div',undefined,'star-gateway-feedback');feedback.setAttribute('role','status');
+    for(const message of validation.errors||[])feedback.append(el('p',message,'star-invalid'));
+    for(const message of warnings)feedback.append(el('p',message));
+    card.append(feedback);
+    const fields=el('fieldset',undefined,'star-gateway-fields');fields.disabled=!cfg||draft.advanced!==null;
+    fields.append(el('legend','Guided settings'));
+    const defs=starGatewayDefinitions(stage),known=new Set(defs.map(d=>d.key));
+    if(!cfg)fields.append(el('p','These saved settings need repair in Advanced settings. The original text is preserved.'));
+    else if(!defs.length)fields.append(el('p',STAGE_FIELDS[stage.stage]||['observe_request','capture_payload_shape','session_fingerprint','invoke_module'].includes(stage.stage)?'This stage uses the stack and workspace settings. No individual settings are required.':'This stage has no guided schema. Its full configuration is preserved in Advanced settings.'));
+    const update=(key,value,typed,error='')=>{
+      if(!starGatewayAllowed())return;
+      draft.fields.set(key,{raw:typed,error});window.ivPipelineDraftDirty=true;
+      if(!error){const current=starGatewayConfig(stage);if(!current)return;if(value===undefined)delete current[key];else Object.defineProperty(current,key,{value,writable:true,enumerable:true,configurable:true});stage.config_json=JSON.stringify(current,null,2);if(draft.advanced===null)raw.value=stage.config_json;}
+      const note=fields.querySelector('[data-error-for="'+key+'"]');if(note)note.textContent=error;
+      fields.querySelector('[data-field="'+key+'"]')?.setAttribute('aria-invalid',String(!!error));
+    };
+    for(const definition of defs){
+      const key=definition.key,group=el('div',undefined,'star-gateway-field'),id='gateway-'+prefix+'-'+key;
+      const label=el('label',definition.label);label.htmlFor=id;group.append(label);
+      const value=cfg?.[key],saved=draft.fields.get(key),hint=el('small',definition.help||'Leave empty to use the existing stage default.');hint.id=id+'-hint';
+      let input;
+      if(definition.type==='keyvalue'||definition.type==='json'){
+        const table=el('div',undefined,'star-gateway-properties');table.id=id;table.setAttribute('role','group');table.setAttribute('aria-label',definition.label);
+        const object=value && typeof value==='object'&&!Array.isArray(value);
+        if(value!==undefined&&!object){table.append(el('p','This value has a custom JSON type. Edit it in Advanced settings; guided controls will preserve it.'));}
+        else {
+          const numeric=['weights','country_weights'].includes(key),strings=stage.stage==='tag_route'&&key==='map';
+          const kinds=numeric?['number']:strings?['string']:['string','number','boolean','null','json'];
+          const entries=Object.entries(object?value:{}).map(([key,value])=>({key,value,raw:typeof value==='string'?value:JSON.stringify(value),type:value===null?'null':Array.isArray(value)||typeof value==='object'?'json':typeof value}));
+          const commit=()=>{
+            const result=Object.create(null);let error='';
+            for(const entry of entries){
+              if(!entry.key.trim()){error='Give each property a name, or remove the empty row.';break;}
+              if(Object.hasOwn(result,entry.key)){error='Property names must be unique.';break;}
+              let v=entry.raw;
+              try{if(entry.type==='number'){if(!v.trim()||!Number.isFinite(Number(v)))throw Error();v=Number(v);if(numeric&&(!Number.isInteger(v)||v< -1000||v>1000))throw Error();}else if(entry.type==='boolean'){if(!['true','false'].includes(v))throw Error();v=v==='true';}else if(entry.type==='null')v=null;else if(entry.type==='json')v=JSON.parse(v);}
+              catch{error='Enter a valid '+entry.type+' value for '+entry.key+'.';break;}
+              result[entry.key]=v;
+            }
+            update(key,entries.length?result:undefined,entries,error);
+          };
+          const draw=()=>{
+            table.replaceChildren();
+            for(const [n,entry] of entries.entries()){
+              const row=el('div',undefined,'star-gateway-property'),name=el('input'),type=el('select'),val=el('input');
+              name.value=entry.key;name.setAttribute('aria-label',definition.label+' property '+(n+1)+' name');
+              name.dataset.gatewayFocus=prefix+'-'+key+'-'+n+'-key';
+              for(const kind of new Set([...kinds,entry.type]))type.append(new Option(kind==='json'?'JSON value':kind,kind,false,entry.type===kind));
+              type.setAttribute('aria-label','Value type for property '+(n+1));type.dataset.gatewayFocus=prefix+'-'+key+'-'+n+'-type';
+              val.value=entry.raw;val.disabled=entry.type==='null';val.setAttribute('aria-label',definition.label+' property '+(n+1)+' value');val.dataset.gatewayFocus=prefix+'-'+key+'-'+n+'-value';
+              name.oninput=()=>{entry.key=name.value;commit();};val.oninput=()=>{entry.raw=val.value;commit();};
+              type.onchange=()=>{entry.type=type.value;val.disabled=entry.type==='null';commit();};
+              row.append(name,type,val,button('Remove property',()=>{entries.splice(n,1);commit();draw();table.querySelector('button')?.focus();},prefix+'-'+key+'-'+n+'-remove'));table.append(row);
+            }
+            table.append(button('Add property',()=>{entries.push({key:'',raw:numeric?'0':'',type:kinds[0]});commit();draw();table.querySelectorAll('input')[2*(entries.length-1)]?.focus();},prefix+'-'+key+'-add'));
+          };
+          if(saved?.error&&Array.isArray(saved.raw))entries.splice(0,entries.length,...saved.raw);
+          draw();
+        }
+        input=table;group.classList.add('star-gateway-wide');
+      }else{
+        input=definition.type==='select'?el('select'):el(definition.type==='csv'?'textarea':'input');
+        if(definition.type==='select'){
+          const choices=[['','Use default'],...(definition.options||[])];
+          if(value!==undefined&&!choices.some(c=>c[0]===String(value)))choices.push([String(value),'Saved value: '+value]);
+          for(const [v,text] of choices)input.append(new Option(text,v,false,String(value??'')===v));
+        }else if(definition.type==='csv'){input.rows=3;input.value=saved?.raw??(Array.isArray(value)?value.join('\n'):value??'');hint.textContent=(definition.help||'')+' Enter one item per line. Commas are kept inside each item.';}
+        else{input.type='text';if(definition.type==='number')input.inputMode='decimal';input.value=saved?.raw??value??'';}
+        input.id=id;input.dataset.field=key;input.dataset.gatewayFocus=prefix+'-'+key;input.placeholder=definition.type==='csv'?(definition.placeholder||'').split(',').map(s=>s.trim()).join('\n'):definition.placeholder||'';
+        input.setAttribute('aria-describedby',id+'-hint '+id+'-error');input.setAttribute('aria-invalid',String(!!saved?.error));
+        const change=()=>{const raw=input.value;let v=raw,error='';if(raw==='')v=undefined;else if(definition.type==='number'){v=Number(raw);const bounds=starGatewayRanges[key];if(!Number.isFinite(v)||!Number.isInteger(v))error=definition.label+' must be a whole number.';else if(bounds&&(v<bounds[0]||v>bounds[1]))error=definition.label+' must be from '+bounds[0]+' to '+bounds[1]+'.';}else if(definition.type==='csv')v=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);update(key,v,raw,error);};
+        input.addEventListener(definition.type==='select'?'change':'input',change);
+      }
+      const error=el('small',saved?.error||'','star-invalid');error.id=id+'-error';error.dataset.errorFor=key;error.setAttribute('role','status');
+      group.append(input,hint,error);fields.append(group);
+    }
+    card.append(fields);
+    const unknown=cfg?Object.keys(cfg).filter(key=>!known.has(key)):[];
+    const advanced=el('details',undefined,'star-gateway-advanced');advanced.open=draft.advanced!==null||!cfg;
+    advanced.append(el('summary','Advanced settings'+(unknown.length?' · '+unknown.length+' additional '+(unknown.length===1?'field':'fields'):'')));
+    advanced.append(el('p','All saved fields are preserved. JSON changes stay local until applied here, then reviewed and saved with the stack.'));
+    const raw=el('textarea');raw.rows=7;raw.value=draft.advanced??stage.config_json??'{}';raw.setAttribute('aria-label','Advanced settings for '+(stage.name||stage.stage));raw.dataset.gatewayFocus=prefix+'-advanced';
+    const rawError=el('p','','star-invalid');rawError.setAttribute('role','status');rawError.id='gateway-'+prefix+'-raw-error';raw.setAttribute('aria-describedby',rawError.id);raw.setAttribute('aria-invalid',String(draft.advanced!==null||!cfg));
+    raw.oninput=()=>{if(!starGatewayAllowed())return;draft.advanced=raw.value;fields.disabled=true;window.ivPipelineDraftDirty=true;raw.setAttribute('aria-invalid','true');rawError.textContent='Apply or cancel this advanced draft before saving.';};
+    const actions=el('div',undefined,'star-gateway-actions');
+    actions.append(button('Apply to guided settings',()=>{
+      let next;try{next=JSON.parse(raw.value);}catch{rawError.textContent='Enter valid JSON. Your draft has been kept.';return;}
+      if(!next||typeof next!=='object'||Array.isArray(next)){rawError.textContent='Use one JSON object for this stage.';return;}
+      const issue=starGatewayKnownConfigError(stage,next);if(issue){rawError.textContent=issue;return;}
+      stage.config_json=JSON.stringify(next,null,2);draft.advanced=null;draft.fields.clear();window.ivPipelineDraftDirty=true;starGatewayList(elementId,stages,phase);root.querySelector('[data-gateway-stage="'+prefix+'"] summary')?.focus();
+    },prefix+'-apply'),button('Cancel JSON changes',()=>{draft.advanced=null;raw.value=stage.config_json||'{}';starGatewayList(elementId,stages,phase);root.querySelector('[data-gateway-stage="'+prefix+'"] summary')?.focus();},prefix+'-cancel'));
+    advanced.append(raw,rawError,actions);card.append(advanced);
+    const access=el('fieldset',undefined,'star-gateway-access');access.disabled=!starGatewayAllowed();access.append(...card.childNodes);card.append(access);return card;
+  });
+  const add=el('fieldset',undefined,'star-gateway-add');add.disabled=!starGatewayAllowed();
+  const pick=el('select'),pickId='gateway-'+phase+'-add';pick.id=pickId;pick.dataset.gatewayFocus=phase+'-choose';
+  const pickLabel=el('label','Add a '+(phase==='telemetry'?'capture':'response')+' stage');pickLabel.htmlFor=pickId;
+  for(const stage of SECURITY_STAGE_LIBRARY)pick.append(new Option(stage.title||stage.id,stage.id));
+  add.append(pickLabel,pick,button('Add selected stage',()=>{
+    if(stages.length>=64){showToast('Each phase supports up to 64 stages. Remove a stage before adding another.','error');return;}
+    stages.push(createPipelineStage(pick.value));window.ivPipelineDraftDirty=true;starGatewayList(elementId,stages,phase);
+    const target=root.querySelector('[data-gateway-stage="'+phase+'-'+(stages.length-1)+'"] h3');if(target){target.tabIndex=-1;target.focus();}
+  },phase+'-add'));
+  root.classList.add('star-gateway-list');root.replaceChildren(add,...items);
+  if(!items.length)root.append(el('p','No stages in this phase. Add a stage or choose a quick action to start.','iv-caption'));
+  if(focus)root.querySelector('[data-gateway-focus="'+focus+'"]')?.focus({preventScroll:true});
+  if(scroll!==undefined)root.closest('#dashboard-page-scroll').scrollTop=scroll;
+}
+
+// Shared controller entry points can also run with the legacy renderer. The
+// guided adapter is installed synchronously with its complete draft owner.
+window.ivGatewayStageEditor=Object.freeze({
+  draftError:starGatewayDraftError,knownConfigError:starGatewayKnownConfigError,
+  reviewFeedback:starGatewayReviewFeedback,transferDrafts:starGatewayTransferDrafts,
+  renderList:starGatewayList,preset:starGatewayPreset
+});
         function renderPipelineList(e, t, n) {
+          if (window.ivGatewayStageEditor?.renderList) return window.ivGatewayStageEditor.renderList(e,t,n);
           const o = document.getElementById(e);
           o &&
             (t.length
@@ -917,5 +1167,5 @@
                 )
                 .join(""))
             : (e.innerHTML =
-                '<div class="rounded-xl border border-dashed px-4 py-6 text-xs text-center" style="border-color: var(--table-border); color: var(--text-subtle)">No custom analysis tools registered yet. Add one if you want the adaptive engine to use your own internal primitives.</div>');
+                '<div class="rounded-xl border border-dashed px-4 py-6 text-xs text-center" style="border-color: var(--table-border); color: var(--text-subtle)">No custom analysis tools registered yet. Connect a tool to send it selected observations for analysis.</div>');
         }

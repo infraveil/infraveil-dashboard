@@ -45,16 +45,20 @@
     }
     function createModal(e, t = "w-full max-w-sm mx-4") {
       returnFocus = ports.readDocument().activeElement;
-      const n = ports.readDocument().createElement("div");
+      const doc=ports.readDocument();
+      const signed=doc.body?.classList?.contains?.("iv-signed")===true;
+      const n=doc.createElement(signed?"dialog":"div");
       return (
         (n.className =
           "fixed inset-0 z-[200] flex items-center justify-center modal-backdrop view-section px-4 py-6"),
         (n.id = "activeModal"),
         (n.innerHTML = `<div class="iv-modal-card ${t} max-h-[88vh] overflow-y-auto">${e}</div>`),
-        n.querySelector("[data-billing-consent]") && n.classList.remove("view-section"),
+        (signed || n.querySelector("[data-billing-consent], #modal-name-input")) && n.classList.remove("view-section"),
         ports.readDocument().getElementById("modal-container").appendChild(n),
         n.addEventListener("keydown", ports.readEnterHandler()),
-        n.querySelector("[data-billing-consent]") && prepareBillingModal(n),
+        (signed || n.querySelector("[data-billing-consent], #modal-name-input")) && prepareBillingModal(n),
+        signed && n.addEventListener("cancel",event=>{event.preventDefault();closeModal();}),
+        signed && n.showModal(),
         ports.refreshIcons(),
         n
       );
@@ -62,6 +66,7 @@
     function closeModal() {
       const e = ports.readDocument().getElementById("activeModal");
       if (e) {
+        if(e.tagName==="DIALOG" && e.open)e.close();
         e.remove();
         const target = returnFocus;
         returnFocus = null;
@@ -70,6 +75,7 @@
     }
     function handleModalEnterSubmit(e) {
       if ("Enter" !== e.key || e.isComposing) return;
+      if(e.target?.closest?.("dialog#activeModal button,dialog#activeModal a,dialog#activeModal summary"))return;
       const t = e.target;
       if (!t) return;
       const n = String(t.tagName || "").toLowerCase();

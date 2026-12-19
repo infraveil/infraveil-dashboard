@@ -26,6 +26,17 @@
                 </button>
               </div>
             </div>
+            <button type="button" class="ns-link" id="contract-draft-return" hidden></button>
+            <details id="workload-batch-result" class="ns-panel ns-more" hidden>
+              <summary>Latest batch</summary>
+              <div class="ns-batch-details">
+                <p>This batch includes all reviewed targets, even those outside the current filter. Check application health separately.</p>
+                <p data-batch-pending role="status" hidden></p>
+                <ul tabindex="0" aria-label="Workload command results"></ul>
+                <p data-batch-hint hidden></p>
+                <button type="button" class="ns-small" data-batch-retry hidden>Review failed restarts</button>
+              </div>
+            </details>
             <section class="ns-panel ns-inventory-panel">
               <header class="ns-head"><h2 class="ns-title">Workloads <span class="ns-count" id="ns-workload-total">—</span></h2>
                 <div class="ns-actions ns-inventory-actions">
@@ -38,6 +49,7 @@
               </header>
               <div id="ns-filters" class="ns-tools" hidden>
                 <label>Agent connection<select id="ns-filter-state" class="ink-input"><option value="all">All states</option></select></label>
+                <label>App health<select id="ns-filter-health" class="ink-input"><option value="all">All reports</option><option value="healthy">Healthy</option><option value="unhealthy">Unhealthy</option><option value="blocked">Recovery stopped</option><option value="recovering">Recovering</option></select></label>
                 <label>Runtime<select id="ns-filter-runtime" class="ink-input"><option value="all">All runtimes</option></select></label>
                 <label>Order<select id="ns-workload-sort" class="ink-input"><option value="state">Connection status</option><option value="name">Name</option><option value="recent">Recent reports</option></select></label>
                 <button type="button" class="ns-link" id="ns-filter-reset">Reset filters</button>
@@ -55,7 +67,7 @@
                     <th class="px-6 py-5 font-bold w-10">
                       <input id="workload-select-all" type="checkbox" class="infraveil-check" onclick="toggleAllWorkloads(this.checked)" aria-label="Select all workloads" />
                     </th>
-                    <th>Workload</th><th>Status</th><th>Server</th><th>CPU</th><th>Memory</th><th>Health</th>
+                    <th>Workload</th><th>Status</th><th>Server</th><th>Host CPU</th><th>Host memory</th><th>Health</th>
                     <th><span class="iv-rel-sr">Actions</span></th>
                   </tr>
                 </thead>
@@ -77,5 +89,6 @@
             </div>
               <div id="ns-topology" role="region" aria-label="Workload assignments" class="ns-scroll" tabindex="0" hidden></div>
               <div id="ns-inventory-foot" class="ns-foot"></div>
+              <details class="ns-more ns-pad" id="ns-sync-events"><summary>Server warnings this session</summary><ul><li>No warnings observed in this tab.</li></ul></details>
             </section>
           </div>

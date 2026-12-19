@@ -41,13 +41,15 @@
                     <i data-lucide="search"></i>
                     <input id="iv-fleet-search" type="search" placeholder="Find a server or workload" aria-label="Find a server or workload" autocomplete="off" />
                   </label>
+                  <button type="button" id="iv-fleet-zoom-in" class="iv-icon-button" aria-label="Zoom in"><i data-lucide="plus"></i></button>
+                  <button type="button" id="iv-fleet-zoom-out" class="iv-icon-button" aria-label="Zoom out"><i data-lucide="minus"></i></button>
                   <button type="button" id="iv-fleet-fit" class="iv-icon-button" title="Fit topology" aria-label="Fit topology">
                     <i data-lucide="scan"></i>
                   </button>
                 </div>
               </header>
               <div class="iv-fleet-navigator-body">
-                <div class="iv-fleet-stage" id="iv-fleet-stage" tabindex="0">
+                <div class="iv-fleet-stage" id="iv-fleet-stage" aria-label="Topology. Find a server or workload by name and press Enter. Use Inventory for selection and commands." role="region" tabindex="0">
                   <canvas id="iv-fleet-canvas" aria-label="Interactive launcher and workload topology"></canvas>
                   <div id="iv-fleet-tooltip" class="iv-fleet-tooltip" hidden></div>
                   <div id="iv-fleet-empty" class="iv-fleet-stage-empty" hidden>
@@ -62,6 +64,11 @@
                   </div>
                 </div>
                 <aside id="iv-fleet-inspector" class="iv-fleet-inspector" aria-live="polite"></aside>
+              </div>
+              <div class="ns-actions ns-pad" aria-label="List alternatives">
+                <button class="ns-link" onclick="switchView('launcher')">Server inventory</button>
+                <button class="ns-link" onclick="switchView('deployments')">Workload inventory</button>
+                <button class="ns-link" onclick="switchView('rollout')">Startup sequence</button>
               </div>
             </section>
             <div class="grid grid-cols-1 lg:grid-cols-[1.5fr_0.8fr] gap-6">

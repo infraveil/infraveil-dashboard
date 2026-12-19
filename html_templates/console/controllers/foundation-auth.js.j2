@@ -23,6 +23,8 @@
         }
         async function verifyLogIntegrity() {
           const e = getConsoleScopedAgentId();
+          const generation=window.__ivFleetScopeGeneration||0;
+          const current=()=>generation===(window.__ivFleetScopeGeneration||0);
           if (!e || "all" === e)
             return (
               (document.getElementById("log-integrity-text").innerText =
@@ -31,20 +33,23 @@
                 "w-1.5 h-1.5 rounded-full bg-gray-500")
             );
           try {
-            const t = await fetch(`/client/api/logs/verify?agent_id=${e}`);
+            const t = await fetch(`/client/api/logs/verify?agent_id=${encodeURIComponent(e)}`);
             if (!t.ok) throw new Error();
-            (await t.json()).valid
+            const result=await t.json();
+            if(!current())return;
+            result.valid
               ? ((document.getElementById("log-integrity-text").innerText =
-                  "Integrity Verified"),
+                  "Log file available"),
                 (document.getElementById("log-integrity-dot").className =
                   "w-1.5 h-1.5 rounded-full bg-emerald-500 dot-glow"))
               : ((document.getElementById("log-integrity-text").innerText =
-                  "Integrity Compromised"),
+                  "No log file found"),
                 (document.getElementById("log-integrity-dot").className =
-                  "w-1.5 h-1.5 rounded-full bg-red-500"));
+                  "w-1.5 h-1.5 rounded-full bg-gray-500"));
           } catch {
+            if(!current())return;
             ((document.getElementById("log-integrity-text").innerText =
-              "Verification Error"),
+              "File status unknown"),
               (document.getElementById("log-integrity-dot").className =
                 "w-1.5 h-1.5 rounded-full bg-red-500"));
           }
@@ -108,7 +113,7 @@
         let _hasWebAuthn = !1,
           _sessionExpiredRedirecting = !1;
         function redirectToLoginOnSessionExpiry() {
-          if (_sessionExpiredRedirecting) return;
+          if (_sessionExpiredRedirecting || window.ivDashboardAccess?.signingOut) return;
           _sessionExpiredRedirecting = !0;
           window.dispatchEvent(new CustomEvent("infraveil:session-expired"));
           window.location.replace("/login?logged_out=1#" + Date.now());
@@ -117,7 +122,7 @@
         function showEditNodePrompt(e, t, n, o) {
           (closeModal(),
             createModal(
-              `\n            <div class="p-6">\n                <h3 class="text-blue-400 font-bold tracking-widest uppercase mb-4 flex items-center gap-2"><i data-lucide="pen-line" class="w-4 h-4"></i> Edit Node Identity</h3>\n                <div class="space-y-4">\n                    <div>\n                        <label class="block text-[10px] uppercase font-bold tracking-widest mb-1 text-gray-500">Node Name</label>\n                        <input type="text" id="modal-name-input" value="${t}" class="ink-input w-full rounded-lg px-3 py-2 text-sm text-white">\n                    </div>\n                    <div>\n                        <label class="block text-[10px] uppercase font-bold tracking-widest mb-1 text-gray-500">Node Type / Role</label>\n                        <input type="text" id="modal-type-input" value="${n}" placeholder="e.g. Scraper, Database, Worker" class="ink-input w-full rounded-lg px-3 py-2 text-sm text-white">\n                    </div>\n                </div>\n                <div class="flex justify-end gap-3 mt-6">\n                    <button class="px-4 py-2 rounded-lg text-xs font-bold text-gray-400 hover:bg-white/5 transition-colors" onclick="closeModal()">CANCEL</button>\n                    <button class="px-4 py-2 rounded-lg text-xs font-bold bg-blue-500 text-white hover:brightness-110 transition-all" id="modal-save-btn">SAVE CHANGES</button>\n                </div>\n            </div>\n            `,
+              `\n            <div class="p-6">\n                <h3 class="text-blue-400 font-bold tracking-widest uppercase mb-4 flex items-center gap-2"><i data-lucide="pen-line" class="w-4 h-4"></i> Edit workload</h3>\n                <div class="space-y-4">\n                    <div>\n                        <label class="block text-[10px] uppercase font-bold tracking-widest mb-1 text-gray-500" for="modal-name-input">Workload name</label>\n                        <input type="text" id="modal-name-input" value="${escapeHtml(t)}" class="ink-input w-full rounded-lg px-3 py-2 text-sm text-white">\n                    </div>\n                    <div>\n                        <label class="block text-[10px] uppercase font-bold tracking-widest mb-1 text-gray-500" for="modal-type-input">Workload type</label>\n                        <input type="text" id="modal-type-input" value="${escapeHtml(n)}" placeholder="e.g. Scraper, Database, Worker" class="ink-input w-full rounded-lg px-3 py-2 text-sm text-white">\n                    </div>\n                </div>\n                <div class="flex justify-end gap-3 mt-6">\n                    <button class="px-4 py-2 rounded-lg text-xs font-bold text-gray-400 hover:bg-white/5 transition-colors" onclick="closeModal()">CANCEL</button>\n                    <button class="px-4 py-2 rounded-lg text-xs font-bold bg-blue-500 text-white hover:brightness-110 transition-all" id="modal-save-btn">SAVE CHANGES</button>\n                </div>\n            </div>\n            `,
             ),
             (document.getElementById("modal-save-btn").onclick = () => {
               const e = document
@@ -137,18 +142,33 @@
         }
         let logoutInProgress = !1;
         async function performLogout() {
-          window.dispatchEvent(new CustomEvent("infraveil:session-expired"));
           if (logoutInProgress) return;
           logoutInProgress = !0;
           isMenuOpen && toggleUserMenu();
-          showToast("Signing out…");
+          const access=window.ivDashboardAccess;
+          if(access){
+            access.signingOut=true;
+            access.paused=true;
+            access.epoch=(access.epoch||0)+1;
+            access.requests?.forEach(entry=>entry.controller.abort());
+            access.requests?.clear();
+          }
+          window.dispatchEvent(new CustomEvent("infraveil:session-expired"));
           dashboardPollingInterval && clearTimeout(dashboardPollingInterval);
           dashboardPollingInterval = null;
+          const dialog=document.getElementById("sign-out-progress");
+          const status=document.getElementById("sign-out-status");
+          const actions=document.getElementById("sign-out-actions");
+          const retry=document.getElementById("sign-out-retry");
+          actions.hidden=true;
+          status.textContent="Signing out…";
+          dialog.oncancel=event=>event.preventDefault();
+          if(!dialog.open)dialog.showModal?.();
+          const controller=new AbortController();
+          const timeout=setTimeout(()=>controller.abort(),12000);
           try {
-            if (
-              !(
-                await fetch("/client/logout", {
-                  signal: AbortSignal.timeout(12000),
+            const response = await fetch("/client/logout", {
+                  signal: controller.signal,
                   method: "POST",
                   credentials: "same-origin",
                   cache: "no-store",
@@ -156,19 +176,20 @@
                     "Cache-Control": "no-cache, no-store, max-age=0",
                     Pragma: "no-cache",
                   },
-                })
-              ).ok
-            )
-              throw new Error("Logout request was rejected");
-            (showToast("Session cleared. Redirecting..."),
-              setTimeout(finalizeLogoutRedirect, 100));
+                });
+            if (!response.ok || (await response.json())?.success !== true)
+              throw new Error("Logout could not be confirmed");
+            status.textContent="Signed out. Opening sign-in…";
+            setTimeout(finalizeLogoutRedirect, 100);
           } catch (e) {
-            (showToast(
-              "Sign-out could not be confirmed. Finishing on the sign-in page…",
-              "error",
-            ),
-              setTimeout(finalizeLogoutRedirect, 320));
-          }
+            // A failed revocation can leave the session active. Do not send
+            // another request or navigate to a signed-out landing page yet.
+            status.textContent="Sign-out could not be confirmed. This session may still be active. Check your connection and retry before leaving this device.";
+            actions.hidden=false;
+            retry.onclick=()=>{logoutInProgress=false;void performLogout();};
+            document.getElementById("sign-out-reload").onclick=()=>window.location.reload();
+            retry.focus();
+          }finally{clearTimeout(timeout);}
         }
         const userMenu = document.getElementById("user-menu"),
           userChevron = document.getElementById("user-menu-chevron");
@@ -185,9 +206,22 @@
                 setTimeout(() => lucide.createIcons(), 10))
               : (userMenu.classList.remove("open"),
                 (userChevron.style.transform = "rotate(0deg)")));
+          if (isMenuOpen) userMenu.querySelector(".menu-item:not([hidden]):not([disabled])")?.focus({preventScroll:true});
           if (restoreFocus) document.getElementById("user-profile-btn").focus();
         }
         window.ivCloseUserMenu = () => { if (isMenuOpen) toggleUserMenu(); };
+        userMenu.addEventListener("keydown", event => {
+          if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+          const items = [...userMenu.querySelectorAll(".menu-item:not([hidden]):not([disabled])")].filter(item => item.getClientRects().length);
+          const i = items.indexOf(document.activeElement);
+          event.preventDefault();
+          items[event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+            (i + items.length + (event.key === "ArrowUp" ? -1 : 1)) % items.length]?.focus();
+        });
+        userMenu.addEventListener("focusout", event => {
+          if (event.relatedTarget && !userMenu.contains(event.relatedTarget) && !event.relatedTarget.closest("#user-profile-btn"))
+            window.ivCloseUserMenu();
+        });
         document.addEventListener("click", (e) => {
           const t = document.getElementById("user-profile-btn");
           userMenu.contains(e.target) ||

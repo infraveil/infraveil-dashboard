@@ -11,18 +11,17 @@
                   class="text-sm mt-2 max-w-3xl"
                   style="color: var(--text-muted)"
                 >
-                  Build the exact data flow you want: what to capture, how to
-                  score it, what to do next, and how to validate it live across
-                  one API or a full fleet.
+                  The viewing filter only changes what you inspect. Saving applies the stack targets listed below, including workspace-wide settings.
+                  <span id="pipeline-save-targets" class="block mt-2"></span>
                 </p>
               </div>
-              <div class="flex flex-wrap gap-2.5 items-center">
+              <div class="flex flex-wrap gap-2.5 items-center" id="pipeline-actions">
                 <button
-                  onclick="exportPipelineStack()"
+                  onclick="exportPipelineStack(this)"
                   class="btn-secondary px-3 py-2.5 rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5"
-                  title="Download this pipeline as a JSON file you can back up or reuse"
+                  title="Download the saved workspace configuration for all stacks. Unsaved edits are excluded."
                 >
-                  <i data-lucide="download" class="w-3.5 h-3.5"></i> Export
+                  <i data-lucide="download" class="w-3.5 h-3.5"></i> Export saved stacks
                 </button>
                 <button
                   onclick="triggerPipelineImport()"
@@ -42,13 +41,13 @@
                   onclick="savePipelineBuilder()"
                   class="btn-primary px-6 py-2.5 rounded-lg text-xs font-bold uppercase tracking-widest flex items-center gap-2"
                 >
-                  <i data-lucide="save" class="w-4 h-4"></i> Save All Changes
+                  <i data-lucide="save" class="w-4 h-4"></i> Review and save stacks
                 </button>
               </div>
             </div>
 <section class="protection-composer" data-gateway-assessment-link hidden><h3>Gateway threat assessment</h3><p></p><button type="button" class="iv-button">Inspect protection</button></section>
 <section id="policy-composer" class="protection-composer" aria-labelledby="composer-title">
-<h3 id="composer-title">Design a protection policy</h3><form id="protection-draft-form">
+<h3 id="composer-title">New policy draft</h3><form id="protection-draft-form">
 <label>Policy name<input name="name" required maxlength="80" placeholder="Checkout observation"></label>
 <label>Apply to<select name="target"><option value="scope">Current fleet selection</option><option value="all">Entire workspace</option></select></label>
 <label>Behavior<select name="recipe"><option value="observe">Record gateway activity</option><option value="score">Score matched detection signals</option><option value="block">Block above a rule score</option></select></label>
@@ -75,7 +74,7 @@
                     data-lucide="workflow"
                     class="w-3.5 h-3.5 inline-block mr-1.5 -mt-0.5"
                   ></i
-                  >Pipeline Builder
+                  >Stack editor
                 </button>
                 <button
                   onclick="togglePipelineAdvanced()"
@@ -516,8 +515,7 @@
                     Adaptive Analysis Engine
                   </div>
                   <div class="text-xs mt-1" style="color: var(--text-muted)">
-                    Looks at live traffic and captured events, then suggests
-                    additions you may want to enable.
+                    Review suggestions based on captured events. Choose the sources, possible changes and questions to consider. Adding a suggestion edits your draft. Review targets before saving.
                   </div>
                 </div>
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -556,11 +554,10 @@
                         style="color: var(--text-subtle)"
                         >Allowed Suggestion Types</label
                       >
-                      <input
-                        id="sec-learn-tools"
-                        class="ink-input w-full rounded-lg px-3 py-2.5 text-sm font-mono-cli"
-                        placeholder="suggest_pipeline_stage, suggest_module, suggest_honeypot_route"
-                      />
+                      <p id="sec-learn-tools-summary"></p>
+                      <details class="ns-plain-details"><summary>Technical names</summary>
+                        <textarea rows="3" aria-label="tools identifiers" id="sec-learn-tools" class="ink-input w-full p-3"></textarea>
+                      </details>
                     </div>
                   </div>
                   <div class="space-y-4">
@@ -570,11 +567,10 @@
                         style="color: var(--text-subtle)"
                         >Data Sources</label
                       >
-                      <input
-                        id="sec-learn-sources"
-                        class="ink-input w-full rounded-lg px-3 py-2.5 text-sm font-mono-cli"
-                        placeholder="network_trace, security_events, honeypot_captures"
-                      />
+                      <p id="sec-learn-sources-summary"></p>
+                      <details class="ns-plain-details"><summary>Technical names</summary>
+                        <textarea rows="3" aria-label="sources identifiers" id="sec-learn-sources" class="ink-input w-full p-3"></textarea>
+                      </details>
                     </div>
                     <div>
                       <label
@@ -582,11 +578,10 @@
                         style="color: var(--text-subtle)"
                         >Focus Areas</label
                       >
-                      <input
-                        id="sec-learn-objectives"
-                        class="ink-input w-full rounded-lg px-3 py-2.5 text-sm font-mono-cli"
-                        placeholder="identify_top_routes, detect_attack_patterns, recommend_custom_modules"
-                      />
+                      <p id="sec-learn-objectives-summary"></p>
+                      <details class="ns-plain-details"><summary>Technical names</summary>
+                        <textarea rows="3" aria-label="objectives identifiers" id="sec-learn-objectives" class="ink-input w-full p-3"></textarea>
+                      </details>
                     </div>
                     <label class="flex items-center justify-between"
                       ><span
@@ -625,7 +620,7 @@
                     class="text-[10px] uppercase tracking-widest font-bold"
                     style="color: var(--text-subtle)"
                   >
-                    Quick-Pick Common Values
+                    Choose suggestions and sources
                   </div>
                   <div>
                     <div

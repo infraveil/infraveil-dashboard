@@ -2,7 +2,13 @@ window.ivProtected = (() => {
   'use strict';
   const $ = id => document.getElementById('pw-'+id);
   const element = (tag,text,cls) => {const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
-  let data=null,selected='',active=false,busy=false,stale=true,bound=false,timer=null,inflight=null,generation=0,stopped=false;
+  let data=null,selected='',active=false,busy=false,stale=true,bound=false,timer=null,inflight=null,generation=0,stopped=false,readFailed=false;
+  const contextDetail=$('context-detail'),boundary=document.getElementById('ns-demo-time');
+  if(contextDetail&&boundary&&typeof IntersectionObserver==='function'){
+    // Show the compact sticky context only after the shared notice scrolls away.
+    new IntersectionObserver(([entry])=>{contextDetail.hidden=entry.isIntersecting;},
+      {root:document.getElementById('dashboard-page-scroll')}).observe(boundary);
+  }
   const modeNames={restricted:'Restricted',quarantined:'Quarantined',frozen:'Frozen',stopped:'Stopped',unknown:'Unknown'};
   const descriptions={restricted:'Only the original host-approved connections are allowed.',quarantined:'Network links are down. Processes continue; network dependencies may fail.',frozen:'Network links are down and execution is paused. Completed writes are not undone.',stopped:'This generation is stopped. It cannot be controlled from this page.',unknown:'The host could not establish the current workload state.'};
   const key=row=>row.host_id+'/'+row.id;
@@ -10,20 +16,37 @@ window.ivProtected = (() => {
   const message=(text,error=false)=>{if($('message')){$('message').textContent=text;$('message').dataset.error=String(error);}};
   const text=(id,value)=>{$(id).textContent=String(value??'—');};
   function badge(node,mode){node.textContent=modeNames[mode]||mode;node.dataset.mode=mode;}
+  function reasons(item){
+    const age=item.restore_requested_at?Math.max(0,Math.floor((data.server_time-item.restore_requested_at)/60)):null;
+    return [item.stale&&'Stale report',item.policy_drift&&'Policy drift',item.action_pending&&'Action pending',
+      item.mode==='unknown'&&'Unknown state',item.restore_pending&&('Pending review'+(Number.isFinite(age)?' · '+(age||'<1')+' min':''))].filter(Boolean).join(' · ');
+  }
+  function setupTarget(){
+    text('setup-target',(row()?'Inspecting '+row().name+' on '+row().host_name+'. ':'')+
+      ($('setup-host').value?'Preparing '+$('setup-host').selectedOptions[0].textContent+'.':'Choose a server for setup.'));
+  }
   function controls(){
-    const item=row(),blocked=busy||stale||stopped||!item||item.stale||item.action_pending||item.mode==='stopped';
+    const item=row(),blocked=busy||stale||stopped||!item||item.stale||item.action_pending||item.mode==='stopped'||item.mode==='unknown';
     $('quarantine').disabled=blocked||!data?.capabilities.contain||item.mode!=='restricted';
     $('freeze').disabled=blocked||!data?.capabilities.contain||item.mode==='frozen';
     $('restore').disabled=blocked||!data?.capabilities.request_restore||!['frozen','quarantined'].includes(item?.mode)||item?.restore_pending;
-    $('simulate-owner').hidden=!(data?.synthetic&&item?.restore_pending&&data?.capabilities.request_restore);
-    $('simulate-owner').disabled=busy||stale||stopped;
+    if($('simulate-owner')){
+      $('simulate-owner').hidden=!(data?.synthetic&&item?.restore_pending&&data?.capabilities.request_restore);
+    $('simulate-owner').disabled=blocked;
+    }
     text('control-reason',!item?'':stale||item.stale?'Host state is stale. Controls stay unavailable until a fresh report arrives.':item.action_pending?'An action is pending or uncertain. No automatic replay will be sent.':!data.capabilities.contain?'Your role is observation-only.':item.policy_drift?'Host policy drift detected. Restrictive containment remains available; restoration requires host repair.':'');
-    $('refresh').disabled=busy;
+    text('restore-reason',!item?'':item.restore_pending?'Review already requested. Only a separate host decision can restore access.':
+      !data?.capabilities.request_restore?'Only the workspace owner can request a host review.':
+      !['frozen','quarantined'].includes(item.mode)?'Review requires a quarantined or frozen VM.':'');
+    $('refresh').disabled=busy||stopped;
+    $('setup-host').disabled=busy||stale||stopped;
     $('setup-download').disabled=busy||stale||stopped||data?.synthetic||!data?.capabilities.setup||!$('setup-host').value;
   }
   function renderDetail(){
     const item=row();if(!item)return;
-    text('host',item.host_name);text('workload-name',item.name);badge($('mode'),item.stale?'unknown':item.mode);
+    setupTarget();
+    if($('result').dataset.target!==selected||$('result').dataset.revision!==String(item.revision))$('result').hidden=true;
+    text('host',[item.host_name,reasons(item)].filter(Boolean).join(' · '));text('workload-name',item.name);badge($('mode'),item.stale?'unknown':item.mode);
     text('state-note',item.stale?'Last known state: '+(modeNames[item.mode]||'Unknown')+'. Awaiting a current host report.':descriptions[item.mode]);
     const detached=['frozen','quarantined'].includes(item.mode);
     const uncertain=stale||item.stale||item.mode==='unknown';
@@ -53,19 +76,39 @@ window.ivProtected = (() => {
     text('scope-label',scopeLabel);
     $('scope-clear').hidden=!scoped;
     if(!visible.some(item=>key(item)===selected))selected=visible.length?key(visible[0]):'';
-    $('demo-banner').hidden=!data.synthetic;text('demo-id',data.synthetic?'Demo ID: '+data.workspace_id:'');
+    $('jump').hidden=!visible.length;
+    const expiry=$('expiry'),end=window.ivWorkspace?.context?.preview_expires_at;
+    if(expiry&&data.synthetic&&end){
+      expiry.textContent='Ends at '+new Date(end*1000).toLocaleTimeString([],{timeZoneName:'short'});
+      if($('preview-role'))text('preview-role',window.ivWorkspace.context.role?.replace(/^./,letter=>letter.toUpperCase()));
+      if(!boundary||typeof IntersectionObserver!=='function')expiry.parentElement.hidden=false;
+    }
     text('environment',data.synthetic?'Simulation':'Host-reported');text('count',visible.length);
+    $('setup').hidden=data.synthetic;
     text('allowance',(data.entitlement.allowance||0)+' included in this workspace');
     text('restricted',visible.filter(x=>!x.stale&&x.mode==='restricted').length);
     text('contained',visible.filter(x=>!x.stale&&['quarantined','frozen'].includes(x.mode)).length);
-    text('attention',visible.filter(x=>x.stale||x.policy_drift||x.restore_pending||x.action_pending||x.mode==='unknown').length);
+    const attention=visible.filter(reasons);
+    text('attention',attention.length);
+    $('attention').disabled=!attention.length;
+    const jump=item=>{
+      selected=key(item);renderDetail();
+      const target=Array.from($('workloads').children).find(node=>node.dataset.key===selected);
+      target?.focus();target?.scrollIntoView({block:'center'});
+    };
+    $('attention').onclick=()=>{
+      const index=attention.indexOf(row());
+      if(attention.length)jump(attention[(index+1)%attention.length]);
+    };
+    $('attention').setAttribute('aria-label',attention.length>1?'Go to next workload needing attention':'Go to first workload needing attention');
+    $('jump').onclick=()=>jump(row());
     text('freshness',data.synthetic?'Simulated':new Date(data.server_time*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}));
     $('empty').hidden=!!data.workloads.length;$('layout').hidden=!visible.length;$('scope-empty').hidden=!scoped||visible.length>0||!data.workloads.length;
     const present=new Set();
     for(const item of visible){
       const id=key(item);present.add(id);let button=Array.from($('workloads').children).find(n=>n.dataset.key===id);
       if(!button){button=element('button',null,'pw-workload');button.type='button';button.dataset.key=id;button.append(element('strong'),element('small'),element('span',null,'pw-badge'));button.addEventListener('click',()=>{selected=id;renderDetail();});$('workloads').append(button);}
-      button.children[0].textContent=item.name;button.children[1].textContent=item.host_name;badge(button.children[2],item.stale?'unknown':item.mode);
+      button.children[0].textContent=item.name;button.children[1].textContent=[item.host_name,reasons(item)].filter(Boolean).join(' · ');badge(button.children[2],item.stale?'unknown':item.mode);
     }
     for(const button of Array.from($('workloads').children))if(!present.has(button.dataset.key))button.remove();
     const history=document.createDocumentFragment();
@@ -74,51 +117,163 @@ window.ivProtected = (() => {
     for(const event of events){const li=element('li');const at=element('time',new Date(event.at*1000).toLocaleString());at.dateTime=new Date(event.at*1000).toISOString();const body=element('div');body.append(element('strong',event.title||({freeze:'Freeze requested',quarantine:'Quarantine requested',request_restore:'Host-owner review requested'}[event.action]||'Host operation')),element('p',event.workload_id+(event.detail?' · '+event.detail:'')));const state=event.status||event.state||'unknown';li.append(at,body,element('span',state.replaceAll('_',' '),'pw-badge'));history.append(li);}
     if(!history.childNodes.length){const li=element('li');li.append(element('p','No actions have been requested.'));history.append(li);}$('events').replaceChildren(history);
     const options=(data.hosts||[]).filter(item=>!scoped||hostIds.has(item.id));const hostSignature=JSON.stringify(options.map(h=>[h.id,h.name]));
-    if($('setup-host').dataset.signature!==hostSignature){const old=$('setup-host').value;$('setup-host').replaceChildren();if(!options.length)$('setup-host').append(new Option(data.synthetic?'Simulated host · no installation':'No enrolled hosts',''));for(const host of options)$('setup-host').append(new Option(host.name,host.id));if(options.some(h=>h.id===old))$('setup-host').value=old;$('setup-host').dataset.signature=hostSignature;}
-    text('setup-note',data.synthetic?'The real setup package is available only to an entitled workspace owner.':data.capabilities.setup?'Run the downloaded package on the selected host. Setup checks hardware and explains every privileged change.':'Only the workspace owner can prepare a protected host.');
+    if($('setup-host').dataset.signature!==hostSignature){const old=$('setup-host').value;$('setup-host').replaceChildren();$('setup-host').append(new Option(options.length?'Choose a setup host':'No enrolled hosts',''));for(const host of options)$('setup-host').append(new Option(host.name,host.id));if(options.some(h=>h.id===old))$('setup-host').value=old;$('setup-host').dataset.signature=hostSignature;}
+    text('setup-note',data.synthetic?'Practice actions only. Your host stays unchanged.':data.capabilities.setup?'Run the downloaded package on the selected host. Setup checks hardware and explains every privileged change.':'Only the workspace owner can prepare a protected host.');
     renderDetail();controls();
   }
-  async function refresh(){
-    if(!active||inflight||stopped||busy)return;
+  async function refresh(afterAction=false){
+    if(!active||inflight||stopped||(busy&&!afterAction))return;
     const version=generation,controller=new AbortController();inflight=controller;const timeout=setTimeout(()=>controller.abort(),15000);
-    try{const response=await fetch('/client/api/protected-workloads',{signal:controller.signal,cache:'no-store'});const result=await response.json();if(!response.ok){if([401,402,403,423].includes(response.status))stopped=true;throw new Error(result.error||'Could not read workload state');}if(active&&version===generation)render(result);}
-    catch(error){if(active&&version===generation){stale=true;message(error.name==='AbortError'?'Refresh timed out. Previous state is stale; controls are disabled.':error.message,true);controls();}}
+    const current=()=>active&&version===generation&&inflight===controller;
+    try{
+      const response=await fetch('/client/api/protected-workloads',{signal:controller.signal,cache:'no-store'});
+      if(!current())return;
+      if([401,402,403,423].includes(response.status))stopped=true;
+      if(!response.ok)throw new Error();
+      const result=await response.json();
+      if(!current())return;
+      // The starter can be connected while the VM exercise remains isolated.
+      const context=window.ivWorkspace.context;
+      if(result.workspace_id!==window.ivWorkspace.id||!Array.isArray(result.workloads)||
+        result.synthetic!==Boolean(context.demo||context.synthetic)||
+        (context.demo&&!context.synthetic&&result.entitlement?.connected_demo!==true))throw new Error();
+      render(result);
+      if(readFailed)message('');
+      readFailed=false;
+    }catch(error){
+      if(current()){
+        readFailed=true;stale=true;
+        message((error.name==='AbortError'?'Refresh timed out. ':'Could not refresh protected workloads. ')+
+          (data?'Previous state is stale. ':'')+'Controls are disabled.'+(stopped?'':' Use Refresh to try again.'),true);
+        controls();
+      }
+    }
     finally{clearTimeout(timeout);if(inflight===controller)inflight=null;}
   }
   function confirmation(action,item,source){
-    const title={quarantine:'Quarantine '+item.name+'?',freeze:'Freeze '+item.name+'?',request_restore:'Request host-owner review?',approve_restore:'Simulate separate host approval?'}[action];
+    const title={quarantine:'Quarantine '+item.name+'?',freeze:'Freeze '+item.name+'?',request_restore:'Request host-owner review?',approve_restore:'Approve restoration as host owner?'}[action];
     const copy={quarantine:'This disconnects every VM network link. Processes keep running, but requests and dependencies may fail. The dashboard cannot reconnect it.',freeze:'This disconnects networking and pauses execution. Requests stop progressing. Completed writes are not undone.',request_restore:'This records a review request only. A trusted host owner must separately restore the original approved permissions.',approve_restore:'Demo only: represent the host owner independently reviewing and approving the original contract. No real host action is available here.'}[action];
-    text('confirm-title',title);text('confirm-copy',copy);const dialog=$('confirm');dialog.returnValue='cancel';dialog.showModal();
-    return new Promise(resolve=>dialog.addEventListener('close',()=>{source?.focus();resolve(dialog.returnValue==='confirm');},{once:true}));
+    const demo=data.synthetic;
+    const label={quarantine:'Quarantine network',freeze:'Freeze workload',request_restore:'Request review',approve_restore:'Approve restoration'}[action];
+    text('confirm-title',(demo?'Simulation · ':'')+title);
+    text('confirm-copy',item.name+' on '+item.host_name+' · '+(modeNames[item.mode]||'Unknown')+'. '+copy+
+      (demo&&action==='freeze'&&item.restore_pending?' This cancels the pending review. Request a new review after freezing.':'')+
+      (action==='approve_restore'?' Approved connections return.'+(item.mode==='frozen'?' Execution resumes.':''):''));
+    const dialog=$('confirm'),apply=$('confirm-apply');
+    apply.textContent=demo?({quarantine:'Simulate quarantine',freeze:'Simulate freeze',
+      request_restore:'Request simulated review',approve_restore:'Simulate host approval'})[action]:label;
+    // A second click or tap at the trigger coordinates can land on this modal.
+    // Ignore the opening gesture, including a held Enter key.
+    apply.disabled=true;
+    const arm=setTimeout(()=>{apply.disabled=false;},500);
+    const cancel=dialog.querySelector('button[value="cancel"]');
+    const guard=event=>{
+      if((apply.disabled&&event.type==='pointerdown'&&event.target!==cancel)||
+          event.detail>1||event.repeat&&['Enter',' '].includes(event.key)){
+        event.preventDefault();
+        cancel.focus({preventScroll:true});
+      }
+    };
+    dialog.addEventListener('pointerdown',guard,true);
+    dialog.addEventListener('mousedown',guard);
+    dialog.addEventListener('click',guard,true);
+    dialog.addEventListener('keydown',guard);
+    dialog.addEventListener('close',()=>{
+      clearTimeout(arm);dialog.removeEventListener('pointerdown',guard,true);dialog.removeEventListener('mousedown',guard);dialog.removeEventListener('click',guard,true);dialog.removeEventListener('keydown',guard);
+    },{once:true});
+    dialog.returnValue='cancel';dialog.showModal();cancel.focus({preventScroll:true});
+    return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true}));
   }
   async function act(action,source){
-    if(busy||stale||stopped||!row())return;
-    const item={...row()},version=generation;busy=true;controls();
-    try{if(!await confirmation(action,item,source)||!active||version!==generation)return;
+    if(busy||stale||stopped||!active||source?.disabled||source?.hidden||!row())return;
+    // A poll started before this decision must not block the readback or
+    // replace it later. Keep controls locked until the new read completes.
+    inflight?.abort();inflight=null;
+    const item={...row()},version=++generation;let outcome='',submitted=false;busy=true;controls();
+    try{if(!await confirmation(action,item,source)||!active||version!==generation||key(item)!==selected)return;
       const demo=data.synthetic;const body=demo?{workload_id:item.id,revision:item.revision,action}:{host_id:item.host_id,workload_id:item.id,uuid:item.uuid,generation:item.generation,revision:item.revision,action};
+      submitted=true;$('result').hidden=true;message('');
       const result=await window.ivTeamsUI.request('/client/api/protected-workloads/'+(demo?'demo':action==='request_restore'?'restore-request':'contain'),{method:'POST',body,protectedAction:!demo});
-      if(active&&version===generation)message(demo?'Simulation updated. No real VM changed.':result.message);
-    }catch(error){message(error.name==='NotAllowedError'?'Passkey approval cancelled; nothing was submitted.':error.message,true);}
-    finally{busy=false;controls();if(active){await refresh();const target=source?.disabled?$('workload-name'):source;target?.focus();}}
+      outcome=demo?'Simulation · '+({quarantine:'Network quarantined.',freeze:'Workload frozen.'+(item.restore_pending?' Previous review cancelled.':''),
+        request_restore:'Pending review. Simulate separate host approval below.',approve_restore:'Host approval simulated. Original permissions restored.'}[action]):result.message;
+    }catch(error){
+      if(active&&version===generation&&!stopped)
+        message(item.name+' on '+item.host_name+' · '+(error.name==='NotAllowedError'?'Passkey approval cancelled. Nothing was submitted.':error.message),true);
+    }
+    finally{
+      if(submitted&&active&&version===generation&&!stopped)await refresh(true);
+      busy=false;controls();
+      if(active&&version===generation&&!stopped){
+        if(key(item)===selected){
+          if(outcome&&!stale){
+            if(data.synthetic&&row().revision!==item.revision+1)
+              outcome='Simulation request received. Check the latest state and action history before continuing.';
+            const target=$('result');target.dataset.target=selected;target.dataset.revision=String(row().revision);target.hidden=false;
+            text('result',item.name+' on '+item.host_name+' · '+outcome);
+            if(data.synthetic&&action==='request_restore'&&row().restore_pending&&$('simulate-owner')&&!$('simulate-owner').hidden){
+              const jump=element('button','Go to simulated approval','pw-button');
+              jump.type='button';
+              jump.onclick=()=>{
+                if(selected!==key(item)||$('simulate-owner').hidden)return;
+                $('simulate-owner').focus();$('simulate-owner').scrollIntoView({block:'center'});
+              };
+              target.append(' ',jump);
+            }
+            target.focus();target.scrollIntoView({block:'center'});
+          }else source?.focus();
+        }
+      }
+    }
   }
   async function download(){
-    if($('setup-download').disabled)return;busy=true;controls();
-    try{const result=await window.ivTeamsUI.request('/client/api/protected-workloads/setup',{method:'POST',body:{host_id:$('setup-host').value},protectedAction:true});
-      if(!result.package_base64||result.package_base64.length>2000000)throw new Error('Setup package could not be verified');
+    if(!active||busy||stale||stopped||!data?.capabilities.setup||data.synthetic||
+        !$('setup-host').value||$('setup-download').disabled)return;
+    const version=generation,host=$('setup-host').value,name=$('setup-host').selectedOptions[0]?.textContent;
+    const current=()=>active&&version===generation&&!stopped&&!window.ivWorkspace.stale&&host===$('setup-host').value;
+    busy=true;controls();
+    try{const result=await window.ivTeamsUI.request('/client/api/protected-workloads/setup',{method:'POST',body:{host_id:host},protectedAction:true});
+      if(!current())return;
+      if(result.workspace_id!==window.ivWorkspace.id||result.host_id!==host||!result.package_base64||result.package_base64.length>2000000)
+        throw new Error('Setup package could not be verified for this host.');
       const bytes=Uint8Array.from(atob(result.package_base64),c=>c.charCodeAt(0));const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');if(digest!==result.sha256)throw new Error('Setup download checksum mismatch');
-      const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));const a=element('a');a.href=url;a.download='infraveil-protected-setup.pyz';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);message('Setup package downloaded for the selected host. Run the displayed command on that host; no server was changed by this download.');
-    }catch(error){message(error.message,true);}finally{busy=false;controls();}
+      if(!current())return;
+      const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'})),a=element('a');
+      try{
+        a.href=url;a.download='infraveil-protected-setup.pyz';document.body.append(a);a.click();
+        text('setup-status','Download requested for '+name+'. Check your browser’s downloads for '+a.download+
+          '. If it was blocked, allow downloads here and request the package again after 30 seconds. No host was changed.');
+      }finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+    }catch(error){
+      if(current())text('setup-status','Could not deliver the setup package for '+name+'. '+error.message+' Check your downloads before trying again.');
+    }finally{busy=false;controls();}
   }
   function schedule(){clearTimeout(timer);if(active&&!stopped)timer=setTimeout(async()=>{await refresh();schedule();},15000);}
   function viewChanged(view){
     active=view==='protected-workloads';generation++;clearTimeout(timer);inflight?.abort();inflight=null;
+    const liveNotice=document.getElementById('connected-live-boundary');
+    const vmNotice=document.getElementById('connected-vm-boundary');
+    if(liveNotice&&vmNotice){liveNotice.hidden=active;vmNotice.hidden=!active;}
     if(!active){if($('confirm')?.open)$('confirm').close('cancel');return;}
-    if(!bound){bound=true;$('scope-clear').addEventListener('click',()=>window.ivClearFleetScope?.());$('workload-name').tabIndex=-1;$('refresh').addEventListener('click',()=>refresh());for(const [id,action] of [['quarantine','quarantine'],['freeze','freeze'],['restore','request_restore'],['simulate-owner','approve_restore']])$(id).addEventListener('click',event=>act(action,event.currentTarget));$('setup-download').addEventListener('click',download);$('setup-host').addEventListener('change',controls);
+    stale=true;controls();
+    if(!bound){bound=true;$('scope-clear').addEventListener('click',()=>window.ivClearFleetScope?.());$('workload-name').tabIndex=-1;$('refresh').addEventListener('click',()=>refresh());for(const [id,action] of [['quarantine','quarantine'],['freeze','freeze'],['restore','request_restore'],['simulate-owner','approve_restore']])$(id)?.addEventListener('click',event=>act(action,event.currentTarget));$('setup-download').addEventListener('click',download);$('setup-host').addEventListener('change',()=>{setupTarget();controls();});
       $('confirm').addEventListener('keydown',event=>{if(event.key!=='Tab')return;const buttons=Array.from($('confirm').querySelectorAll('button')).filter(button=>!button.disabled);const first=buttons[0],last=buttons[buttons.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}});
     }
     refresh();schedule();
   }
   for(const event of ['infraveil:workspace-stale','infraveil:access-paused','infraveil:session-expired'])window.addEventListener(event,()=>{stopped=true;stale=true;clearTimeout(timer);inflight?.abort();if($('confirm')?.open)$('confirm').close('cancel');controls();});
+  window.addEventListener('infraveil:preview-role-changing',()=>{
+    viewChanged('');
+    data=null;selected='';stale=true;readFailed=false;
+    $('layout').hidden=$('jump').hidden=$('result').hidden=true;
+    $('workloads').replaceChildren();$('events').replaceChildren();
+    $('setup-host').replaceChildren();delete $('setup-host').dataset.signature;text('setup-status','');
+    $('attention').disabled=true;
+    for(const key of ['count','restricted','contained','attention','allowance','freshness','host','workload-name',
+        'mode','state-note','host-node','guest-node','result','setup-target','setup-note','contract','uuid','generation','revision'])text(key,'—');
+    $('attention').onclick=$('jump').onclick=null;
+    message('');controls();
+  });
+  window.addEventListener('infraveil:preview-role-changed',()=>{stopped=!window.ivWorkspace.allowed('protected.read');controls();});
   window.addEventListener('iv:fleet-scope-change',()=>{if(active&&data){if($('confirm')?.open)$('confirm').close('cancel');render(data,false);}});
   window.addEventListener('pagehide',()=>viewChanged(''));
   return Object.freeze({viewChanged,refresh});

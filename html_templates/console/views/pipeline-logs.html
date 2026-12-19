@@ -1,59 +1,135 @@
-<div
-            id="view-pipeline-logs"
-            class="view-section hidden w-full px-6 xl:px-8 pb-8 space-y-6"
-          >
-            <div class="flex items-center justify-between">
-              <div>
-                <h2 class="text-xl font-light" style="color: var(--text-main)">
-                  Pipeline Analytics
-                </h2>
-                <p class="text-xs mt-1" style="color: var(--text-muted)">
-                  Inspect request outcomes, risk scores, and pipeline stage output.
-                </p>
-              </div>
-              <div class="flex items-center gap-2">
-                <button
-                  onclick="clearPipelineAnalytics()"
-                  class="btn-secondary px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5"
-                >
-                  <i data-lucide="trash-2" class="w-3 h-3"></i> Clear Analytics
-                </button>
-                <span class="operator-quiet-status inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest">
-                  <span class="operator-status-dot bg-emerald-400"></span> Auto Sync
-                </span>
-              </div>
+<div id="view-pipeline-logs" class="view-section ns-workspace hidden w-full">
+  <div id="pipeline-observations" class="star">
+    <section class="panel pl-overview" aria-labelledby="pl-title">
+      <header class="sect">
+        <h2 id="pl-title">Pipeline analytics</h2>
+        <button type="button" id="pl-jump" class="btn plain" hidden>View events</button>
+        <span class="micro" id="pl-window"></span>
+      </header>
+      <div id="pl-outcomes"><p>Loading policy decisions…</p></div>
+      <div id="pl-gateway" hidden></div>
+      <div id="pl-ranks" hidden>
+        <section hidden>
+          <h3>Most active stacks</h3>
+          <p class="micro">Requests per stack ID. A request can touch several stacks.</p>
+          <div id="pl-stacks"></div>
+        </section>
+        <section hidden>
+          <h3>Workloads with security events</h3>
+          <p id="pl-security-total" class="micro"></p>
+          <div id="pl-workloads"></div>
+        </section>
+        <button id="pl-more" class="btn plain" type="button" aria-expanded="false" aria-controls="pl-workloads pl-stacks" hidden>Show more</button>
+      </div>
+      <section class="pl-assessment" data-gateway-assessment-link hidden>
+        <h3>Gateway threat assessment</h3>
+        <p></p>
+        <button type="button" class="btn">Inspect protection</button>
+      </section>
+    </section>
+    <section class="panel pl-retained" aria-labelledby="pl-detail-title">
+      <header class="sect">
+        <div>
+          <h2 id="pl-detail-title" tabindex="-1">Retained events</h2>
+          <p id="pipeline-retained-range"></p>
+          <p id="pl-coverage" role="status" hidden></p>
+        </div>
+
+      </header>
+      <section id="pl-scope" hidden>
+        <p>Totals above cover this selection. Choose one workload below to inspect its saved request examples and pipeline events. This changes your viewing scope.</p>
+        <label for="pl-find">Find a workload</label>
+        <input id="pl-find" class="ink-input" type="search" autocomplete="off" placeholder="Name or ID">
+        <div id="pl-targets"></div>
+        <div id="pl-source-paging" class="pl-paging">
+          <span id="pl-source-count" role="status"></span>
+          <button id="pl-source-prev" type="button" class="btn" disabled>Previous</button>
+          <button id="pl-source-next" type="button" class="btn" disabled>Next</button>
+        </div>
+      </section>
+      <div id="pl-content" hidden>
+        <div id="pl-modes" role="group" aria-label="View retained events">
+          <button type="button" class="btn plain" data-pl-mode="agent" aria-pressed="false">Workloads</button>
+          <button type="button" class="btn plain" data-pl-mode="stack" aria-pressed="false">Stacks</button>
+          <button type="button" class="btn plain" data-pl-mode="route" aria-pressed="false">Routes</button>
+          <button type="button" class="btn plain" data-pl-mode="event" aria-pressed="false">Events</button>
+        </div>
+        <div class="pl-filters" id="pl-filters">
+          <div>
+            <label for="pipeline-log-search">Search events</label>
+            <input id="pipeline-log-search" oninput="renderPipelineLogs()" class="ink-input" autocomplete="off" placeholder="Path, request, reason…">
+          </div>
+          <div>
+            <label for="pipeline-log-stack-filter">Stack</label>
+            <select id="pipeline-log-stack-filter" aria-label="Filter by stack" onchange="renderPipelineLogs()" class="ink-input">
+              <option value="">All stacks</option>
+            </select>
+          </div>
+          <div>
+            <label for="pipeline-log-decision-filter">Final policy</label>
+            <select id="pipeline-log-decision-filter" aria-label="Filter by decision" onchange="renderPipelineLogs()" class="ink-input">
+              <option value="">All decisions</option>
+              <option value="allow">Allow</option>
+              <option value="block">Block</option>
+              <option value="deceive">Deceive</option>
+              <option value="ratelimit">Rate limit</option>
+              <option value="unknown">Unclassified</option>
+            </select>
+          </div>
+          <div>
+            <label for="pipeline-log-agent-filter">Workload</label>
+            <select id="pipeline-log-agent-filter" aria-label="Filter by workload" onchange="renderPipelineLogs()" class="ink-input">
+              <option value="">All workloads</option>
+            </select>
+          </div>
+          <div>
+            <label for="pl-status">HTTP status</label>
+            <select id="pl-status" onchange="renderPipelineLogs()" class="ink-input">
+              <option value="">All statuses</option>
+              <option value="5">5xx</option>
+              <option value="4">4xx</option>
+              <option value="3">3xx</option>
+              <option value="2">2xx</option>
+              <option value="1">1xx</option>
+              <option value="0">Unknown</option>
+            </select>
+          </div>
+          <div id="pl-limit">
+            <label for="pipeline-log-limit">Event rows</label>
+            <select id="pipeline-log-limit" aria-label="Number of pipeline log entries" onchange="renderPipelineLogs()" class="ink-input">
+              <option value="120">Latest 120</option>
+              <option value="500" selected>Latest 500</option>
+              <option value="1000">Latest 1000</option>
+              <option value="0">All loaded</option>
+            </select>
+          </div>
+        </div>
+        <div id="pl-drill" hidden>
+          <button type="button" id="pl-back" class="btn"><i data-lucide="chevron-left" class="ic w-4 h-4"></i><span>Back</span></button>
+          <strong id="pl-selected"></strong>
+        </div>
+        <div class="pl-tally">
+          <div id="pipeline-log-stats"></div>
+          <button class="btn" id="pl-errors" type="button" aria-pressed="false" hidden>Only HTTP 5xx</button>
+          <button class="btn plain" id="pl-reset" type="button" hidden>Clear filters</button>
+        </div>
+        <div id="pl-results" tabindex="-1">
+          <div id="pl-groups" hidden>
+            <div id="pl-head" class="pl-grid" aria-hidden="true"></div>
+            <div id="pl-group-rows"></div>
+            <div class="pl-paging">
+              <span id="pl-page" role="status"></span>
+              <button id="pl-prev" type="button" class="btn" disabled>Previous</button>
+              <button id="pl-next" type="button" class="btn" disabled>Next</button>
             </div>
-            <div class="acrylic-panel p-6 rounded-2xl space-y-4">
-              <div class="flex items-center justify-between">
-                <div>
-                  <div
-                    class="text-[10px] uppercase tracking-widest font-bold"
-                    style="color: var(--text-subtle)"
-                  >
-                    Pipeline activity
-                  </div>
-                  <div class="text-xs mt-1" style="color: var(--text-muted)">
-                    Recent request decisions and output from the configured pipeline.
-                  </div>
-                </div>
-              </div>
-              <div
-                id="pipeline-analytics-status"
-                class="rounded-xl border px-4 py-3 text-xs"
-                style="
-                  border-color: var(--table-border);
-                  background: var(--nav-hover);
-                  color: var(--text-muted);
-                "
-              ></div>
-              <div
-                id="pipeline-analytics-summary"
-                class="ns-strip"
-              ></div>
-              <section class="protection-composer" data-gateway-assessment-link hidden><h3>Gateway threat assessment</h3><p></p><button type="button" class="iv-button">Inspect protection</button></section>
-              <section class="protection-composer"><h3>Gateway outcomes in this scope</h3><p id="pipeline-received-summary" aria-live="polite">Waiting for the gateway report.</p><div class="policy-flow" id="pipeline-received-counts"></div><div id="pipeline-coverage-detail" aria-live="polite"></div><p>Stage executions below use retained request detail. Policy points reflect matched rules.</p></section>
-              <details class="ns-more ns-analysis"><summary>Traffic, decisions and pipeline charts</summary>
-              <div id="pipeline-visualization-workbench" class="iv-analytics-workbench iv-pipeline-analytics" aria-label="Pipeline analytical visualizations">
+          </div>
+          <div id="pipeline-log-feed" class="operator-log-feed custom-scroll" aria-label="Individual pipeline events" hidden></div>
+          <p id="pl-empty" hidden></p>
+        </div>
+        <div class="pl-footer">
+          <details class="ns-more ns-analysis" id="pl-charts">
+            <summary>Charts for matching events</summary>
+                          <div id="pipeline-visualization-workbench" class="iv-analytics-workbench iv-pipeline-analytics" aria-label="Pipeline analytical visualizations">
                 <section class="iv-analysis-panel iv-analysis-panel-wide">
                   <div class="iv-analysis-heading"><div><span>Traffic and risk</span><small>Requests, interventions, and average risk over time</small></div><i data-lucide="chart-spline"></i></div>
                   <div id="pipeline-traffic-risk-chart" class="iv-chart-stage"></div>
@@ -79,92 +155,29 @@
                   <div id="pipeline-flow-chart" class="iv-chart-stage"></div>
                 </section>
               </div>
-              <div id="pipeline-analytics-cards" class="space-y-4"></div></details>
-            </div>
-            <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
-              <input
-                id="pipeline-log-search"
-                oninput="renderPipelineLogs()"
-                class="ink-input rounded-xl px-4 py-3 text-sm"
-                placeholder="Search path, stack, request, reason..."
-              />
-              <select
-                id="pipeline-log-stack-filter"
-                aria-label="Filter by stack"
-                onchange="renderPipelineLogs()"
-                class="ink-input rounded-xl px-4 py-3 text-sm"
-              >
-                <option value="">All Stacks</option>
-              </select>
-              <select
-                id="pipeline-log-decision-filter"
-                aria-label="Filter by decision"
-                onchange="renderPipelineLogs()"
-                class="ink-input rounded-xl px-4 py-3 text-sm"
-              >
-                <option value="">All Decisions</option>
-                <option value="allow">Allow</option>
-                <option value="block">Block</option>
-                <option value="deceive">Deceive</option>
-                <option value="ratelimit">Rate Limit</option>
-              </select>
-              <select
-                id="pipeline-log-agent-filter"
-                aria-label="Filter by node"
-                onchange="renderPipelineLogs()"
-                class="ink-input rounded-xl px-4 py-3 text-sm"
-              >
-                <option value="">All Nodes</option>
-              </select>
-              <select
-                id="pipeline-log-limit"
-                aria-label="Number of pipeline log entries"
-                onchange="renderPipelineLogs()"
-                class="ink-input rounded-xl px-4 py-3 text-sm"
-              >
-                <option value="120">Latest 120</option>
-                <option value="500" selected="selected">Latest 500</option>
-                <option value="1000">Latest 1000</option>
-                <option value="0">All loaded</option>
-              </select>
-            </div>
-            <div
-              class="grid grid-cols-2 lg:grid-cols-4 gap-3"
-              id="pipeline-log-stats"
-            ></div>
-            <div
-              class="acrylic-panel operator-log-shell rounded-2xl overflow-hidden security-scroll-card"
-            >
-              <div
-                class="operator-log-header px-5 py-4 flex items-center justify-between"
-                style="border-color: var(--table-border)"
-              >
-                <div>
-                  <div
-                    class="text-[10px] uppercase tracking-widest font-bold"
-                    style="color: var(--text-subtle)"
-                  >
-                    Execution Feed
-                  </div>
-                  <div class="text-xs mt-1" style="color: var(--text-muted)">
-                    Request rows and stage output.
-                  </div>
-                </div>
-              </div>
-              <div
-                id="pipeline-log-feed"
-                class="operator-log-feed flex-1 min-h-[620px] custom-scroll scroll-fill"
-              >
-                <div
-                  class="p-8 text-center text-xs"
-                  style="color: var(--text-subtle)"
-                >
-                  <i
-                    data-lucide="workflow"
-                    class="w-8 h-8 mx-auto mb-3 opacity-30"
-                  ></i>
-                  <div>No pipeline analytics loaded yet.</div>
-                </div>
-              </div>
-            </div>
-          </div>
+
+          </details>
+          <details class="ns-more ns-analysis">
+            <summary>How these counts work</summary>
+            <p class="micro" id="pl-retention"></p>
+            <p class="micro">The server checks up to 400 recent log lines per workload. A request can appear in several stacks. Records without stage data can show Primary Stack and a default Allow decision. The HTTP status is reported separately. Risk points have no fixed maximum.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+    <details class="panel ns-more ns-analysis pl-workspace">
+      <summary>Workspace configuration and recent reports</summary>
+      <p>Independent of this scope and its filters. The workspace sample covers up to 1,200 gateway reports and 800 security events.</p>
+      <div id="pipeline-analytics-status"></div>
+      <div id="pipeline-analytics-summary" class="ns-strip"></div>
+      <div id="pipeline-analytics-cards" class="space-y-4"></div>
+    </details>
+    <details class="panel ns-more ns-analysis pl-workspace" data-capability="security.manage" data-live-only="true" hidden>
+      <summary>Manage workspace analytics</summary>
+      <p>Clearing analytics affects all workloads in the workspace, including workloads outside these filters.</p>
+        <button type="button" onclick="clearPipelineAnalytics()" class="btn pl-clear">
+          <i data-lucide="trash-2" class="ic w-4 h-4"></i> Clear workspace analytics
+        </button>
+    </details>
+  </div>
+</div>

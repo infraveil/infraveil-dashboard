@@ -40,10 +40,10 @@
                 <div class="text-sm text-white mt-2">Jump directly into the high-trust controls operators use most.</div>
               </div>
               <div class="flex flex-wrap gap-3">
-                <button onclick="exportAuditEvidence()" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Export Audit</button>
-                <button onclick="exportProofPacket()" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Proof Packet</button>
-                <button onclick="exportFullCustomerData()" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Export Data</button>
-                <button onclick="runLauncherDoctor()" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Run Doctor</button>
+                <button onclick="exportAuditEvidence(this)" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Export Audit</button>
+                <button onclick="exportProofPacket(this)" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Proof Packet</button>
+                <button onclick="exportFullCustomerData(this)" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Export Data</button>
+                {% if not app_config.workspace_context.synthetic %}<button onclick="runLauncherDoctor()" class="btn-secondary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Run Doctor</button>{% endif %}
                 <button onclick="switchView('billing')" class="btn-primary px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Billing</button>
               </div>
             </div>
@@ -58,21 +58,21 @@
                 ></i>
                 <div class="flex-1">
                   <h3 class="text-sm font-bold text-amber-300 mb-2">
-                    Account Expiry Warning
+                    Billing needs attention
                   </h3>
                   <p
                     id="expiry-warning-text"
                     class="text-xs mb-4"
                     style="color: var(--text-muted)"
                   >
-                    Loading account retention status...
+                    Checking workspace access…
                   </p>
                   <div class="flex items-center gap-3">
                     <button
                       onclick="switchView('billing')"
                       class="btn-primary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest"
                     >
-                      Upgrade Plan
+                      Review billing
                     </button>
                   </div>
                 </div>
@@ -81,7 +81,7 @@
             <div id="settings-profile-panel" class="p-8 space-y-6">
               <div class="grid grid-cols-2 gap-6">
                 <div>
-                  <label
+                  <label for="settings-org"
                     class="block text-[10px] uppercase font-bold tracking-widest mb-2"
                     style="color: var(--text-subtle)"
                     >Organization</label
@@ -93,7 +93,7 @@
                   />
                 </div>
                 <div>
-                  <label
+                  <label for="settings-created"
                     class="block text-[10px] uppercase font-bold tracking-widest mb-2"
                     style="color: var(--text-subtle)"
                     >Created At</label
@@ -116,8 +116,9 @@
                   Product Feedback
                 </h3>
                 <p class="text-xs mt-2" style="color: var(--text-muted)">
-                  Tell us what you tried, what happened and what you expected.
+                  The affected page starts with your last destination. Choose a different page if needed.
                 </p>
+                <p id="feedback-context" role="status" class="text-sm"></p>
               </div>
               <div class="grid md:grid-cols-2 gap-6">
                 <div>
@@ -126,11 +127,7 @@
                     class="ink-input w-full rounded-lg px-4 py-3 text-sm"></select>
                 </div>
                 <div>
-                  <label
-                    class="block text-[10px] uppercase font-bold tracking-widest mb-2"
-                    style="color: var(--text-subtle)"
-                    for="feedback-category">Category</label
-                  >
+                  <label for="feedback-category" class="block text-sm font-medium mb-2">Category</label>
                   <select
                     id="feedback-category"
                     class="ink-input w-full rounded-lg px-4 py-3 text-sm"
@@ -144,6 +141,7 @@
                   </select>
                 </div>
               </div>
+              <label for="feedback-message" class="block text-sm font-medium mb-2">Your feedback · up to 1,500 characters</label>
               <textarea
                 id="feedback-message" aria-label="Your feedback" maxlength="1500"
                 rows="5"
@@ -156,7 +154,7 @@
                   not include secrets, private keys, or proprietary code.
                 </div>
                 <button
-                  onclick="submitDashboardFeedback()"
+                  id="feedback-submit" type="button" onclick="submitDashboardFeedback()"
                   class="btn-primary px-6 py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
                 >
                   Send Feedback
@@ -169,12 +167,12 @@
                   class="text-sm font-bold uppercase tracking-widest"
                   style="color: var(--text-main)"
                 >
-                  Workspace Activity
+                  Dashboard activity
                 </h3>
                 <p class="text-xs mt-2" style="color: var(--text-muted)">
-                  A quick summary of dashboard usage and feedback patterns for
-                  this workspace.
+                  <span id="settings-telemetry-scope" role="status">Waiting for workspace activity.</span>
                 </p>
+                <button type="button" class="ns-link" id="activity-refresh" onclick="refreshDashboardActivity()">Refresh activity</button>
               </div>
               <div class="grid md:grid-cols-4 gap-4">
                 <div
@@ -188,8 +186,9 @@
                     class="text-[10px] uppercase tracking-widest font-bold"
                     style="color: var(--text-subtle)"
                   >
-                    First View
+                    First recorded page
                   </div>
+
                   <div id="settings-first-view" class="text-sm mt-2">-</div>
                 </div>
                 <div
@@ -203,7 +202,7 @@
                     class="text-[10px] uppercase tracking-widest font-bold"
                     style="color: var(--text-subtle)"
                   >
-                    First Action
+                    First recorded action
                   </div>
                   <div id="settings-first-action" class="text-sm mt-2">-</div>
                 </div>
@@ -218,9 +217,9 @@
                     class="text-[10px] uppercase tracking-widest font-bold"
                     style="color: var(--text-subtle)"
                   >
-                    Feedback
+                    Feedback retained
                   </div>
-                  <div id="settings-feedback-count" class="text-sm mt-2">0</div>
+                  <div id="settings-feedback-count" class="text-sm mt-2">—</div>
                 </div>
                 <div
                   class="rounded-xl border px-4 py-4"
@@ -233,9 +232,9 @@
                     class="text-[10px] uppercase tracking-widest font-bold"
                     style="color: var(--text-subtle)"
                   >
-                    Manual Reloads
+                    Refresh events
                   </div>
-                  <div id="settings-refresh-count" class="text-sm mt-2">0</div>
+                  <div id="settings-refresh-count" class="text-sm mt-2">—</div>
                 </div>
               </div>
               <div class="grid md:grid-cols-3 gap-6">
@@ -244,7 +243,7 @@
                     class="text-[10px] uppercase tracking-widest font-bold mb-2"
                     style="color: var(--text-subtle)"
                   >
-                    Most Visited
+                    Most visited pages
                   </div>
                   <div id="settings-top-views" class="space-y-2 text-xs"></div>
                 </div>
@@ -253,7 +252,7 @@
                     class="text-[10px] uppercase tracking-widest font-bold mb-2"
                     style="color: var(--text-subtle)"
                   >
-                    Most Used Actions
+                    Most recorded actions
                   </div>
                   <div
                     id="settings-top-actions"
@@ -265,7 +264,7 @@
                     class="text-[10px] uppercase tracking-widest font-bold mb-2"
                     style="color: var(--text-subtle)"
                   >
-                    Reported Issues
+                    Repeats, exits and refreshes
                   </div>
                   <div
                     id="settings-top-friction"
@@ -286,19 +285,19 @@
                 ></i>
                 <div class="flex-1">
                   <h3 class="text-sm font-bold text-red-300 mb-2">
-                    Danger Zone: Delete Account
+                    {{ 'Danger Zone: Delete Account' if app_config.demo_mode else 'Delete workspace' }}
                   </h3>
                   <p class="text-xs mb-4" style="color: var(--text-muted)">
-                    This action is permanent and cannot be undone. All your
+{% if app_config.demo_mode %}                    This action is permanent and cannot be undone. All your
                     data, agents, and configurations will be permanently
                     deleted.
+{% endif %}{% if not app_config.demo_mode %}This permanently deletes the current workspace and its configuration. Your personal passkeys and memberships in other workspaces remain available.{% endif %}
                   </p>
                   <button
                     onclick="confirmDeleteAccount()"
                     class="btn-danger px-6 py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center gap-2"
                   >
-                    <i data-lucide="trash-2" class="w-4 h-4"></i> Delete My
-                    Account
+                    <i data-lucide="trash-2" class="w-4 h-4"></i> {{ 'Delete My Account' if app_config.demo_mode else 'Delete this workspace' }}
                   </button>
                 </div>
               </div>
@@ -307,15 +306,16 @@
               <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
                 <div>
                   <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Infraveil Audit</div>
-                  <h3 class="text-xl text-white mt-2">Export the proof packet</h3>
-                  <p class="text-sm mt-2 max-w-3xl" style="color: var(--text-muted)">Download customer-side evidence: launcher and agent versions, launcher/agent source hashes, runtime contract hashes, manifest summary, cache state, action receipts, billing lock state, and the official runtime release manifest.</p>
+                  <h3 class="text-xl text-white mt-2">All workloads · Runtime reports</h3>
+                  <p class="text-sm mt-2 max-w-3xl" style="color: var(--text-muted)">The workspace audit includes current versions, hashes and up to 40 recent action receipts across all servers. The proof packet adds an operations snapshot and release manifest. Neither covers a fixed billing period. {% if app_config.workspace_context.synthetic %}These reports contain sample data. Doctor requires a connected server.{% else %}Doctor dispatches a new diagnostic to the selected server.{% endif %}</p>
                 </div>
-                <div class="flex flex-col sm:flex-row gap-3">
-                  <button onclick="exportAuditEvidence()" class="btn-primary px-5 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Export Audit</button>
-                  <button onclick="exportProofPacket()" class="btn-secondary px-5 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Proof Packet</button>
-                  <button onclick="runLauncherDoctor()" class="btn-secondary px-5 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Run Doctor</button>
+                <div class="report-actions">
+                  <button onclick="exportAuditEvidence(this)" class="btn-primary px-5 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Export workspace audit</button>
+                  <button onclick="exportProofPacket(this)" class="btn-secondary px-5 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Proof Packet</button>
+                  {% if not app_config.workspace_context.synthetic %}<button onclick="runLauncherDoctor()" class="btn-secondary px-5 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest">Run Doctor</button>{% endif %}
                 </div>
               </div>
+              <p class="teams-muted" role="status" data-report-status></p>
               <div id="settings-trust-summary" class="grid md:grid-cols-3 gap-3 text-xs"></div>
               <div class="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
                 <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Proof Summary</div>

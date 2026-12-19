@@ -47,19 +47,39 @@
             return String(e.agent_id || e.id || e.name || "").trim();
           return String(e || "").trim();
         }
+        function capacityDiagnosticBlock(ids) {
+          if (workspace().workspace_context?.synthetic) return "Preview only";
+          const hosts = new Map((inventory() || []).map(host => [launcherHostIdentity(host), host]));
+          for (const id of ids) {
+            if (!hosts.has(id)) return "Review hidden servers first";
+            if (hosts.get(id).status !== "online") return "Select online servers only";
+          }
+          return "";
+        }
         function updateLauncherBulkActions() {
           const e = document.getElementById("launcher-bulk-actions"),
             t = document.getElementById("launcher-selected-count");
           if (!e || !t) return;
           const n = selectedLauncherHostIds.size;
+          const diagnose = document.getElementById("launcher-bulk-diagnose");
+          if (diagnose && !diagnose.hidden) {
+            const reason = n ? capacityDiagnosticBlock(selectedLauncherHostIds) : "";
+            diagnose.disabled = !n || !!reason;
+            diagnose.textContent = reason ? "Diagnose · " + reason : "Diagnose";
+          }
           ((t.textContent = `${n} selected`),
             e.classList.toggle("hidden", !n),
             e.classList.toggle("flex", !!n));
+          const shown = new Set();
           document.querySelectorAll("[data-launcher-select]").forEach((e) => {
-            e.checked = selectedLauncherHostIds.has(
-              canonicalLauncherHostId(e.getAttribute("data-launcher-select")),
-            );
+            const id = canonicalLauncherHostId(e.getAttribute("data-launcher-select"));
+            e.checked = selectedLauncherHostIds.has(id);
+            if (e.checked) shown.add(id);
           });
+          const hidden = n - shown.size;
+          if (hidden > 0) t.textContent += " · " + hidden + " outside this list. Clear selection or restore the full list.";
+          const toggle = e.querySelector(".ns-bulk-toggle");
+          if (toggle) toggle.disabled = hidden > 0;
         }
         function applyLauncherSelectionDomState() {
           document.querySelectorAll("[data-launcher-select]").forEach((e) => {
@@ -196,7 +216,7 @@
       get selectedWorkloadIds() { return facade(selectedWorkloadIds); },
       set selectedWorkloadIds(values) { selectedWorkloadIds = backing(values); },
     });
-    return Object.freeze({ state, launcherHostIdentity, launcherHostAliases, launcherHostAliasKey, launcherHostMatches, canonicalLauncherHostId, agentIdentity, updateLauncherBulkActions, applyLauncherSelectionDomState, launcherSelectionStorageKey, launcherActiveHostStorageKey, loadStoredCurrentLauncherHost, saveStoredCurrentLauncherHost, hostIdSet, resolveActiveLauncherHostId, loadStoredLauncherSelection, saveStoredLauncherSelection, reconcileDashboardSelections, toggleLauncherHostSelection });
+    return Object.freeze({ state, capacityDiagnosticBlock, launcherHostIdentity, launcherHostAliases, launcherHostAliasKey, launcherHostMatches, canonicalLauncherHostId, agentIdentity, updateLauncherBulkActions, applyLauncherSelectionDomState, launcherSelectionStorageKey, launcherActiveHostStorageKey, loadStoredCurrentLauncherHost, saveStoredCurrentLauncherHost, hostIdSet, resolveActiveLauncherHostId, loadStoredLauncherSelection, saveStoredLauncherSelection, reconcileDashboardSelections, toggleLauncherHostSelection });
   }
   window.InfraveilUI = window.InfraveilUI || {};
   window.InfraveilUI.fleetSelection = { createController };

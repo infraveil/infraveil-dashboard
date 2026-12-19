@@ -33,10 +33,19 @@
           },
         });
         function syncPasskeyEnrollmentAvailability(e, t = "") {
+          // The fleet's legacy authentication flag does not describe a
+          // member's personal keys. Prefer the returned personal inventory.
+          const inventory=document.getElementById("settings-passkey-list")?.dataset.inventory;
+          if(inventory==="ready"||inventory==="empty")e=inventory==="ready";
+          const demo=APP_STATE.demo_mode;
           (_hasWebAuthn = !!e), t && (_wh_username = t);
           ["menu-item-hello", "settings-passkey-setup"].forEach((t) => {
             const n = document.getElementById(t);
-            n && n.classList.remove("hidden");
+            if(n){
+              n.classList.remove("hidden");
+              n.disabled=!!demo;
+              if(t==="menu-item-hello")n.hidden=!!demo;
+            }
           });
           ["menu-passkey-label", "settings-passkey-label"].forEach((id) => {
             const label = document.getElementById(id);
@@ -44,7 +53,9 @@
               ? "Add another passkey or security key" : "Add passkey or security key";
           });
           const n = document.getElementById("settings-webauthn-status");
-          n && (n.innerText = e ? "Passkey ready" : "Passkey not enrolled");
+          if(n)n.innerText=demo?"Personal passkeys are unavailable in a demo.":
+            inventory==="unavailable"?"Passkey list unavailable":
+            inventory==="ready"?"Passkey registered":inventory==="empty"?"No registered passkeys":"Checking registered passkeys…";
         }
         function setHelloStatus(e = "", t = "idle") {
           const n = document.getElementById("wh-status");
@@ -146,9 +157,7 @@
           await enrollDashboardPasskey();
         }),
           setFeedbackSentiment("neutral"),
-          trackDashboardEvent("view", getCurrentViewId(), "", {
-            source: "initial-load",
-          }),
+          // switchView records the first permitted destination once it is known.
           syncPasskeyEnrollmentAvailability(
             _hasWebAuthn,
             APP_STATE.username,

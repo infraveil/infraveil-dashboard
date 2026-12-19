@@ -25,14 +25,14 @@
       </div>
     </div>
     <section data-ns-process-list="services">
-      <div class="ns-frame ns-scroll" tabindex="0" role="region" aria-label="Processes"><div class="ns-row-head" aria-hidden="true"><span>Workload</span><span>State</span><span>Process ID</span><span>Restarts</span><span>Failed checks</span><span>Details</span></div><div id="process-supervisor-service-list" class="ns-rows"><p class="ns-empty" role="status">Loading processes…</p></div></div>
+      <div class="ns-frame ns-scroll" tabindex="0" role="region" aria-label="Processes"><div class="ns-row-head" aria-hidden="true"><span>Workload</span><span>State</span><span>Process ID</span><span>Restarts</span><span>Failed checks</span><span>Actions</span></div><div id="process-supervisor-service-list" class="ns-rows"><p class="ns-empty" role="status">Loading processes…</p></div></div>
     </section>
     <section class="ns-manifests" data-ns-process-list="manifests" hidden>
+      <p id="process-manifest-status" class="ns-pad" role="status"></p>
       <div class="ns-frame ns-scroll" tabindex="0" role="region" aria-label="Runtime manifests"><div class="ns-row-head" aria-hidden="true"><span>Workload</span><span>Mode</span><span>Services</span><span>Routes</span><span>Gateway</span><span>Details</span></div><div id="process-supervisor-manifest-list" class="ns-rows"><p class="ns-empty" role="status">Loading runtime manifests…</p></div></div>
     </section>
     <div class="ns-foot"><span>Only recent reports confirm a running process.</span>
-      <div class="ns-actions"><button onclick="sendSelectedNodeCommand('doctor')" data-capability="workloads.control" class="ns-small">Diagnose selected</button>
-      <button onclick="sendSelectedNodeCommand('restart')" data-capability="workloads.control" class="ns-small">Restart selected workloads</button></div>
+      <div class="ns-actions"><button type="button" data-capability="workloads.control" class="ns-small" onclick="switchView('deployments')">Select workloads in Inventory</button></div>
     </div>
   </section>
 </section>

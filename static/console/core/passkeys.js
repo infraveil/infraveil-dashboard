@@ -50,6 +50,8 @@
         return ceremony(async () => {
           const data = await call("/client/auth/webauthn/authenticate-options", { username, credential_id: credentialId });
           const result = await assert(data, "/client/auth/webauthn/authenticate-verify", signal);
+          if (signal?.aborted) throw new DOMException("Sign-in was cancelled.", "AbortError");
+          if (result.success !== true) throw new Error("Sign-in could not be confirmed. Try signing in again.");
           if (root.location.pathname === "/client/login" && new URLSearchParams(root.location.search).get("continue") === "dogfood") {
             return { ...result, redirect: "/client/dogfood" };
           }
@@ -63,7 +65,13 @@
           if (attachment) publicKey.authenticatorSelection = { ...publicKey.authenticatorSelection, authenticatorAttachment: attachment };
           const key = await navigator.credentials.create({ publicKey, signal });
           if (signal?.aborted) throw new DOMException("Passkey registration was cancelled.", "AbortError");
-          return call("/client/auth/webauthn/register-verify", { request_id: data.request_id, credential: serialize(key) });
+          const result = await call("/client/auth/webauthn/register-verify", { request_id: data.request_id, credential: serialize(key) });
+          if (signal?.aborted) throw new DOMException("Passkey registration was cancelled.", "AbortError");
+          const identifier = Array.from(new Uint8Array(key.rawId), byte => byte.toString(16).padStart(2, "0")).join("");
+          if (result.success !== true || result.verify_passkey !== true || !identifier ||
+              result.credential_id !== identifier || typeof result.username !== "string" || !result.username.trim())
+            throw new Error("Passkey registration could not be confirmed. Check your account before trying again.");
+          return result;
         });
       },
       recoverRegister(recoveryId, name = "Replacement passkey", signal) {

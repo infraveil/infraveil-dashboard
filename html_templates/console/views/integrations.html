@@ -1,11 +1,15 @@
 <section id="view-integrations" class="view-section hidden ns-workspace">
   <section class="ns-panel">
     <header class="ns-head">
-      <div><h2>Event destinations</h2><p>Choose which incidents, runtime errors and action results to send. A destination needs settings and delivery enabled.</p></div>
-      <button type="button" onclick="saveIntegrations()" class="btn-primary">Save changes</button>
+      <div><h2>Event destinations</h2><p>Choose which new events to send to enabled destinations.</p></div>
+      <button type="button" id="integrations-save" disabled onclick="saveIntegrations()" class="btn-primary">Save changes</button>
     </header>
+    <div class="ns-foot">
+      <span id="integration-load-status" role="status">Loading destinations…</span>
+      <button type="button" id="integration-retry" class="btn-secondary" hidden onclick="refreshIntegrations()">Retry</button>
+    </div>
     <div id="integrations-status-summary" class="ns-strip"></div>
-    <div id="integrations-grid" class="ns-frame ns-scroll" role="region" aria-label="Event destinations" tabindex="0"></div>
-    <div class="ns-foot"><span>OpenTelemetry stores a reference only. It does not export live telemetry.</span></div>
+    <div id="integrations-grid" class="ns-frame" role="region" aria-label="Event destinations"></div>
+    <div class="ns-foot"><span>{% if app_config.workspace_context.synthetic %}Sample settings only. This preview cannot save destinations or send tests. Leave real credentials out of the sample.{% else %}Tests use the saved destination and can send a real event. Save your changes before testing.{% endif %}</span></div>
   </section>
 </section>

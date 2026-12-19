@@ -3,7 +3,11 @@
         const $=id=>document.getElementById(id);
         let revision=0, saving=false, enabled=false, draft=false, loaded=false;
         const demo=()=>window.APP_CONFIG?.demo_mode===true;
-        const permitted=()=>!window.ivWorkspace?.stale&&!window.ivDashboardAccess?.paused&&window.ivWorkspace?.allowed('security.manage')===true;
+        const draftHint=()=>window.ivWorkspace?.context?.synthetic&&window.ivWorkspace.context.experience==="teams"?
+          "Preview only. Names and selections reset on reload or when you switch roles. No public link is created.":
+          "Preview only. Names and selections reset on reload. No public link is created.";
+        const permitted=()=>!window.ivWorkspace?.stale&&!window.ivWorkspace?.checkingAccess&&
+          !window.ivDashboardAccess?.paused&&!window.ivDashboardAccess?.switchingPreview&&window.ivWorkspace?.allowed('security.manage')===true;
         const canShare=()=>!demo()&&permitted()&&loaded&&!saving;
         const states={operational:"Operational",down:"Unavailable",unknown:"Health unknown"};
         const tone=s=>s==="down"?"bad":s==="operational"?"good":"idle";
@@ -20,21 +24,57 @@
           for(const id of ['ns-status-rotate','ns-status-disable'])$(id).hidden=!enabled||demo()||!permitted();
           for(const id of ['ns-status-rotate','ns-status-disable'])$(id).disabled=locked;
           $('ns-share-title').disabled=!loaded||saving||!permitted();
-          for (const input of $('ns-share-components').querySelectorAll('input'))input.disabled=saving||!permitted();
+          for (const input of $('ns-share-components').querySelectorAll('input'))input.disabled=!loaded||saving||!permitted();
         }
+        function unverified(message){
+          loaded=false;
+          controls();
+          hint(message);
+          $('ns-sharing-status').textContent="Unavailable";
+          $('ns-sharing-status').dataset.tone="warn";
+          $('status-link-row').hidden=true;
+          $('status-link-input').value="";
+          $('status-link-open').removeAttribute("href");
+          const summary=$('ns-share-preview').querySelector('.ns-meta');
+          if(summary)summary.textContent="Last known status · "+(previewUpdated||"Time unknown")+" · Current health unconfirmed";
+        }
+        const clean=v=>/^[\p{L}\p{N} +&()'-]{1,64}$/u.test(v)&&!/[0-9a-f]{16,}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i.test(v);
+        let previewUpdated='';
         function renderPreview(){
           const entries=[...$('ns-share-components').children].filter(n=>n.querySelector('input[type=checkbox]')?.checked);
           const counts={operational:0,down:0,unknown:0};
           const preview=$('ns-share-preview'),list=make("div","ns-scroll ns-public-list");
           list.tabIndex=0;list.setAttribute("role","region");list.setAttribute("aria-label","Public service list");
+          const names=new Map();
+          for(const row of entries) {
+            const name=row.querySelector('input[type=text]').value.trim().toLowerCase();
+            names.set(name,(names.get(name)||0)+1);
+          }
+          const titleField=$('ns-share-title');
+          titleField.setAttribute('aria-invalid',String(!clean(titleField.value.trim())));
+          const titleHelp=$('ns-share-title-help');
+          if(titleHelp)titleHelp.hidden=clean(titleField.value.trim());
+          for(const field of $('ns-share-components').querySelectorAll('input[type=text]')) {
+            field.removeAttribute('aria-invalid');
+            field.nextElementSibling.hidden=true;
+          }
+          let serial=0;
           for(const row of entries){
             const state=Object.hasOwn(states,row.dataset.status)?row.dataset.status:'unknown';
             counts[state]++;
-            const name=row.querySelector('input[type=text]').value.trim()||'Choose a public label';
+            const field=row.querySelector('input[type=text]');
+            let name=field.value.trim();
+            if(!clean(name)||names.get(name.toLowerCase())>1){
+              field.setAttribute('aria-invalid','true');
+              field.nextElementSibling.textContent=clean(name)?'Choose a distinct public name.':'Enter a plain public name without an address or ID.';
+              field.nextElementSibling.hidden=false;
+              do { name='Service '+String(++serial).padStart(2,'0'); } while(names.has(name.toLowerCase()));
+              names.set(name.toLowerCase(),1);
+            }
             const item=make("div","ns-public-row"),status=make("span","ns-state",states[state]);
             status.dataset.tone=tone(state);item.append(make("strong","",name),status);list.appendChild(item);
           }
-          const title=make("h3","",$('ns-share-title').value.trim()||"Service status");
+          const title=make("h3","",clean(titleField.value.trim())?titleField.value.trim():"Service status");
           const text=!entries.length?"Choose services to preview":counts.down?`${counts.down} ${counts.down===1?"service":"services"} unavailable`:counts.unknown?"Service health unconfirmed":"All services operational";
           const head=make("div","ns-status-head"),state=make("span","ns-state",text);
           state.dataset.tone=!entries.length?"idle":counts.down?"bad":counts.unknown?"warn":"good";
@@ -42,17 +82,21 @@
           const metrics=make("div","ns-public-summary");
           for(const [k,v] of Object.entries(counts))metrics.append(make("span","",v+" "+states[k].toLowerCase()));
           const y=preview.querySelector('.ns-public-list')?.scrollTop||0;
-          preview.replaceChildren(head,metrics,list);
+          const freshness=make("p","ns-meta",previewUpdated?"Status summary updated "+previewUpdated:"No update time reported");
+          if(entries.length&&counts.unknown===entries.length) freshness.textContent+=" · No current health reports";
+          preview.replaceChildren(head,freshness,metrics,list);
           list.scrollTop=y;
           $('ns-share-count').textContent=entries.length+" / "+$('ns-share-components').querySelectorAll('input[type=checkbox]').length;
         }
         function changed(){
           draft=true;
           renderPreview();
-          hint(demo()?"Preview only. This demo never creates a public link.":enabled?"Unpublished changes. Save and rotate the link to replace the current page.":"Your selections stay private until you generate a link.");
+          hint(demo()?draftHint():enabled?"Unpublished changes. Save and rotate the link to replace the current page.":"Your selections stay private until you generate a link.");
         }
         function apply(data){
           if(!Array.isArray(data?.services)||!data.preview)throw Error("The service list is unavailable.");
+          const at=new Date(data.preview.updated_at||"");
+          previewUpdated=Number.isFinite(at.getTime())?logClock.format(at):"";
           loaded=true;
           enabled=!!(data.enabled&&data.url);
           const row=$("status-link-row"),label=$("ns-sharing-status");
@@ -75,7 +119,10 @@
               const field=make("input","");field.type="text";field.maxLength=64;field.autocomplete="off";
               field.setAttribute('aria-label','Public name for '+service.workload);
               field.value=service.label;
-              container.append(label,field);nodes.append(container);
+              const problem=make('small','ns-alias-warning');
+              problem.id='public-name-help-'+nodes.childElementCount;
+              field.setAttribute('aria-describedby',problem.id);
+              container.append(label,field,problem);nodes.append(container);
             }
             if(!data.services.length)nodes.append(make("p","ns-empty","No registered workloads yet."));
             components.replaceChildren(nodes);
@@ -84,12 +131,13 @@
             for(const row of $('ns-share-components').children)row.dataset.status=byId.get(row.dataset.service)||'unknown';
           }
           controls();renderPreview();
-          if(!draft)hint(demo()?"Demo preview only. No public link is created.":!permitted()?"Only members with sharing permission can publish changes.":enabled?"Anyone with this link can view the selected services.":"The page stays private until you generate a link.");
+          if(demo())hint(permitted()?draftHint():"Read-only preview for this role. No public link is created.");
+          else hint(draft?"Your draft has not been published.":!permitted()?"Only members with sharing permission can publish changes.":enabled?"Anyone with this link can view the selected services.":"The page stays private until you generate a link.");
         }
         function settings(){
           const labels=Object.create(null),seen=new Set();
           const name=$('ns-share-title').value.trim();
-          const clean=v=>/^[\p{L}\p{N} +&()'-]{1,64}$/u.test(v)&&!/[0-9a-f]{16,}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i.test(v);
+
           if(!clean(name))throw Error("Use a short page title without addresses, IDs or punctuation such as dots and slashes.");
           for(const row of $('ns-share-components').children){
             if(!row.querySelector('input[type=checkbox]')?.checked)continue;
@@ -110,8 +158,7 @@
             if(current===revision&&!window.ivWorkspace?.stale)apply(data);
           }catch(_){
             if(current!==revision)return;
-            loaded=false;controls();hint("Unable to verify link status. Reopen Status page to refresh.");
-            $('ns-sharing-status').textContent="Unavailable";
+            unverified("Unable to verify status. Reopen Status page to refresh.");
           }
         };
         async function publish(mode){
@@ -137,10 +184,11 @@
             }
             if(current!==revision||window.ivWorkspace?.stale)return;
             draft=false;refresh=true;
-            if(disable){$('status-link-input').value="";$('status-link-open').removeAttribute("href");$('status-link-row').hidden=true;}
+            loaded=false;
+            $('status-link-input').value="";$('status-link-open').removeAttribute("href");$('status-link-row').hidden=true;
             window.showToast?.(disable?"Public link disabled.":replace?"Public link replaced.":"Public link generated.","success");
           }catch(_){
-            if(submitted){loaded=false;hint("The change could not be confirmed. Reopen Status page before trying again.");}
+            if(submitted)unverified("The change could not be confirmed. Reopen Status page before trying again.");
           }finally{saving=false;controls();if(refresh)window.loadStatusLink();}
         }
         window.generateStatusLink=()=>publish("create");
@@ -148,16 +196,23 @@
         window.disableStatusLink=()=>publish("disable");
         $('ns-share-title')?.addEventListener('input',changed);
         $('ns-share-components')?.addEventListener('input',changed);
-        for(const event of ['infraveil:workspace-stale','infraveil:access-paused','infraveil:session-expired'])window.addEventListener(event,()=>{
+        for(const event of ['infraveil:workspace-stale','infraveil:access-paused','infraveil:session-expired','infraveil:preview-role-changing'])window.addEventListener(event,()=>{
           if(!$('ns-share-components'))return;
-          ++revision;loaded=false;draft=false;enabled=false;
+          ++revision;loaded=false;draft=false;enabled=false;previewUpdated='';
           $('ns-share-components').replaceChildren();$('ns-share-title').value="";$('ns-share-preview').replaceChildren();
+          $('ns-share-title').removeAttribute('aria-invalid');
+          if($('ns-share-title-help'))$('ns-share-title-help').hidden=true;
+          $('ns-share-count').textContent="—";
+          $('ns-sharing-status').textContent="Waiting for settings";
+          $('ns-sharing-status').dataset.tone="idle";
+          $('status-page-shell')?.replaceChildren();
+          hint('');
           $('status-link-input').value="";$('status-link-open').removeAttribute('href');$('status-link-row').hidden=true;
           controls();
         });
         window.copyStatusLink = function () {
           var input = document.getElementById("status-link-input");
-          if (!input || !input.value) return;
+          if (!loaded || saving || !enabled || !input || !input.value) return;
           var done = function () { if (window.showToast) showToast("Link copied.", "success"); };
           function selectAndCopy() {
             input.focus();

@@ -3,17 +3,17 @@
     <header class="ns-head">
       <div><h2>Server runtime</h2><p>Inspect the last report from each launcher and its assigned workloads.</p></div>
       <div class="ns-actions">
-        <button type="button" onclick="exportAuditEvidence()" class="ns-small"><i data-lucide="download"></i>Export audit</button>
-        <button type="button" onclick="exportProofPacket()" class="ns-small">Proof packet</button>
-        <button type="button" onclick="runLauncherDoctor()" data-capability="fleet.manage" class="ns-small"><i data-lucide="activity"></i>Run diagnostics</button>
+        <button type="button" onclick="exportAuditEvidence(this)" class="ns-small"><i data-lucide="download"></i>Export audit</button>
+        <button type="button" onclick="exportProofPacket(this)" class="ns-small">Proof packet</button>
+        {% if not app_config.workspace_context.synthetic %}<button type="button" onclick="runLauncherDoctor()" data-capability="fleet.manage" class="ns-small"><i data-lucide="activity"></i>Run diagnostics</button>{% endif %}
       </div>
     </header>
     <div id="runtime-evidence-summary" class="ns-strip"></div>
     <div id="ns-runtime-hosts" class="ns-host-cards ns-scroll" role="region" tabindex="0" aria-label="Server reports"></div>
   </section>
   <div class="ns-grid ns-pair-grid">
-    <section class="ns-panel"><header class="ns-head"><h3 class="ns-title"><i data-lucide="server"></i>Launcher capabilities</h3></header><div class="ns-scroll ns-capabilities" id="runtime-launcher-capabilities" role="region" tabindex="0" aria-label="Launcher capabilities">Waiting for a launcher report.</div></section>
-    <section class="ns-panel"><header class="ns-head"><h3 class="ns-title"><i data-lucide="boxes"></i>Agent capabilities</h3></header><div class="ns-scroll ns-capabilities" id="runtime-agent-capabilities" role="region" tabindex="0" aria-label="Agent capabilities">Waiting for an agent report.</div></section>
+    <section class="ns-panel"><header class="ns-head"><h3 class="ns-title"><i data-lucide="server"></i>Launcher capabilities</h3></header><div class="ns-scroll ns-capabilities" id="runtime-launcher-capabilities" role="region" tabindex="0" aria-label="Launcher capabilities"><p>Waiting for a launcher report.</p></div></section>
+    <section class="ns-panel"><header class="ns-head"><h3 class="ns-title"><i data-lucide="boxes"></i>Agent capabilities</h3></header><div class="ns-scroll ns-capabilities" id="runtime-agent-capabilities" role="region" tabindex="0" aria-label="Agent capabilities"><p>Waiting for an agent report.</p></div></section>
   </div>
   <details class="ns-panel ns-more"><summary>Runtime details and evidence</summary><div id="runtime-evidence-chain-grid" class="ns-evidence-list"></div></details>
 </section>

@@ -1,15 +1,72 @@
-<section id="view-trust-receipts" class="view-section hidden ns-workspace" aria-label="Release approvals">
-  <div id="release-approval-panel" class="ns-grid ns-review-grid">
+<section id="view-trust-receipts" class="view-section hidden ns-workspace" aria-label="Recent operations">
+<div class="ns-operation-nav" role="group" aria-label="Recent operations sections">
+  <button type="button" data-star="operations-tab:activity" aria-pressed="true" aria-controls="ns-review-history">Recent activity</button>
+  <button type="button" data-star="operations-tab:review" aria-pressed="false" aria-controls="release-approval-panel" data-capability="release.manage">Release review</button>
+  <button type="button" data-star="operations-tab:setup" aria-pressed="false" aria-controls="ns-server-setup" data-capability="release.manage">Connect a server</button>
+</div>
+<p class="ns-operation-access" id="ns-operation-access" hidden>Your role can inspect activity. Ask a workspace owner to connect servers or review releases.</p>
+<section data-server-operation-panel="activity" class="ns-panel ns-operations-activity" aria-labelledby="ns-activity-title">
+<header class="ns-head"><div><h2 id="ns-activity-title">Recent activity</h2><p>Command requests, runtime results and identity reports. A request is separate from execution.</p></div></header>
+        <div id="ns-review-history">
+          <div id="trust-receipts-grid">
+            <div class="ns-head"><h3>Recent actions</h3></div>
+            <div id="trust-receipt-list" class="ns-scroll ns-history" role="region" aria-label="Action receipts" tabindex="0"><div class="ns-empty">Waiting for action receipts.</div></div>
+            <details class="ns-identity-archive"><summary id="ns-identity-heading">Identity reports and audit exports</summary>
+          <div id="trust-export-actions" class="ns-tools">
+            <button type="button" onclick="exportAuditEvidence(this)" class="ns-small"><i data-lucide="download"></i>Export audit</button>
+            <button type="button" onclick="exportProofPacket(this)" class="ns-small">Proof packet</button>
+          </div>
+          <p role="status" data-report-status></p>
+          <div id="trust-receipts-summary" class="ns-strip"></div>
+          {% if app_config.workspace_context.synthetic %}
+          <details id="trust-sample-checks" class="ns-more ns-pad" hidden>
+            <summary>Sample health-check receipts</summary>
+            <p class="teams-muted">These simulated checks match the app output and gateway requests for the same minute. No command ran on a server.</p>
+            <ul id="trust-sample-results" class="teams-list"></ul>
+          </details>
+          {% endif %}
+            <div class="ns-head"><h3>Server and agent identities</h3></div>
+            <div class="ns-tools">
+              <select id="trust-identity-filter" aria-label="Filter identity reports" onchange="renderTrustReceipts()" class="ink-input text-xs rounded-lg px-3 py-2">
+<option value="all">Launchers and agents</option>
+<option value="launchers">Launchers only</option>
+<option value="agents">Agents only</option>
+<option value="missing">Missing proof only</option>
+</select>
+              <button type="button" onclick="copyTrustSummary()" class="ns-small">Copy summary</button>
+            </div>
+            <div id="trust-identity-list" class="ns-scroll ns-history" role="region" aria-label="Identity reports" tabindex="0"><div class="ns-empty">Waiting for identity reports.</div></div>
+            </details>
+          </div>
+        </div>
+
+</section>
+<section data-server-operation-panel="setup" class="ns-operations-connect" aria-label="Connect a server">      <details class="ns-panel ns-setup" id="ns-server-setup" open>
+        <summary class="ns-head"><span class="ns-title"><i data-lucide="server"></i>Connect a server</span></summary>
+        <div class="ns-pad ns-setup-body"><p id="ns-connection-target" class="ns-connection-target" role="status">Choose the registered server below.</p>
+          <p>Connect the launcher on a Linux server you control. This step can connect an empty server; application setup and release review are separate. Use your regular user account in its terminal.</p>
+          {% if app_config.demo_mode and not app_config.workspace_context.synthetic %}<p id="ra-evaluation-expiry">When the eight-hour evaluation ends, Infraveil asks the launcher to stop the demo apps and agents. Check your server to confirm. The one-use installer expires separately after five minutes.</p>{% endif %}
+          {% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('trust-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
+<button id="trust-console-download" type="button" onclick="ivTrustConsole.command()" class="btn-primary w-full px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Get setup command</button>
+<button id="trust-console-copy" type="button" onclick="ivTrustConsole.copy()" disabled class="btn-secondary w-full px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy command</button>
+<details id="trust-console-command-details"><summary class="text-xs cursor-pointer" style="color: var(--text-muted)">View command</summary><pre class="iv-trust-command mt-2" style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow: auto"><code id="trust-console-command" tabindex="0"></code></pre></details>
+<div id="trust-console-download-status" role="status" aria-live="polite" class="text-[11px]" style="color: var(--text-muted)">Select your server, then get its command. It expires after five minutes. Keep it private.</div>
+          <div id="ra-enrollment-status" class="ns-hint" role="status">Waiting for setup.</div>
+        </div>
+      </details>
+
+</section>
+  <div data-server-operation-panel="review" hidden id="release-approval-panel" class="ns-grid ns-review-grid">
     <div class="ns-stack ns-review-main">
       <section class="ns-panel ns-review-list">
         <header class="ns-head">
           <h2 class="ns-title" id="ra-approve-all-title">Release review <span id="ra-approve-all-count" class="ns-count" aria-live="polite">Checking</span></h2>
-          <div class="ns-segment" role="group" aria-label="Release review sections">
-            <button type="button" data-iv-local-key="configure" aria-pressed="true" aria-controls="ns-review-pending">Pending</button>
-            <button type="button" data-iv-local-key="evidence" aria-pressed="false" aria-controls="ns-review-history">History</button>
-          </div>
+
         </header>
         <div id="ns-review-pending">
+          <div class="ns-foot"><span id="ra-scope">All servers · Workspace-wide review</span>
+            <button type="button" class="ns-link" id="ra-match-server" hidden>Selected server only</button>
+            <span id="ra-last-confirmed"></span></div>
           <div class="ns-tools">
             <label class="ns-search"><i data-lucide="search"></i><input type="search" id="ra-find" placeholder="Search changes" aria-label="Search pending changes" autocomplete="off"></label>
             <button type="button" class="ns-small" onclick="ivApproval.refresh()"><i data-lucide="refresh-cw"></i>Refresh</button>
@@ -20,34 +77,12 @@
             <button type="button" class="ns-link" id="ns-review-guide">How approval works <i data-lucide="arrow-down"></i></button>
           </div>
         </div>
-        <div id="ns-review-history" hidden>
-          <div id="trust-export-actions" class="ns-tools">
-            <button type="button" onclick="exportAuditEvidence()" class="ns-small"><i data-lucide="download"></i>Export audit</button>
-            <button type="button" onclick="exportProofPacket()" class="ns-small">Proof packet</button>
-          </div>
-          <div id="trust-receipts-summary" class="ns-strip"></div>
-          <div id="trust-receipts-grid">
-            <div class="ns-head"><h3>Recent actions</h3></div>
-            <div id="trust-receipt-list" class="ns-scroll ns-history" role="region" aria-label="Action receipts" tabindex="0"><div class="ns-empty">Waiting for action receipts.</div></div>
-            <div class="ns-head"><h3>Server and agent identities</h3></div>
-            <div class="ns-tools">
-              <select id="trust-identity-filter" aria-label="Filter identity reports" onchange="renderTrustReceipts(window.__latestStatusPayload || {})" class="ink-input text-xs rounded-lg px-3 py-2">
-<option value="all">Launchers and agents</option>
-<option value="launchers">Launchers only</option>
-<option value="agents">Agents only</option>
-<option value="missing">Missing proof only</option>
-</select>
-              <button type="button" onclick="copyTrustSummary()" class="ns-small">Copy summary</button>
-            </div>
-            <div id="trust-identity-list" class="ns-scroll ns-history" role="region" aria-label="Identity reports" tabindex="0"><div class="ns-empty">Waiting for identity reports.</div></div>
-          </div>
-        </div>
       </section>
-      <section class="ns-panel ns-walk" id="ns-approval-guide" aria-labelledby="ns-approve-here">
+      <section class="ns-panel ns-walk" id="ns-approval-guide" aria-labelledby="ns-approve-here" data-capability="release.manage">
         <header class="ns-head"><h3 id="ns-approve-here" tabindex="-1">Where to approve</h3></header>
         <div class="ns-pad ns-steps">
           <div><i data-lucide="monitor"></i><div><h4>Check the target here</h4><p>Open a pending change. Match the app, version and server before signing. Opening a change never approves it.</p></div></div>
-          <div><i data-lucide="key-round"></i><div><h4>Review in Trust Console</h4><p>Open Trust Console on the computer where you registered your release key. Choose manual review and sign only if the app, version and server match. Your dashboard passkey is separate.</p></div></div>
+          <div><i data-lucide="key-round"></i><div><h4>Review in Trust Console</h4><p id="ra-machine-guidance">First register a release key during setup. Return to that computer for subsequent reviews. Your dashboard passkey is separate.</p></div></div>
           <div><i data-lucide="activity"></i><div><h4>Wait for the server report</h4><p>Check the reported version and application health separately. The previous approved release can keep running while you review.</p></div></div>
         </div>
         <details id="ra-advanced-details" class="iv-technical-details">
@@ -77,19 +112,7 @@
           <p id="ra-required-note">Your passkey confirms a setup request. Trust Console signs the release locally.</p>
         </div>
       </section>
-      <details class="ns-panel ns-setup" id="ns-server-setup" open>
-        <summary class="ns-head"><span class="ns-title"><i data-lucide="server"></i>Connect a server</span></summary>
-        <div class="ns-pad ns-setup-body">
-          <p>One Linux server can run the launcher and your first app. Use your regular user account in its terminal.</p>
-          {% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('trust-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
-<button id="trust-console-download" type="button" onclick="ivTrustConsole.command()" class="btn-primary w-full px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Get setup command</button>
-<button id="trust-console-copy" type="button" onclick="ivTrustConsole.copy()" disabled class="btn-secondary w-full px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy command</button>
-<details id="trust-console-command-details"><summary class="text-xs cursor-pointer" style="color: var(--text-muted)">View command</summary><pre class="iv-trust-command mt-2" style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow: auto"><code id="trust-console-command" tabindex="0"></code></pre></details>
-<div id="trust-console-download-status" role="status" aria-live="polite" class="text-[11px]" style="color: var(--text-muted)">Select your server, then get its command. It expires after five minutes. Keep it private.</div>
-          <div id="ra-enrollment-status" class="ns-hint" role="status">Waiting for setup.</div>
-        </div>
-      </details>
-      <div class="ns-note"><i data-lucide="key-round"></i><div><strong>Using a different machine?</strong><p>Return to the device holding the registered key. A fresh install cannot replace it.</p></div></div>
+      <div class="ns-note" id="ra-key-reminder"><i data-lucide="key-round"></i><div><strong>Using a different machine?</strong><p>Return to the device holding the registered key. A fresh install cannot replace it.</p></div></div>
     </aside>
   </div>
 </section>

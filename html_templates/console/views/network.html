@@ -1,82 +1,78 @@
-<div
-            id="view-network"
-            class="view-section hidden operator-log-page flex flex-col w-full px-6 xl:px-8"
-          >
-            <div class="ns-log-tools">
-              <div class="ns-log-filters">
-                <div class="ns-find-request">
-                  <label class="ns-search"><i data-lucide="search" aria-hidden="true"></i><input id="network-search" aria-label="Search gateway requests" type="search"
-                    placeholder="Search path, IP, method, stack..."
-                    class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-64"
-                    oninput="renderNetwork()"
-                  /></label>
-                </div>
-                <div class="flex flex-wrap items-center gap-3">
-                  <select
-                    id="network-focus-filter" aria-label="Filter requests" class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-40 appearance-none cursor-pointer"
-                    onchange="renderNetwork()"
-                  >
-                    <option value="all">All Traffic</option>
-                    <option value="blocked">Blocked Only</option>
-                    <option value="honeypot">Honeypots</option>
-                    <option value="stacked">Policy Matches</option>
-                  </select>
-                  <select
-                    id="network-limit" aria-label="Maximum rows" class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-32 appearance-none cursor-pointer"
-                    onchange="renderNetwork()"
-                  >
-                    <option value="60">Latest 60</option>
-                    <option value="120" selected="selected">Latest 120</option>
-                    <option value="200">Latest 200</option>
-                    <option value="500">Latest 500</option>
-                    <option value="1000">Latest 1000</option>
-                    <option value="0">All loaded</option>
-                  </select>
-                  <button
-                    onclick="clearNetworkLogs()"
-                    class="text-[10px] font-bold text-gray-400 hover:text-white flex items-center gap-2 uppercase tracking-widest transition-colors"
-                  >
-                    <i data-lucide="trash-2" class="w-3 h-3"></i> Clear
-                  </button>
-                  <div class="operator-quiet-status px-3 py-2 rounded-lg flex items-center gap-2">
-                    <div
-                      class="operator-status-dot bg-emerald-400"
-                    ></div>
-                    <span
-                      class="text-[10px] uppercase tracking-widest text-emerald-500 font-bold"
-                      >Live</span
-                    >
-                  </div>
-                </div>
-              </div>
-              <div
-                id="network-summary-bar" data-ns-log-counts class="ns-strip"
-              ></div>
-            </div>
-            <div
-              class="flex-1 acrylic-panel operator-log-shell rounded-2xl overflow-hidden flex flex-col"
-            >
-              <div
-                class="operator-log-header flex px-6 py-3 text-[10px] font-bold uppercase tracking-widest"
-                style="
-                  color: var(--text-subtle);
-                "
-              >
-                <div class="w-40">Timestamp</div>
-                <div class="w-24">Source</div>
-                <div class="flex-1">Path, Method &amp; Outcome</div>
-                <div class="w-8"></div>
-              </div>
-              <div
-                id="network-feed"
-                class="operator-log-feed flex-1 custom-scroll"
-              >
-                <div
-                  class="p-4 text-center text-xs"
-                  style="color: var(--text-subtle)"
-                >
-                  Waiting for network traffic...
-                </div>
-              </div>
-            </div>
+<div id="view-network" data-gateway-history class="view-section hidden operator-log-page flex flex-col w-full px-6 xl:px-8">
+  <section class="gt-observed" aria-label="Received gateway traffic">
+    <div id="gt-volume" aria-busy="true">Reading gateway activity…</div>
+  </section>
+
+  <section class="gt-history" aria-label="Retained gateway requests">
+    <div class="gt-tools">
+      <h2 class="gt-saved-title">Request examples</h2>
+      <div class="gt-head">
+        <button type="button" id="gt-failures" aria-pressed="false" aria-controls="network-feed">5xx failures</button>
+        <div id="network-summary-bar" data-ns-log-counts></div>
+        <div class="gt-switch" role="group" aria-label="Request view">
+          <button type="button" id="gt-routes" aria-pressed="true" aria-controls="network-feed">By route</button>
+          <button type="button" id="gt-requests" aria-pressed="false" aria-controls="network-feed">Requests</button>
+        </div>
+      </div>
+      <div class="gt-fields">
+        <div class="gt-find">
+          <label for="network-search">Search requests</label>
+          <div class="gt-search">
+            <i data-lucide="search" aria-hidden="true"></i>
+            <input id="network-search" type="search" autocomplete="off" spellcheck="false"
+              placeholder="Path, method, status or IP" aria-label="Search gateway requests" oninput="renderNetwork()">
           </div>
+        </div>
+        <div>
+          <label for="network-focus-filter">HTTP or policy</label>
+          <select id="network-focus-filter" aria-label="Filter requests" class="ink-input" onchange="renderNetwork()">
+            <option value="all">All traffic</option>
+            <option value="5xx">5xx failures</option>
+            <option value="4xx">4xx errors</option>
+            <option value="3xx">3xx redirects</option>
+            <option value="2xx">2xx success</option>
+            <option value="1xx">1xx responses</option>
+            <option value="unknown">No status</option>
+            <option value="blocked">Blocked or limited</option>
+            <option value="honeypot">Honeypot paths</option>
+            <option value="stacked">Policy matches</option>
+          </select>
+        </div>
+        <div>
+          <label for="network-limit">Window</label>
+          <select id="network-limit" aria-label="Maximum rows" class="ink-input" onchange="renderNetwork()">
+            <option value="0" selected>All loaded</option>
+            <option value="60">Latest 60</option>
+            <option value="120">Latest 120</option>
+            <option value="200">Latest 200</option>
+          </select>
+        </div>
+      </div>
+      <div class="gt-meta">
+        <p id="network-retained-range"></p>
+        <button id="gt-reset" class="gt-link" type="button" hidden>Reset filters</button>
+      </div>
+    </div>
+    <div id="gt-selection" hidden>
+      <button type="button" id="gt-back" class="gt-link"><i data-lucide="arrow-left" aria-hidden="true"></i>Back to routes</button>
+      <span id="gt-focus"></span>
+    </div>
+    <div id="gt-order">
+      <span id="gt-count"></span>
+      <span id="gt-sorting"></span>
+    </div>
+    <div id="network-feed" class="operator-log-feed custom-scroll" aria-label="Gateway requests" role="region" tabindex="0">
+      <p class="gt-empty" role="status">Reading retained requests…</p>
+    </div>
+  </section>
+
+  <details id="gt-manage" data-capability="security.manage" data-live-only="true" hidden>
+    <summary><i data-lucide="chevron-right" aria-hidden="true"></i>Manage workspace history</summary>
+    <div>
+      <p>Clearing history removes retained gateway requests and their analytics for <strong>every workload in this workspace</strong>, including requests outside this view.</p>
+      <button type="button" onclick="clearNetworkLogs()" data-capability="security.manage" data-live-only="true" hidden>
+        <i data-lucide="trash-2" aria-hidden="true"></i>Clear workspace gateway history
+      </button>
+    </div>
+  </details>
+</div>

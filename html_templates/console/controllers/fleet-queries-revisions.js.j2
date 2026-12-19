@@ -48,7 +48,7 @@
           const root = document.getElementById(`view-${view}`);
           if (!root || !FLEET_SURFACES[view]) return null;
           root.querySelectorAll(":scope > .iv-macro-toolbar").forEach((toolbar) => toolbar.remove());
-          if (!["deployments", "launcher", "catalog","process-supervisor","cache-queue","gateway-routes"].includes(view)) return null;
+          if (!["deployments", "launcher", "capacity-audit", "catalog","process-supervisor","cache-queue","gateway-routes"].includes(view)) return null;
           let toolbar = root.querySelector(`.iv-inventory-toolbar[data-view="${view}"]`);
           if (!toolbar) {
             toolbar = document.createElement("div");
@@ -57,7 +57,7 @@
             toolbar.innerHTML = `
               <label class="iv-inventory-search">
                 <i data-lucide="search"></i>
-                <input type="search" autocomplete="off" aria-label="Search ${view === "launcher" ? "servers" : "workloads"}" placeholder="Search ${view === "launcher" ? "servers" : "workloads"}">
+                <input type="search" autocomplete="off" aria-label="Search ${["launcher","capacity-audit"].includes(view) ? "servers" : "workloads"}" placeholder="Search ${["launcher","capacity-audit"].includes(view) ? "servers" : "workloads"}">
               </label>
               <span class="iv-inventory-range" aria-live="polite">Loading inventory...</span>
               <div class="iv-inventory-pager">
@@ -67,7 +67,8 @@
               </div>`;
             const anchor = view === "deployments"
               ? root.querySelector(".workload-table-shell")
-              : view === "launcher" ? root.querySelector("#launcher-host-grid") : root.querySelector(".ns-frame, #gateway-routes-summary");
+              : view === "launcher" ? root.querySelector("#launcher-host-grid")
+              : view === "capacity-audit" ? root.querySelector("#capacity-audit-list") : root.querySelector(".ns-frame, #gateway-routes-summary");
             const panel = root.querySelector(".ns-panel");
             const inventory=view==="deployments"&&root.querySelector("#ns-inventory-foot");
             if(inventory?.classList?.contains?.("ns-foot")){
@@ -88,11 +89,40 @@
         }
 
         const fleetInventoryQueryTimers = new Map();
+        // An explicit destination identifies a new result set. Ordinary
+        // navigation and closing a drawer still retain filters and checks.
+        window.ivPrepareInventoryDestination = view => {
+          if (view !== "deployments" && view !== "launcher") return;
+          const state = fleetSurfaceViewState(view);
+          clearTimeout(fleetInventoryQueryTimers.get(view));
+          Object.assign(state,{page:1,query:"",appHealth:"all",status:"all",region:"all",runtime:"all",sort:"state"});
+          state.queryRevision++;
+          if (state.loading) state.refreshQueued = true;
+          const root = document.getElementById("view-"+view);
+          const input = root?.querySelector(".iv-inventory-search input");
+          if (input) input.value = "";
+          if (view === "deployments") {
+            for (const name of ["ns-filter-health","ns-filter-state","ns-filter-runtime","ns-workload-sort"]) {
+              const field = document.getElementById(name);
+              if (field) field.value = name === "ns-workload-sort" ? "state" : "all";
+            }
+            document.getElementById("ns-filter-button")?.classList.remove("ns-filtered");
+          }
+          const list = root?.querySelector(view === "launcher" ? "#launcher-host-grid" : ".desk-inventory");
+          if (list) list.scrollTop = 0;
+          setInventoryPending(true,view);
+        };
         function ivQueueFleetInventoryQuery(view, query) {
           const state = fleetSurfaceViewState(view);
           state.query = String(query || "").trim();
           state.page = 1;
           state.queryRevision += 1;
+          if (view === "deployments" || view === "launcher") setInventoryPending(true,view);
+          if (view === "catalog" || view === "capacity-audit") {
+            if (view === "capacity-audit") renderCapacityAudit();
+            else renderServiceCatalog();
+            updateFleetSurfaceToolbar(view);
+          }
           if (state.loading) state.refreshQueued = true;
           clearTimeout(fleetInventoryQueryTimers.get(view));
           fleetInventoryQueryTimers.set(view, setTimeout(() => {
@@ -102,7 +132,7 @@
 
         function ivMoveFleetInventoryPage(view, delta) {
           const state = fleetSurfaceViewState(view),
-            kind = view === "launcher" ? "hosts" : "agents",
+            kind = ["launcher","capacity-audit"].includes(view) ? "hosts" : "agents",
             page = state.payloads[kind]?.page || {},
             next = Math.max(1, Math.min(Number(page.total_pages || 1), Number(page.number || state.page || 1) + Number(delta || 0)));
           if (next === Number(page.number || state.page || 1)) return;
@@ -129,6 +159,19 @@
             scope_host_ids: (scope.hostIds || []).join(","),
             scope_selection_type: scope.selectionType || "agent",
           });
+          if (view === "deployments") {
+            params.set("app_health",state.appHealth || "all");
+          }
+          if (view === "capacity-audit") {
+            params.set("capacity_report",document.getElementById("capacity-audit-filter")?.value || "all");
+            params.set("sort",document.getElementById("capacity-audit-sort")?.value || "capacity");
+          }
+          if (scope.kind === "agent" && ["deployments","launcher","catalog","process-supervisor","capacity-audit"].includes(view)) {
+            params.set("resolve_agent_host","1");
+          }
+          if (["deployments","process-supervisor","catalog"].includes(view)) {
+            params.set("include_host_names","1");
+          }
           return `${API.fleetResources}?${params.toString()}`;
         }
 
@@ -136,8 +179,8 @@
           const toolbar = ensureFleetSurfaceToolbar(view);
           if (!toolbar) return;
           const state = fleetSurfaceViewState(view),
-            kind = view === "launcher" ? "hosts" : "agents",
-            noun = view === "launcher" ? "server" : "workload",
+            kind = ["launcher","capacity-audit"].includes(view) ? "hosts" : "agents",
+            noun = kind === "hosts" ? "server" : "workload",
             page = state.payloads[kind]?.page || {},
             number = Number(page.number || 1),
             size = Number(page.size || state.limit || 200),
@@ -145,16 +188,22 @@
             pages = Number(page.total_pages || 1),
             start = total ? (number - 1) * size + 1 : 0,
             end = Math.min(total, number * size);
-          state.page = number;
+          const waiting = ["catalog","capacity-audit"].includes(view) && !fleetSurfacePayload(view);
+          if (!waiting) state.page = number;
           toolbar.dataset.loading = state.loading ? "true" : "false";
           const foot=view==="deployments"&&document.getElementById("ns-inventory-foot");
           const info=foot?.classList?.contains?.("ns-foot")?foot:toolbar;
-          if(info!==toolbar)window.ivWorkspacePresentation?.inventory?.(state,total);
+          const readState=document.getElementById("view-"+view)?.dataset?.starInventory;
+          if(info!==toolbar && !["loading","unavailable"].includes(readState))window.ivWorkspacePresentation?.inventory?.(state,total);
           const range = info.querySelector(".iv-inventory-range"),
             label = info.querySelector("[data-page-label]"),
             previous = info.querySelector('[data-page="previous"]'),
             next = info.querySelector('[data-page="next"]');
           if (range) range.textContent = total ? `${start.toLocaleString()}-${end.toLocaleString()} of ${total.toLocaleString()} ${noun}${total === 1 ? "" : "s"}` : `No ${noun}s found`;
+          if(range&&view==="cache-queue"&&!state.loading){
+            const count=document.getElementById("cache-queue-agent-list")?.dataset.matches;
+            if(count!=null)range.textContent=count+" matching this page · "+total+" in inventory results";
+          }
           const scope = window.getFleetScope?.() || { kind: "fleet" };
           let scopeNote = info.querySelector(".iv-inventory-scope-note");
           if (!scopeNote) { scopeNote = document.createElement("div"); scopeNote.className = "iv-inventory-scope-note"; info.appendChild(scopeNote); }
@@ -164,9 +213,14 @@
             scopeNote.dataset.signature = scopeSignature;
             scopeNote.innerHTML = `<span>Filtered to ${escapeHtml(scope.label || "selected workloads")}</span><button type="button" onclick="window.setGlobalFleetScope?.({kind:'fleet',label:'Entire fleet'})">View entire fleet</button>`;
           }
-          if (label) label.textContent = `Page ${number.toLocaleString()} of ${pages.toLocaleString()}`;
-          if (previous) previous.disabled = !page.has_previous || state.loading;
-          if (next) next.disabled = !page.has_next || state.loading;
+          if (waiting && range) {
+            const unavailable = fleetSurfaceReadState(view) === "unavailable";
+            range.textContent = view==="catalog" ? (unavailable ? "Catalog unavailable" : "Loading workloads…") :
+              (unavailable ? "Reports unavailable" : "Loading servers…");
+          }
+          if (label) label.textContent = waiting ? "" : `Page ${number.toLocaleString()} of ${pages.toLocaleString()}`;
+          if (previous) previous.disabled = waiting || !page.has_previous || state.loading;
+          if (next) next.disabled = waiting || !page.has_next || state.loading;
         }
 
         function fleetStatusSlice(state) {
@@ -252,7 +306,21 @@
         }
 
         const telemetryReadSources = new Map();
+        window.addEventListener("iv:fleet-scope-change", () => {
+          // These feeds discard their rows on a scope change. A stale notice
+          // only describes data still on screen, never the previous workload.
+            for (const view of ["app-logs", "console", "network", "pipeline-logs", "security", "catalog"]) {
+            telemetryReadSources.delete(view);
+            const notice = document.querySelector(`#view-${view} [data-telemetry-read-state]`);
+            if (notice) {
+              notice.hidden = true;
+              notice.dataset.telemetryReadState = "pending";
+              notice.textContent = "";
+            }
+          }
+        });
         function setTelemetryReadState(view, failed, source = view === "security" ? "events" : "telemetry") {
+          if (view==="pipeline-logs") window.ivPipelineOverview?.readState(source,failed);
           if (!telemetryReadSources.has(view)) telemetryReadSources.set(view, new Map());
           const sources = telemetryReadSources.get(view),
             previous = sources.get(source),
@@ -260,7 +328,8 @@
               ? view === "security" && ["policy", "insights"].includes(source)
                 ? "this workspace" : window.getFleetScope?.()?.label || "Entire fleet"
               : previous?.scope || "";
-          sources.set(source, { failed: !!failed, scope });
+          sources.set(source, { failed: !!failed, scope,
+            confirmedAt:failed ? previous?.confirmedAt : new Date().toLocaleString() });
           const unavailable = [...sources.entries()].filter(([, state]) => state.failed);
           const root = document.getElementById(`view-${view}`);
           if (!root) return;
@@ -275,17 +344,73 @@
           if (notice) {
             notice.hidden = unavailable.length === 0;
             notice.dataset.telemetryReadState = unavailable.length ? "unavailable" : "current";
-            const labels = { events: "Security activity", insights: "Security overview", policy: "Security policy", inventory: "Fleet inventory", telemetry: "Telemetry" };
-            notice.textContent = unavailable.length
+            const streams = {console:"Agent logs",network:"Gateway requests","app-logs":"Application output","pipeline-logs":"Pipeline analytics"};
+            const labels = { events: "Security activity", insights: "Security overview", policy: "Security policy", inventory: "Fleet inventory", telemetry: streams[view] || "Telemetry" };
+            const message = unavailable.length
               ? "Refresh unavailable. " + unavailable.map(([key, state]) => {
                   const label = labels[key] || "Telemetry";
-                  return state.scope ? `${label}: last received data for ${state.scope} may be stale.`
-                    : `${label}: current data is unknown.`;
+                  return state.scope ? `${label} · Data for ${state.scope} may be stale. Last read ${state.confirmedAt}.`
+                    : `${label} · current data is unknown.`;
                 }).join(" ")
               : "";
+            if (view==="security" && sources.get("events")?.failed) {
+              let copy=notice.querySelector("span");
+              if(!copy){
+                notice.classList.add("ns-actions","mb-4");
+                copy=document.createElement("span");
+                const retry=document.createElement("button");
+                retry.type="button";retry.className="ns-small";
+                retry.textContent="Retry security activity";
+                retry.addEventListener("click",async()=>{
+                  if(retry.getAttribute("aria-busy")==="true")return;
+                  retry.setAttribute("aria-busy","true");
+                  try { await refreshSecurityEvents(); }
+                  finally { retry.removeAttribute("aria-busy"); }
+                });
+                notice.replaceChildren(copy,retry);
+              }
+              if(copy.textContent!==message)copy.textContent=message;
+            } else notice.textContent=message;
           }
         }
 
+        // The transport coalesces GETs only until their headers arrive. Keep
+        // a stream read owned through body parsing and the rest of a dashboard
+        // refresh, so an older retry cannot replace a newer displayed page.
+        let latestStreamRead=null;
+        function discardStreamRead(){
+          const read=latestStreamRead;
+          latestStreamRead=null;
+          read?.controller.abort();
+          const retry=document.querySelector?.("#control-read-state button");
+          if(retry)retry.disabled=false;
+        }
+        window.ivDiscardStreamRead=discardStreamRead;
+        for(const event of ["iv:fleet-scope-change","infraveil:access-paused","infraveil:workspace-stale",
+                            "infraveil:preview-role-changing","infraveil:demo-deadline","infraveil:session-expired"])
+          window.addEventListener(event,discardStreamRead);
+        function beginStreamRead(view,endpoint,supersede=false){
+          const generation=window.__ivFleetScopeGeneration||0;
+          const key=view+"?"+String(window.ivDesk?.sourceParams?.(view)||"");
+          if(!supersede && latestStreamRead?.key===key && latestStreamRead.pending && latestStreamRead.current())
+            return latestStreamRead;
+          discardStreamRead();
+          const controller=new AbortController();
+          const current=()=>read===latestStreamRead && generation===(window.__ivFleetScopeGeneration||0) &&
+            getCurrentViewId()===view && !window.ivWorkspace?.stale && !window.ivDashboardAccess?.paused;
+          const read=latestStreamRead={key,controller,current,pending:true};
+          const retry=view==="internal-network" && document.querySelector?.("#control-read-state button");
+          if(retry)retry.disabled=true;
+          const deadline=setTimeout(()=>controller.abort(),12000);
+          const cancelled=new Promise(resolve=>controller.signal.addEventListener("abort",()=>resolve(null),{once:true}));
+          read.promise=Promise.race([fetchAPI(endpoint,true,{signal:controller.signal}),cancelled]).finally(()=>{
+            clearTimeout(deadline);
+            read.pending=false;
+            if(retry && latestStreamRead===read)retry.disabled=false;
+          });
+          if (view==="network") starTraffic?.observe(read);
+          return read;
+        }
         async function renderFleetTelemetrySurface(view, state) {
           const generation = window.__ivFleetScopeGeneration || 0,
             queryRevision = state.queryRevision,
@@ -305,9 +430,11 @@
             security: "/client/api/security/events",
           };
           if (!endpoints[view]) return true;
-          const payload = await fetchAPI(endpoints[view], true);
-          if (!currentRead()) return false;
-          const rows = view === "security" ? payload?.events : payload?.logs;
+          const stream=["console","network","pipeline-logs"].includes(view) ? beginStreamRead(view,endpoints[view]) : null;
+          const payload = await (stream ? stream.promise : fetchAPI(endpoints[view], true));
+          if (!currentRead() || (stream && !stream.current())) return false;
+          if (view === "security") return applySecurityEvents(payload);
+          const rows = payload?.logs;
           if (!Array.isArray(rows)) {
             setTelemetryReadState(view, true);
             return false;
@@ -316,14 +443,11 @@
           if (view === "console") renderConsole(payload);
           else if (view === "network") renderNetwork(payload);
           else if (view === "pipeline-logs") {
+            if (!window.ivPipelineOverview) showLogCoverage(view, payload);
             window.ivRenderProtectionTotals?.(payload.overview,payload.scope_required);
             _pipelineLogs = rows;
+            window.ivPipelineOverview?.receive(payload);
             renderPipelineLogs();
-          } else if (view === "security") {
-            _securityEvents = rows;
-            window.__latestSecurityEvents = _securityEvents;
-            renderSecurityEvents();
-            renderTrafficChart();
           }
           return true;
         }
@@ -339,35 +463,84 @@
           });
           if (view === "deployments") {
             renderInfo({ agents, launcher_hosts: hosts, inventory: payload.inventory, resource_page: true });
-          } else if (view === "launcher") renderLauncherFleet(hosts, agents, payload.inventory, false);
+            setInventoryPending(false);
+          } else if (view === "launcher") {
+            renderLauncherFleet(hosts, agents, payload.inventory, false);
+            setInventoryPending(false,view);
+          }
           else if (view === "rollout") renderRolloutPlan(payload);
           else if (view === "capacity-audit") renderCapacityAudit(payload);
           else if (view === "runtime-evidence") renderRuntimeEvidence(payload);
           else if (view === "cache-queue") renderCacheQueue(payload);
           else if (view === "process-supervisor") renderProcessSupervisor(payload);
           else if (view === "gateway-routes") renderGatewayRoutes(payload);
-          else if (view === "trust-receipts") renderTrustReceipts(payload);
+          else if (view === "trust-receipts") renderTrustReceipts();
           else if (view === "pipelines") renderPipelineBuilder();
           else if (view === "catalog" || view === "status-page") {
-            if (_opsState) {
-              _opsState = mergeOperationsFleetState(_opsState, view);
-              view === "catalog" ? renderServiceCatalog() : renderStatusPage();
-            }
+            if (_opsState) _opsState = mergeOperationsFleetState(_opsState, view);
+            if (view === "catalog") renderServiceCatalog();
+            else if (_opsState) renderStatusPage();
           }
           if (["app-logs", "console", "network", "pipeline-logs", "security"].includes(view)) renderFleetTelemetrySurface(view, state);
         }
 
+        function setInventoryPending(pending,view="deployments") {
+          const launcher = view === "launcher";
+          const controls = launcher ? ["launcher-host-grid","launcher-bulk-actions","launcher-maintenance"] :
+            ["deployments-tbody","workload-select-all","workload-bulk-actions","ns-topology"];
+          for (const id of controls) {
+            const element = document.getElementById(id);
+            if (element) element.inert = pending;
+          }
+          const count = document.getElementById(launcher ? "launcher-fleet-count" : "ns-workload-total");
+          if (pending && count) count.textContent = "Loading…";
+if (document.body?.classList?.contains("iv-signed")) {
+            const owner=document.getElementById("view-"+view);
+            const list=document.getElementById(launcher?"launcher-host-grid":"deployments-tbody");
+            if (!owner || !count || !list) return;
+            owner.dataset.starInventory=pending?"loading":"ready";
+            owner.setAttribute("aria-busy",String(pending));
+            count.setAttribute("role","status");
+            if (pending) {
+              // Keep one visible status. Retain real rows and inert safeguards
+              // during a filter change, removing only the initial empty shell.
+              const placeholder=list.querySelector(launcher?":scope > .ns-empty:only-child":":scope > tr:only-child:not([data-workload-row])");
+              if (placeholder && ["Loading deployments...","Waiting for the server inventory…"].includes(placeholder.textContent.trim()))
+                placeholder.remove();
+              const known=list.querySelector(launcher?"[data-launcher-host-id]":"[data-workload-row]");
+              count.textContent=known?"Refreshing…":launcher?"Loading servers…":"Loading workloads…";
+            }
+          }
+        }
+        function completeFleetPage(resource, kind, requested) {
+          const page=resource?.page, items=resource?.items;
+          if (!page || !Array.isArray(items) || (resource.kind && resource.kind!==kind)) return false;
+          const {number,size,total_items:total,total_pages:pages}=page;
+          if (![number,size,total,pages].every(Number.isSafeInteger) || number<1 || size<1 || total<0 ||
+              pages!==Math.max(1,Math.ceil(total/size)) || number!==Math.min(requested,pages) ||
+              items.length!==Math.min(size,total-(number-1)*size)) return false;
+          const identity=kind==="agents" ? "agent_id" : kind==="hosts" ? "host_id" : null;
+          if (!identity) return items.every(row=>row && typeof row==="object" && !Array.isArray(row));
+          const ids=items.map(row=>row?.[identity]);
+          return ids.every(id=>typeof id==="string" && id.trim()) && new Set(ids).size===ids.length;
+        }
         async function hydrateFleetSurface(view, options = {}) {
+          if ((view === "deployments" || view === "launcher") && !fleetSurfacePayload(view)) setInventoryPending(true,view);
           if (dashboardAccess.paused) return false;
           if (!FLEET_SURFACES[view]) return true;
           const state = fleetSurfaceViewState(view);
+          if (view === "catalog" && getCurrentViewId() === view && !fleetSurfacePayload(view)) {
+            renderServiceCatalog();
+            updateFleetSurfaceToolbar(view);
+          }
           if (state.loading) {
             if (getCurrentViewId() === view && ["cache-queue", "process-supervisor", "gateway-routes"].includes(view) && !fleetSurfacePayload(view)) renderRuntimeSurfacePending(view);
             options.force && (state.refreshQueued = true);
             return state.promise || true;
           }
           state.loading = true;
-          state.errorContext = null;
+          // An in-flight retry has not replaced the failed snapshot yet.
+          // Keep the error until a complete response for this scope lands.
           if (getCurrentViewId() === view && ["cache-queue", "process-supervisor", "gateway-routes"].includes(view) && !fleetSurfacePayload(view)) renderRuntimeSurfacePending(view);
           const toolbar = ensureFleetSurfaceToolbar(view);
           toolbar && (toolbar.dataset.loading = "true");
@@ -379,6 +552,7 @@
                 accessEpoch = dashboardAccess.epoch || 0,
                 resourceUrl = fleetResourceUrl(view, FLEET_SURFACES[view], state);
               state.activeRequest = { scopeGeneration, accessEpoch, queryRevision, resourceUrl };
+              const inventoryStarted = performance.now();
               let response, payload;
               try {
                 response = await freshFetch(resourceUrl);
@@ -396,7 +570,20 @@
                 return false;
               }
               if (state.refreshQueued || queryRevision !== state.queryRevision) continue;
-              if (!FLEET_SURFACES[view].every((kind) => Array.isArray(payload?.resources?.[kind]?.items))) throw new Error("Invalid fleet resource response");
+              if (!FLEET_SURFACES[view].every(kind=>completeFleetPage(payload?.resources?.[kind],kind,state.page)))
+                throw new Error("Incomplete inventory page");
+              // A control-plane timestamp can date the displayed inventory. A
+              // precise process action also requires a fresh HTTP receipt.
+              const inventoryAge = response.headers?.get?.("Age");
+              const receivedAt = performance.now();
+              if (inventoryAge == null || inventoryAge.trim() === "0") {
+                const elapsed = (receivedAt - inventoryStarted) / 1000;
+                if (Number.isFinite(payload.server_time) && payload.server_time > 0)
+                  window.__ivInventoryClock = { serverNow:payload.server_time + elapsed, receivedAt };
+                const receipt = Date.parse(response.headers?.get?.("Date")) / 1000;
+                if (Number.isFinite(receipt) && receipt > 0)
+                  window.__ivRuntimeClock = { serverNow:receipt + elapsed, receivedAt };
+              }
               state.payloads = payload.resources;
               state.loadedScopeGeneration = scopeGeneration;
               state.loadedAccessEpoch = accessEpoch;
@@ -416,7 +603,23 @@
             if (context?.scopeGeneration === (window.__ivFleetScopeGeneration || 0) && context.accessEpoch === (dashboardAccess.epoch || 0) && context.queryRevision === state.queryRevision &&
                 context.resourceUrl === fleetResourceUrl(view, FLEET_SURFACES[view], state)) {
               state.errorContext = context;
+              if (getCurrentViewId() === view && (view === "deployments" || view === "launcher")) {
+                setInventoryPending(true,view);
+                const count = document.getElementById(view === "launcher" ? "launcher-fleet-count" : "ns-workload-total");
+                if (count) {
+                  const retry = document.createElement("button");
+                  retry.type = "button"; retry.className = "ns-link"; retry.textContent = "Retry";
+                  retry.onclick = () => hydrateFleetSurface(view,{force:true});
+                  count.replaceChildren("Read failed · ",retry);
+                  if(document.body?.classList?.contains("iv-signed")){
+                    const owner=document.getElementById("view-"+view);
+                    owner.dataset.starInventory="unavailable";owner.setAttribute("aria-busy","false");
+                  }
+                }
+              }
+              if (getCurrentViewId() === view && view === "capacity-audit") renderCapacityAudit();
               setTelemetryReadState(view, true, "inventory");
+              if (view === "catalog" && getCurrentViewId() === view) renderServiceCatalog();
               if (getCurrentViewId() === view && ["cache-queue", "process-supervisor", "gateway-routes"].includes(view) && !fleetSurfacePayload(view)) renderRuntimeSurfacePending(view);
             }
             // The owning view already shows the failed read inline. A late
@@ -485,14 +688,20 @@
           if (dashboardAccess.paused || dashboardDrainTimer !== null || dashboardRevisionApplyInFlight || dashboardRefreshInFlight || !pendingDashboardSections.size) return;
           dashboardRevisionApplyInFlight = !0;
           try {
-            const sections = [...pendingDashboardSections],
+            const sections = [...pendingDashboardSections], originalView = getCurrentViewId(),
               targetRevision = pendingDashboardRevision,
               targetEpoch = pendingDashboardEpoch;
             const coreApplied = await updateDashboardData({ reason: "revision", sections });
             const view = getCurrentViewId(), sectionSet = new Set(sections),
+              // The core refresh already read these streams. Refresh the inventory
+              // separately only if this revision also changed fleet metadata.
+              streamOnly = originalView === view && ["network", "console"].includes(view) &&
+                sectionSet.has(view) && !dashboardSectionMatches(sectionSet,"fleet","agents","hosts","info","status","operations"),
               needsFleetHydration =
-                FLEET_SURFACES[view] &&
-                !activeElementIsEditable() &&
+                FLEET_SURFACES[view] && !streamOnly &&
+                // App output owns its query and preserves the focused search input.
+                // Dropping this read would consume the revision without ever rendering it.
+                (view === "app-logs" || !activeElementIsEditable()) &&
                 dashboardSectionMatches(
                   sectionSet,
                   view,
@@ -547,6 +756,42 @@
           const jitter = document.hidden ? 0 : Math.floor(75 * Math.random());
           dashboardPollingInterval = setTimeout(pollDashboardRevision, Math.max(100, delay + jitter));
         }
+        // A proxy can return HTML or omit its trace header entirely. Never put
+        // response bodies, arbitrary headers or workspace IDs into notices.
+        window.ivResponseReference = function(response) {
+          for (const header of ["X-Request-ID", "CF-Ray"]) {
+            const value = response?.headers?.get?.(header);
+            if (typeof value === "string" && /^[a-zA-Z0-9_-]{6,80}$/.test(value)) return value;
+          }
+          return "";
+        };
+        let revisionConfirmedAt=0;
+        function updateRevisionNotice(message="") {
+          const notice=document.getElementById("iv-revision-warning");
+          if(!notice && !message)return;
+          const root=document.getElementById("dashboard-page-scroll");
+          if(!root)return;
+          // Keep the active field in place when a wrapped notice changes
+          // height. Measure the field itself to account for browser anchoring.
+          const field=document.activeElement;
+          const editing=field?.matches?.("input,textarea,select,[contenteditable=true]") &&
+            root.contains(field) && field.getClientRects().length;
+          const before=editing && field.getBoundingClientRect().top;
+          if(!message)notice.remove();
+          else {
+            const node=notice||document.createElement("p");
+            node.id="iv-revision-warning";
+            node.className="iv-telemetry-scope-note";
+            node.setAttribute("role","status");
+            if(node.textContent!==message)node.textContent=message;
+            if(!node.isConnected)root.prepend(node);
+          }
+          if(editing)root.scrollTop+=field.getBoundingClientRect().top-before;
+        }
+        window.addEventListener("infraveil:preview-role-changing", () => {
+          revisionConfirmedAt=0;
+          updateRevisionNotice();
+        });
         async function pollDashboardRevision() {
           if (dashboardAccess.paused) return;
           if (dashboardAccess.switchingPreview) return scheduleDashboardRevisionPoll(DASHBOARD_REVISION_ACTIVE_MS);
@@ -554,24 +799,48 @@
             return scheduleDashboardRevisionPoll(DASHBOARD_REVISION_ACTIVE_MS);
           dashboardRevisionPollInFlight = !0;
           dashboardPollCounter += 1;
+          const started=Date.now(), epoch=dashboardAccess.epoch, workspace=window.ivWorkspace;
+          const obsolete=()=>dashboardAccess.paused || dashboardAccess.switchingPreview ||
+            dashboardAccess.epoch!==epoch || workspace!==window.ivWorkspace || workspace?.stale;
+          const controller=new AbortController();
+          let responseId="", status, timer, timedOut=false;
+          // Keep the deadline through body parsing. A cancelled reader and an
+          // actual delivery timeout are different outcomes for the operator.
+          const deadline=new Promise((_,reject)=>{
+            timer=setTimeout(()=>{
+              timedOut=true;
+              reject(new Error("Revision check timed out"));
+              controller.abort();
+            },4000);
+          });
           try {
-            const response = await freshFetch(
+            const response = await Promise.race([freshFetch(
               `${API.revision}?since=${dashboardRevision}&epoch=${encodeURIComponent(dashboardRevisionEpoch)}`,
-              { timeoutMs: 4e3 },
-            );
+              {signal:controller.signal},
+            ),deadline]);
+            if(obsolete())return;
+            status=response.status;
+            responseId=window.ivResponseReference(response);
             if (response.status === 401 || response.status === 403) {
               redirectToLoginOnSessionExpiry();
               throw new Error("Dashboard session expired");
             }
             if (dashboardAccess.paused) return;
             if (!response.ok) throw new Error(`Revision check failed (${response.status})`);
-            const payload = await response.json();
+            const payload = await Promise.race([response.json(),deadline]);
+            clearTimeout(timer);
+            if(obsolete())return;
+            if (!Number.isSafeInteger(payload?.revision) || payload.revision<0 ||
+                typeof payload.changed!=="boolean" || typeof payload.epoch!=="string" || !payload.epoch)
+              throw new Error("Invalid dashboard revision");
             payload?.changed && queueDashboardRevision(payload);
             if (!payload?.changed) {
               dashboardRevision = Math.max(dashboardRevision, Number(payload?.revision || 0));
               dashboardRevisionEpoch = String(payload?.epoch || dashboardRevisionEpoch);
             }
             dashboardRevisionFailures = 0;
+            revisionConfirmedAt=Date.now();
+            updateRevisionNotice();
 
             const now = Date.now(), view = getCurrentViewId();
             if (now - dashboardLastFullRefreshAt >= DASHBOARD_FULL_RECONCILE_MS && !dashboardRefreshInFlight) {
@@ -588,9 +857,17 @@
               fetchSecuritySettings();
             }
           } catch (error) {
+            if(obsolete() || document.hidden || (error?.name==="AbortError" && !timedOut))return;
             dashboardRevisionFailures = Math.min(4, dashboardRevisionFailures + 1);
-            console.warn("Dashboard revision check delayed", error);
+            const reason=timedOut?"timeout":status>=400?"http":status?"invalid-response":"network";
+            console.warn("Dashboard revision check delayed",{reason,status,started,elapsedMs:Date.now()-started,requestId:responseId,lastSuccess:revisionConfirmedAt});
+            const problem=timedOut?"Dashboard refresh timed out":reason==="http"?"Dashboard refresh delayed · HTTP "+status:
+              reason==="invalid-response"?"Dashboard refresh returned an unreadable response":"Dashboard refresh could not connect";
+            updateRevisionNotice(problem+" at "+new Date(started).toLocaleTimeString()+
+              (revisionConfirmedAt?". Last checked "+new Date(revisionConfirmedAt).toLocaleTimeString():". No successful check yet")+
+              (responseId?" · Request "+responseId:"")+". Retrying automatically. Application health is checked separately.");
           } finally {
+            clearTimeout(timer);
             dashboardRevisionPollInFlight = !1;
             const base = document.hidden
               ? DASHBOARD_REVISION_HIDDEN_MS
@@ -620,7 +897,7 @@
           const n = { ...t, cache: "no-store" },
             o = new Headers(n.headers || {}),
             r = new AbortController(),
-            s = setTimeout(() => r.abort(), Number(n.timeoutMs || 12e3));
+            s = n.signal ? null : setTimeout(() => r.abort(), Number(n.timeoutMs || 12e3));
           return (
             o.has("Cache-Control") ||
               o.set("Cache-Control", "no-store, no-cache, max-age=0"),
@@ -633,6 +910,11 @@
         }
         async function fetchAPI(e, t = !1, options = {}) {
           const scopeGeneration = window.__ivFleetScopeGeneration || 0;
+          const workspace = window.ivWorkspace, accessEpoch = dashboardAccess.epoch;
+          // These exact endpoints always cover the authenticated workspace.
+          // Changing a fleet filter does not change the requested document.
+          const workspaceWide = ["/client/api/account-info", "/client/api/export-data", "/client/api/integrations",
+            "/client/api/audit/evidence", "/client/api/proof-packet"].includes(e);
           const rawPath=String(e).split("?")[0];
           const sourceView={"/client/api/console":"console","/client/api/network_logs":"network"}[rawPath];
           if(sourceView && !String(e).includes("agent_id=")){
@@ -654,7 +936,8 @@
                 e = parts[0] + "?" + query.toString();
               }
             }
-            const n = await freshFetch(e);
+            const n = await freshFetch(e, options.signal ? {signal:options.signal} : {});
+            options.onResponse?.(n);
             if ([401, 403, 402, 423].includes(n.status)) {
               if (!t) console.warn(`Access denied to ${e}`);
               if (await dashboardLocalReadDenial(n, String(e).split("?")[0])) return null;
@@ -666,16 +949,24 @@
             if (rawJSON && !/^application\/(?:json|[a-z0-9!#$&^_.+-]+\+json)$/i.test(String(n.headers.get("Content-Type") || "").split(";")[0].trim())) return null;
             const data = await (rawJSON ? n.clone() : n).json();
             const blob = rawJSON ? await n.blob() : null;
-            if (scopeGeneration !== (window.__ivFleetScopeGeneration || 0)) return null;
+            if (options.signal?.aborted || workspace !== window.ivWorkspace || workspace?.stale || workspace?.checkingAccess ||
+                accessEpoch !== dashboardAccess.epoch ||
+                (!workspaceWide && scopeGeneration !== (window.__ivFleetScopeGeneration || 0))) return null;
             if(sourceView && data.source_page)window.ivDesk?.sourcePage(sourceView,data.source_page);
-            if (["/client/api/security/events","/client/api/security/pipeline_logs"].includes(String(e).split("?")[0])) { window.__ivSecurityOverview = data.overview || null; window.ivRenderSecurityOverview?.(data.overview); window.ivRenderProtectionTotals?.(data.overview,data.scope_required); }
+            if (rawPath === "/client/api/security/pipeline_logs")
+              window.ivRenderProtectionTotals?.(data.overview,data.scope_required);
             if (String(e).split("?")[0] === "/client/api/status") {
-              const serverNow = Date.parse(n.headers.get("Date")) / 1000;
+              const receiptTime = Date.parse(n.headers.get("Date")) / 1000;
+              const serverNow = Number.isFinite(data.server_time) && data.server_time>0 ? data.server_time : receiptTime;
               const ageHeader = n.headers.get("Age");
               const age = ageHeader == null ? 0 : Number(ageHeader);
               if (Number.isFinite(serverNow) && Number.isFinite(age) && age === 0
                   && (ageHeader == null || /^0$/.test(ageHeader.trim()))) {
-                window.__ivRuntimeClock = { serverNow: serverNow + (performance.now() - started) / 1000, receivedAt: performance.now() };
+                const receivedAt = performance.now();
+                const elapsed = (receivedAt - started) / 1000;
+                window.__ivInventoryClock = { serverNow: serverNow + elapsed, receivedAt };
+                if (Number.isFinite(receiptTime) && receiptTime > 0)
+                  window.__ivRuntimeClock = { serverNow: receiptTime + elapsed, receivedAt };
                 window.dispatchEvent(new CustomEvent("infraveil:status-receipt", { detail: {
                   data, serverNow: serverNow + (performance.now() - started) / 1000,
                   receivedAt: performance.now()

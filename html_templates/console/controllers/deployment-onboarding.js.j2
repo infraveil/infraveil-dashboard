@@ -1,18 +1,98 @@
-        function requestEditorAccess(e) {
-          if (isDemoWorkspace())
-            return (
-              showToast("Runtime contract opened. Demo edits validate locally.", "info"),
-              void openEditor(e, window.__demoAccessCode || "")
-            );
+        // A textarea normalizes CRLF and CR to LF. Keep the exact original
+        // text for an untouched source, including when the operator undoes edits.
+        function contractSourceText(value) {
+          const raw = loadedWiring?.content;
+          return typeof raw === "string" && raw.replace(/\r\n?/g, "\n") === value ? raw : value;
+        }
+        function hasContractDraft() {
+          return !!loadedWiring && loadedWiring.content !== contractSourceText(getEditorValue());
+        }
+        function contractDraftNotice(show) {
+          const notice=document.getElementById("contract-draft-return");
+          if (!notice) return;
+          notice.hidden=!show;
+          notice.textContent=show ? "Resume contract draft · " + (agentNames[currentAgentId] || "Selected workload") : "";
+          const target=currentAgentId;
+          notice.onclick=show ? () => {
+            if (currentAgentId===target && hasContractDraft()) requestEditorAccess(target);
+            else contractDraftNotice(false);
+          } : null;
+        }
+        function closeRuntimeContract() {
+          if (!hasContractDraft()) return switchView("deployments");
+          const dialog=document.createElement("dialog");
+          dialog.className="desk-order-dialog";
+          dialog.setAttribute("aria-labelledby","draft-close-title");
+          dialog.innerHTML='<h3 id="draft-close-title">Keep changes in this tab?</h3><p>Reopen this workload’s Runtime contract to continue. Reloading or closing this tab discards unsaved edits.</p><button class="btn-primary">Keep draft</button><button class="btn-danger">Discard changes</button><button class="btn-secondary">Cancel</button>';
+          const [keep,discard,cancel]=dialog.querySelectorAll("button");
+          const target=currentAgentId;
+          keep.onclick=()=>{
+            dialog.close();
+            if (currentAgentId!==target) return;
+            contractDraftNotice(hasContractDraft());
+            switchView("deployments");
+          };
+          discard.onclick=()=>{
+            dialog.close();
+            if (currentAgentId!==target || !loadedWiring) return;
+            const saved=loadedWiring.content;
+            if (loadedWiring.pending || saved===null) {
+              ++contractLoadGeneration;
+              loadedWiring=null;
+            }
+            editorFiles["infraveil.json"]=loadedWiring ? saved : "";
+            setEditorValue(editorFiles["infraveil.json"]);
+            contractDraftNotice(false);
+            switchView("deployments");
+          };
+          cancel.onclick=()=>dialog.close();
+          dialog.onclose=()=>dialog.remove();
+          document.body.append(dialog);dialog.showModal();
+        }
+        async function requestEditorAccess(e) {
+          if (hasContractDraft()) {
+            if (String(currentAgentId)===String(e)) {
+              const resume = () => {
+                if (String(currentAgentId)!==String(e) || window.ivWorkspace?.stale || window.ivDashboardAccess?.paused ||
+                    APP_STATE.workspace_locked || APP_STATE.payment_required || !window.ivWorkspace?.canView("editor")) return;
+                contractDraftNotice(false);
+                switchView("editor"); showRawRuntimeJson();
+              };
+              if (isDemoWorkspace()) return resume();
+              return showActionPrompt("Resume local contract draft", resume);
+            }
+            const prior=currentAgentId;
+            if (!(window.ivNorthStar ? await window.ivNorthStar.confirmDiscard("Discard the unsaved contract draft for the previous workload? Cancel to keep it.") : window.confirm("Discard the unsaved contract draft for the previous workload? Cancel to keep it.")) || prior!==currentAgentId) return;
+          }
+          if (isDemoWorkspace()) return void openEditor(e, window.__demoAccessCode || "");
           showActionPrompt("Inspect Runtime Contract", (t) => openEditor(e, t));
         }
         let contractLoadGeneration = 0;
         let loadedWiring = null;
+        let contractSavePending = false;
+        for (const event of ["infraveil:preview-role-changing", "infraveil:workspace-stale", "infraveil:session-expired"]) {
+          window.addEventListener(event, () => {
+            ++contractLoadGeneration;
+            currentAgentId=null;
+            loadedWiring=null;
+            contractDraftNotice(false);
+            editorFiles=Object.create(null);
+            editorFolders=new Set();
+            pendingEditorEntry=null;
+            runtimeSetupController.destroy();
+            const editor=document.getElementById("source-code-editor");
+            if (editor) editor.value="";
+            for(const id of ["editor-target-node","contract-wiring-path","contract-wiring-health","editor-pkg-hash-display","editor-hash-display","runtime-wizard-body"]) {
+              document.getElementById(id)?.replaceChildren();
+            }
+            window.validateInfraveilContract?.();
+          });
+        }
         function reviewEditorWiring() {
           syncCurrentEditorFile();
           if (currentTab !== "infraveil.json") switchEditorTab("infraveil.json");
           const content = editorFiles["infraveil.json"] || "";
-          const source = loadedWiring?.content === content ? loadedWiring.source : "Unsaved draft";
+          const source = loadedWiring?.content === contractSourceText(content) ? loadedWiring.source : "Unsaved draft";
           runtimeSetupController.renderWiring(content, source);
           document.getElementById("view-editor").dataset.deskEditor = "summary";
           document.getElementById("contract-wiring").focus();
@@ -25,14 +105,16 @@
           const wiring = document.getElementById("contract-wiring");
           wiring.setAttribute("aria-busy", "true");
           wiring.querySelectorAll("button").forEach(button => { button.disabled = true; });
-          loadedWiring = null;
+          loadedWiring = {content:loadingMessage, source:"Loading", pending:true};
+          contractDraftNotice(false);
+          document.getElementById("editor-pkg-hash-display")?.replaceChildren();
           document.getElementById("contract-wiring-path").replaceChildren();
           document.getElementById("contract-wiring-health").textContent = "Loading application wiring…";
           closeRuntimeWizard();
           const authHeaders = {};
           !isDemoWorkspace() && t && (authHeaders["X-Infraveil-Approval"] = t);
           ((currentAgentId = e),
-            (document.getElementById("editor-target-node").innerText = e),
+            (document.getElementById("editor-target-node").innerText = agentNames[e] || e),
             switchView("editor"),
             initRuntimeContractEditor(),
             setEditorValue(loadingMessage),
@@ -47,11 +129,22 @@
           editorFileFilter = "";
           try {
             const response = await fetch(
-              `/client/api/source?agent_id=${encodeURIComponent(e)}&path=infraveil.json`,
+              `/client/api/source?agent_id=${encodeURIComponent(e)}&path=infraveil.json${APP_STATE.demo_mode ? "" : "&target_review=1"}`,
               { headers: authHeaders },
             );
             const body = await response.json().catch(() => ({}));
             if (!currentLoad()) return;
+            const saved = response.ok && typeof body?.content === "string";
+            if (!saved && response.status !== 404) throw new Error(body?.error || "Runtime contract access failed.");
+            if (saved && ((body.agent_id && String(body.agent_id)!==String(e)) ||
+                (body.path && body.path!=="infraveil.json"))) throw new Error("The returned contract does not match this workload.");
+            const content = saved ? body.content : APP_STATE.demo_mode ? String(DEFAULT_EDITOR_FILES["infraveil.json"] || "{}") : "{}";
+            const source = saved ? "Saved contract" : APP_STATE.demo_mode ? "Starter configuration" : "No saved contract";
+            loadedWiring = {content,source,review:body?.review};
+            if (body?.review?.agent_id === e && body.review.workload_name) {
+              agentNames[e] = body.review.workload_name;
+              document.getElementById("editor-target-node").textContent = body.review.workload_name;
+            }
             if (getEditorValue() !== loadingMessage) {
               wiring.removeAttribute("aria-busy");
               wiring.querySelectorAll("button").forEach(button => { button.disabled = false; });
@@ -59,22 +152,11 @@
               showToast("Your draft changed while the saved contract was loading. Your edits were kept.", "info");
               return;
             }
-            if (response.ok && typeof body.content === "string") {
-              editorFiles = Object.assign(Object.create(null), { "infraveil.json": body.content });
-            } else if (!APP_STATE.demo_mode && response.status !== 404) {
-              throw new Error(body.error || "Runtime contract access failed.");
-            }
-            editorFiles = Object.assign(Object.create(null), {
-              "infraveil.json": String(editorFiles["infraveil.json"] || "{}"),
-            });
+            editorFiles = Object.assign(Object.create(null), { "infraveil.json": content });
             editorFolders = new Set();
             currentTab = "infraveil.json";
             switchEditorTab("infraveil.json");
             window.validateInfraveilContract?.();
-            if (getCurrentViewId() === "editor") showToast("Runtime contract loaded.", "info");
-            const content = editorFiles["infraveil.json"];
-            const source = response.ok && typeof body.content === "string" ? "Saved contract" : APP_STATE.demo_mode ? "Starter configuration" : "No saved contract";
-            loadedWiring = {content, source};
             runtimeSetupController.renderWiring(content, source);
             wiring.removeAttribute("aria-busy");
             wiring.querySelectorAll("button").forEach(button => { button.disabled = false; });
@@ -102,11 +184,13 @@
             if (!currentLoad()) return;
             wiring.removeAttribute("aria-busy");
             if (getEditorValue() !== loadingMessage) {
+              loadedWiring={content:null,source:"Saved contract unavailable"};
               wiring.querySelectorAll("button").forEach(button => { button.disabled = false; });
               runtimeSetupController.renderWiring(getEditorValue(), "Unsaved draft");
               showToast("The saved contract could not be read. Your draft was kept.", "error");
               return;
             }
+            loadedWiring=null;
             if (getCurrentViewId() !== "editor") {
               setEditorValue("");
               document.getElementById("contract-wiring-health").textContent = "The contract could not be loaded. Open it again from Workloads.";
@@ -131,99 +215,111 @@
               validation.message || "Fix the INFRAVEIL.json error before saving.",
               "error",
             );
-          const contract = getEditorValue();
-          editorFiles = Object.assign(Object.create(null), { "infraveil.json": contract });
+          const snapshot = getEditorValue();
+          editorFiles = Object.assign(Object.create(null), { "infraveil.json": snapshot });
           editorFolders = new Set();
           currentTab = "infraveil.json";
-          if (!APP_STATE.demo_mode && !String(contract || "").trim())
-            return (
-              showToast("Generate or add a runtime contract before saving.", "info"),
-              openRuntimeSetupGuide()
-            );
-          APP_STATE.demo_mode
-            ? showToast("Demo validation passed. Saving requires your own workspace.", "info")
-            : showActionPrompt(
-                "Saving runtime contract for " + targetAgentId.substring(0, 8),
-                async (e) => {
-                  try {
-                    if (window.ivDashboardAccess?.paused || APP_STATE.payment_required || APP_STATE.workspace_locked) throw new Error("Workspace access changed. Review the contract again.");
-                    if (String(currentAgentId) !== targetAgentId || getEditorValue() !== contract) throw new Error("The target or contract changed during approval. Review the current draft and save again.");
-                    showToast("Saving validated runtime contract...", "info");
-                    let o = await fetch("/client/api/source", {
-                      method: "POST",
-                      headers: {
-                        "Content-Type": "application/json",
-                        "X-Infraveil-Approval": e,
-                      },
-                      body: JSON.stringify({
-                        agent_id: targetAgentId,
-                        path: "infraveil.json",
-                        content: contract,
-                      }),
-                    });
-                    if (!o.ok) {
-                      const e = await o.json().catch(() => ({}));
-                      throw new Error(
-                        e.error || "Failed to save runtime contract",
-                      );
-                    }
-                    if (String(currentAgentId) === targetAgentId) {
-                      loadedWiring = {content:contract, source:"Saved contract"};
-                      if (getEditorValue() === contract) runtimeSetupController.renderWiring(contract, loadedWiring.source);
-                    }
-                    showToast("Compiling infrastructure package...", "info");
-                    if (window.ivDashboardAccess?.paused || String(currentAgentId) !== targetAgentId) throw new Error("Contract saved, but applying stopped because access or the selected target changed. Review before applying.");
-                    let r = await fetch("/client/api/deploy", {
-                      method: "POST",
-                      headers: {
-                        "Content-Type": "application/json",
-                        "X-Infraveil-Approval": e,
-                      },
-                      body: JSON.stringify({ agent_id: targetAgentId }),
-                    });
-                    if (!r.ok) {
-                      const e = await r.json().catch(() => ({}));
-                      throw new Error(
-                        e.error || "Advanced package deploy failed.",
-                      );
-                    }
-                    try {
-                      const e = await r.json();
-                      if (e.deployed && e.deployed.length) {
-                        const t = e.deployed[0];
-                        if (t.payload_hash) {
-                          const e = document.getElementById(
-                            "editor-pkg-hash-display",
-                          );
-                          if (e) {
-                            e.textContent = t.payload_hash;
-                          }
-                        }
-                        const n = t.services
-                            ? t.services.join(", ")
-                            : "unknown",
-                          o =
-                            "." === t.project_root
-                              ? "agent root"
-                              : t.project_root;
-                        showToast(
-                          `Contract prepared for ${n} (manifest: ${t.manifest_path || o}). Check approvals and fresh runtime evidence.`,
-                          "info",
-                        );
-                      } else
-                        showToast(
-                          "Contract package prepared. Check pending approvals and the target's runtime receipt before treating it as applied.",
-                          "info",
-                        );
-                    } catch (e) {}
-                    setTimeout(() => switchView("deployments"), 1500);
-                  } catch (e) {
-                    showToast(e.message, "error");
-                  }
-                },
-              );
+          if (!APP_STATE.demo_mode && !String(snapshot || "").trim()) {
+            showToast("Generate or add a runtime contract before saving.", "info");
+            return openRuntimeSetupGuide();
+          }
+          if (APP_STATE.demo_mode) return showToast("Demo validation passed. Saving requires your own workspace.", "info");
+          return reviewContractAction(targetAgentId, snapshot);
         }
+        async function reviewContractAction(targetAgentId, snapshot) {
+          if (contractSavePending || APP_STATE.demo_mode) return;
+          const reviewed = loadedWiring?.review;
+          const generation = contractLoadGeneration;
+          const scope = window.ivWorkspace;
+          const current = () => String(currentAgentId) === targetAgentId && generation === contractLoadGeneration &&
+            !scope?.stale && scope === window.ivWorkspace && scope?.allowed("deployments.write") &&
+            !window.ivDashboardAccess?.paused && !APP_STATE.payment_required && !APP_STATE.workspace_locked &&
+            getCurrentViewId() === "editor";
+          if (!current() || !reviewed || reviewed.agent_id !== targetAgentId || !reviewed.host_id || loadedWiring.pending)
+            return showToast("Open a current contract with an assigned server before saving.", "error");
+          const manifest = JSON.parse(snapshot);
+          const external = manifest.mode === "external-process";
+          if (!external && (manifest.source_custody === false || (manifest.mode && manifest.mode !== "process")))
+            return showToast("Use external-process for observation. Review source custody before using a managed package.", "error");
+          const services = manifest.services.map(service => external ? service.unit : service.name);
+          const target = [scope.context.display_name || APP_CONFIG.business_name || scope.id,
+            reviewed.workload_name + " (" + targetAgentId + ")", reviewed.host_name + " (" + reviewed.host_id + ")"].join("\n");
+          const message = target + "\n\n" + services.join(", ") + "\n" +
+            (external ? "Prepare a manifest-only package for observation. The host still owns these systemd units. Existing hosted files stay in place and are excluded from this package."
+              : "Save this contract, then prepare a managed package with " + reviewed.files + (reviewed.files === 1 ? " other source file." : " other source files.") + " Each write uses a separate passkey approval.") +
+            "\n\nThe workload agent may restart after release approval. Current managed services may be interrupted. A saved package does not confirm the application is running.";
+          contractSavePending = true;
+          let saved = false, sent = false;
+          try {
+            const ok = await window.ivConfirm(message, {title: external ? "Review service observation" : "Review managed deployment",
+              confirmText: external ? "Prepare observation" : "Save and prepare", cancelText: "Cancel"});
+            if (!ok) return;
+            if (!current() || loadedWiring?.review !== reviewed || getEditorValue() !== snapshot)
+              throw Error("The target or draft changed. Review the current contract again.");
+            const contract = contractSourceText(snapshot);
+            const send = async (route, body, label) => {
+              const approval = await getActionApproval(label);
+              if (!approval || !current() || getEditorValue() !== snapshot)
+                throw Error("The selected workload or draft changed. Review it again.");
+              sent = true;
+              const response = await fetch("/client/api/" + route, {method:"POST",
+                headers:{"Content-Type":"application/json","X-Infraveil-Approval":approval}, body:JSON.stringify(body)});
+              const result = await response.json().catch(()=>null);
+              if (!response.ok || result?.success !== true)
+                throw Error((saved ? "Contract saved. " : "") + (result?.error || "Result unconfirmed. Check the current package before retrying."));
+              return result;
+            };
+            let hash;
+            if (external) {
+              const result = await send("runtime/attach", {agent_id:targetAgentId,manifest,review:reviewed}, "Observe existing services");
+              if (result.agent_id !== targetAgentId || result.deployment_mode !== "no_source" || result.source_custody !== false ||
+                  !result.review || typeof result.content !== "string" || !/^[a-f0-9]{64}$/.test(result.payload_hash))
+                throw Error("Attachment unconfirmed. Inspect the package and release history before retrying.");
+              if (!current()) return;
+              hash = result.payload_hash;
+              loadedWiring = {content:result.content,source:"Saved observation contract",review:result.review};
+              if (getEditorValue() !== snapshot)
+                throw Error("Observation package prepared. A newer draft is still in this tab.");
+              editorFiles["infraveil.json"] = result.content;
+              setEditorValue(result.content);
+              runtimeSetupController.renderWiring(result.content, loadedWiring.source);
+            } else {
+              const result = await send("source", {agent_id:targetAgentId,path:"infraveil.json",content:contract,review:reviewed}, "Save runtime contract");
+              if (result.agent_id !== targetAgentId || result.path !== "infraveil.json" || !result.review)
+                throw Error("Save unconfirmed. Check the saved contract before retrying.");
+              saved=true;
+              if (!current()) return;
+              loadedWiring = {content:contract,source:"Saved contract",review:result.review};
+              if (getEditorValue() !== snapshot) throw Error("Contract saved. Review the newer draft before deployment.");
+              runtimeSetupController.renderWiring(contract, loadedWiring.source);
+              const report = await send("deploy", {agent_id:targetAgentId,review:result.review}, "Prepare managed package");
+              const item = report.deployed?.[0];
+              if (!Array.isArray(report.deployed) || report.deployed.length !== 1 ||
+                  item?.agent_id !== targetAgentId || !/^[a-f0-9]{64}$/.test(item.payload_hash))
+                throw Error("Contract saved. Deployment is unconfirmed. Check Releases before trying again.");
+              if (!current()) return;
+              hash=item.payload_hash;
+              loadedWiring.review={...result.review,payload_hash:hash,package:hash};
+            }
+            const output=document.getElementById("editor-pkg-hash-display");
+            if(output) output.textContent=hash;
+            showToast((external ? "Observation package prepared. " : "Package prepared. ") +
+              "Check approvals and the latest runtime report.", "info");
+          } catch (error) {
+            if (!current()) return;
+            const cancelled = ["NotAllowedError","AbortError"].includes(error.name);
+            let message = error.message || "Could not confirm the package.";
+            if (cancelled) message = saved ? "Contract saved. Deployment approval cancelled." : "Approval cancelled.";
+            else if (sent && error instanceof TypeError)
+              message = (saved ? "Contract saved. " : "") + "Result unavailable. Inspect the current package before retrying.";
+            showToast(message, "error");
+          } finally {
+            contractSavePending=false;
+          }
+        }
+
         function promptBlockIpDirect(e, t) {
+          if(!APP_STATE.demo_mode)return window.ivNorthStar ? window.ivNorthStar.changeAddress('block',e,t||'Manual block from profile') : showToast("Reload to review the workspace address list.","error");
           showActionPrompt(`Block IP ${e}`, async (n) => {
             try {
               const o = document.getElementById("sec-scope-select").value;
@@ -252,6 +348,7 @@
           });
         }
         function promptWhitelistIpDirect(e) {
+          if(!APP_STATE.demo_mode)return window.ivNorthStar ? window.ivNorthStar.changeAddress('allow',e) : showToast("Reload to review the workspace address list.","error");
           showActionPrompt(`Whitelist IP ${e}`, async (t) => {
             try {
               if (
@@ -275,6 +372,7 @@
           });
         }
         function generateLauncherCommand() {
+          if (document.body.classList.contains("iv-signed") && window.ivNorthStar) return window.ivNorthStar.connectServer();
           if (lockRequiresBilling())
             return showToast(
               "Activate billing before generating launcher installs.",
@@ -364,58 +462,88 @@
           t && (e.preventDefault(), copyRouteCommand(t));
         });
         const ACCOUNT_ONBOARDING_KEY = `infraveil-account-runtime-onboarding-v2:${APP_STATE.client_id || APP_STATE.username || "workspace"}`;
-        function closeAccountOnboardingPrompt() {
-          const e = document.getElementById("account-onboarding-prompt");
-          e && e.remove();
-          try {
-            localStorage.setItem(ACCOUNT_ONBOARDING_KEY, "1");
-          } catch (e) {}
-        }
-        function accountOnboardingGo(e) {
-          closeAccountOnboardingPrompt();
-          switchView(e);
-          if ("launcher" === e) setTimeout(() => {
-            const e = document.getElementById("launcher-user") || document.getElementById("launcher-output-section");
-            e && e.scrollIntoView({ behavior: "smooth", block: "center" });
-          }, 120);
-        }
+        document.addEventListener("keydown", event => {
+          if (event.key !== "Tab" || event.defaultPrevented) return;
+          const welcome = event.target.closest?.(".ns-welcome");
+          if (!welcome?.closest("dialog[open]")) return;
+          const buttons = welcome.querySelectorAll("button:not([hidden]):enabled");
+          const first = buttons[0], last = buttons[buttons.length - 1];
+          if (!first || event.target !== (event.shiftKey ? first : last)) return;
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        });
         function maybeShowAccountOnboardingPrompt() {
-          if (APP_STATE.demo_mode || APP_STATE.runtime_observed) return;
+          const workspace = window.ivWorkspace;
+          if (APP_STATE.demo_mode || APP_STATE.runtime_observed || APP_STATE.workspace_locked ||
+              APP_STATE.payment_required || workspace?.stale || window.ivDashboardAccess?.paused ||
+              !workspace?.allowed("release.manage") || !workspace.canView("trust-receipts")) return;
+          const params = new URLSearchParams(window.location.search);
+          if (params.get("logged_in") !== "1" || getCurrentViewId() !== "overview") return;
           try {
             if (localStorage.getItem(ACCOUNT_ONBOARDING_KEY) === "1") return;
-          } catch (e) {}
-          const e = new URLSearchParams(window.location.search || "");
-          if (e.get("logged_in") !== "1") return;
-          const t = document.createElement("div");
-          t.id = "account-onboarding-prompt";
-          t.className = "fixed inset-0 z-[220] flex items-center justify-center modal-backdrop px-4 py-6";
-          t.setAttribute("role", "dialog");
-          t.setAttribute("aria-modal", "true");
-          t.setAttribute("aria-labelledby", "account-onboarding-title");
-          t.innerHTML = `
-            <div class="iv-modal-card iv-auth-modal w-full max-w-xl max-h-[90vh] overflow-y-auto">
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <div class="iv-modal-eyebrow" style="color: var(--accent)">First runtime</div>
-                  <h2 id="account-onboarding-title" class="mt-2 text-2xl font-black" style="color: var(--text-main)">Run your existing app. Do not upload your source.</h2>
-                </div>
-                <button type="button" onclick="closeAccountOnboardingPrompt()" class="btn-secondary rounded-lg p-2" aria-label="Close">
-                  <i data-lucide="x" class="w-4 h-4"></i>
-                </button>
-              </div>
-              <div class="mt-5 grid gap-3 text-sm" style="color: var(--text-muted)">
-                <div class="rounded-xl border px-4 py-3" style="border-color: var(--table-border); background: var(--surface-muted)"><b style="color: var(--text-main)">1. Install the launcher on your server.</b><br>The launcher joins the host to this workspace and supervises processes locally.</div>
-                <div class="rounded-xl border px-4 py-3" style="border-color: var(--table-border); background: var(--surface-muted)"><b style="color: var(--text-main)">2. Define the runtime contract.</b><br>Give Infraveil a start command, local port, gateway port, and optional health behavior. Your repository stays on your machine.</div>
-                <div class="rounded-xl border px-4 py-3" style="border-color: var(--table-border); background: var(--surface-muted)"><b style="color: var(--text-main)">3. Operate your application.</b><br>Inspect health, logs, and managed traffic, then use the supported runtime controls. Extend that workflow across your connected servers.</div>
-              </div>
-              <div class="mt-6 pt-4 flex flex-col sm:flex-row gap-3" style="border-top: 1px solid var(--table-border)">
-                <button type="button" onclick="accountOnboardingGo('launcher')" class="btn-primary flex-1 py-3 rounded-lg text-[11px] font-bold uppercase tracking-widest">Install Launcher</button>
-                <button type="button" onclick="accountOnboardingGo('deployments')" class="btn-secondary flex-1 py-3 rounded-lg text-[11px] font-bold uppercase tracking-widest">Open Workloads</button>
-                <button type="button" onclick="closeAccountOnboardingPrompt()" class="btn-secondary sm:flex-none px-5 py-3 rounded-lg text-[11px] font-bold uppercase tracking-widest">Later</button>
+          } catch {}
+          const beta = document.getElementById("iv-beta-notice");
+          if (beta?.open) {
+            beta.addEventListener("close", maybeShowAccountOnboardingPrompt, {once:true});
+            return;
+          }
+          const layers = document.querySelectorAll('dialog[open], [aria-modal="true"], #workspace-tour');
+          if ([...layers].some(layer => layer.getAttribute("aria-hidden") !== "true" && layer.getClientRects().length)) return;
+          const dialog = document.createElement("dialog");
+          dialog.id = "account-onboarding-prompt";
+          dialog.className = "modal-backdrop";
+          dialog.setAttribute("aria-labelledby","account-onboarding-title");
+          dialog.setAttribute("aria-describedby","account-onboarding-copy");
+          dialog.innerHTML = `
+            <div class="iv-modal-card ns-welcome" style="color:var(--text-main);background:var(--surface-muted);border-color:var(--table-border)">
+              <span class="ns-star" aria-hidden="true"></span>
+              <h2 id="account-onboarding-title">Welcome to North Star</h2>
+              <p id="account-onboarding-copy">North Star shows which apps need attention and what changed on their servers. Connect a Linux server to start seeing health reports, logs and recent activity here.</p>
+              <div class="ns-actions">
+                <button type="button" class="iv-button primary" data-setup autofocus>Connect a server</button>
+                <button type="button" class="iv-button" data-workloads>Open workloads</button>
+                <button type="button" class="iv-button" data-later>Later</button>
               </div>
             </div>`;
-          document.body.appendChild(t);
-          window.lucide && lucide.createIcons();
+          const mark = document.querySelector(".ns-product svg");
+          if (mark) dialog.querySelector(".ns-star").append(mark.cloneNode(true));
+          const company = document.querySelector("img.iv-brand-wordmark");
+          if (company) dialog.querySelector(".ns-welcome").append(company.cloneNode(true));
+          const controller = new AbortController();
+          function close(remember) {
+            controller.abort();
+            dialog.close();
+            dialog.remove();
+            if (remember) try { localStorage.setItem(ACCOUNT_ONBOARDING_KEY,"1"); } catch {}
+          }
+          function leave(view) {
+            close(true);
+            if (!view) return window.ivWorkspaceTour?.skipWelcome();
+            if (workspace.stale || !workspace.canView(view) || window.ivDashboardAccess?.paused) return;
+            if(view === "trust-receipts" && document.body.classList.contains("iv-signed") && window.ivNorthStar) return window.ivNorthStar.connectServer();
+            switchView(view);
+            const setup = document.getElementById("ns-server-setup");
+            if (view === "trust-receipts" && setup) setup.open = true;
+            requestAnimationFrame(() => {
+              if (getCurrentViewId() !== view || workspace.stale) return;
+              const target = view === "trust-receipts" ? setup?.querySelector("summary")
+                : document.querySelector(".ns-page-heading:not([hidden]) .ns-current");
+              if (!target) return;
+              if (view !== "trust-receipts") target.tabIndex = -1;
+              target.focus({preventScroll:true});
+              target.scrollIntoView({block:"nearest",behavior:"instant"});
+            });
+          }
+          const workloads = dialog.querySelector("[data-workloads]");
+          workloads.hidden = !workspace.canView("deployments");
+          workloads.onclick = () => leave("deployments");
+          dialog.querySelector("[data-setup]").onclick = () => leave("trust-receipts");
+          dialog.querySelector("[data-later]").onclick = () => leave();
+          dialog.oncancel = event => { event.preventDefault(); leave(); };
+          for (const name of ["infraveil:workspace-stale","infraveil:session-expired","infraveil:access-paused","pagehide"])
+            window.addEventListener(name, () => close(false), {signal:controller.signal});
+          document.body.append(dialog);
+          dialog.showModal();
         }
         document.addEventListener("DOMContentLoaded", () => {
           const initialView = fallback => window.ivDesk?.initialView?.(fallback) ?? fallback;
@@ -477,6 +605,7 @@
               offline: ["bg-red-500", "No current agent/server connection"],
             }[d],
             p = document.getElementById("user-status-dot");
+          window.ivNorthStar?.showConnection(d);
           if (p) {
             p.className =
               "absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 " +

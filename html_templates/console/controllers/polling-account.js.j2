@@ -31,6 +31,7 @@
           if (dashboardAccess.paused) return false;
           try {
             dashboardPollCounter += 1;
+            const scopeGeneration = window.__ivFleetScopeGeneration || 0;
             const requestedSections = new Set(
                 Array.isArray(options.sections) && options.sections.length
                   ? options.sections.map((section) => String(section || "").toLowerCase())
@@ -54,6 +55,10 @@
               d = "network" === l && wants("network"),
               u = "internal-network" === l && wants("internal-network"),
               p = "security" === l && wants("security", "security-events", "security-insights"),
+              // A newer revision can arrive after an older page's headers.
+              // It must obtain fresh rows before consuming that revision.
+              stream = (i || d || u) ? beginStreamRead(l, i ? API.consoleLogs : d ? API.network : API.internalNetwork,
+                !fullRefresh || options.reason==="revision" || options.force===true) : null,
               [infoPayload, t, n, o, r, s, a] = await Promise.all([
               infoRequested ? fetchAPI(API.info) : Promise.resolve(null),
               statusRequested ? fetchAPI(API.status, !0).then(status => {
@@ -62,22 +67,32 @@
                 }
                 return status;
               }) : Promise.resolve(null),
-              i ? fetchAPI(API.consoleLogs, !0) : Promise.resolve(null),
-              d ? fetchAPI(API.network, !0) : Promise.resolve(null),
-              u ? fetchAPI(API.internalNetwork, !0) : Promise.resolve(null),
+              i ? stream.promise : null,
+              d ? stream.promise : null,
+              u ? stream.promise : null,
               p ? fetchAPI("/client/api/security/events", !0) : Promise.resolve(null),
               c || !_opsState ? fetchOperationsSnapshot() : Promise.resolve(null),
             ]);
+            if (scopeGeneration !== (window.__ivFleetScopeGeneration || 0)) return false;
+            if (stream && !stream.current()) return false;
+            if (u && getCurrentViewId() === l && !Array.isArray(r?.logs)) controlReadState(false);
+            if ((i || d) && !Array.isArray((i ? n : o)?.logs)) setTelemetryReadState(l,true);
+            const activityFailed = p && getCurrentViewId() === l && !dashboardAccess.paused && !applySecurityEvents(s);
             const refreshFailed =
               (infoRequested && !infoPayload) ||
               (statusRequested && !t) ||
-              (i && !n) ||
-              (d && !o) ||
-              (u && !r) ||
-              (p && !s) ||
+              (i && !Array.isArray(n?.logs)) ||
+              (d && !Array.isArray(o?.logs)) ||
+              (u && !Array.isArray(r?.logs)) ||
+              activityFailed ||
               ((c || !_opsState) && !a);
-            if (refreshFailed || dashboardAccess.paused) return false;
+            if (refreshFailed || dashboardAccess.paused) {
+              if(!dashboardAccess.paused && (c || infoRequested) && typeof updateBillingUsage==="function")
+                updateBillingUsage({readFailed:true,observed:_opsState?.generated_at});
+              return false;
+            }
             fullRefresh && (dashboardLastFullRefreshAt = Date.now());
+            if (i || d) setTelemetryReadState(l,false);
             window.__latestInfoPayload = infoPayload || window.__latestInfoPayload || null;
             a && applyOperationsState(a, !1);
             l === "overview" &&
@@ -107,13 +122,6 @@
                 (shouldRenderHeavyView("internal-network")
                   ? renderInternalNetwork(r)
                   : (_internalNetworkLogs = sanitizeTraceLogList(r?.logs))),
-              s && (window.__latestSecurityEvents = Array.isArray(s?.events)
-                ? s.events
-                : Array.isArray(s?.logs)
-                  ? s.logs
-                  : Array.isArray(s)
-                    ? s
-                    : window.__latestSecurityEvents || []),
               t && !FLEET_SURFACES[l] && renderStatusSubView(l, t),
               renderOverviewMetrics(infoPayload || window.__latestInfoPayload, n, o, _opsState) );
             return true;
@@ -147,10 +155,146 @@
           dashboardRefreshPromise = tracked;
           return tracked;
         }
+        let accountReadGeneration = 0, accountReadAt = "";
+        function renderWorkspaceActivity(summary) {
+          const scope = document.getElementById("settings-telemetry-scope");
+          if (!scope) return;
+          const set = (key, value) => {
+            const field = document.getElementById("settings-" + key);
+            if (field) field.textContent = value;
+          };
+          const count = value => Number.isSafeInteger(value) && value >= 0;
+          const valid = summary && ["top_views", "top_actions", "top_friction"].every(key =>
+            Array.isArray(summary[key]) && summary[key].every(row => typeof row?.name === "string" && count(row.count))) &&
+            count(summary.feedback_count) && count(summary.refresh_count) &&
+            typeof summary.first_view === "string" && typeof summary.first_action === "string";
+          const names = new Map();
+          for (const page of window.ivWorkspacePresentation?.destinations?.() || []) {
+            if (page.settings && !page.primary) continue;
+            const label = page.view === "auth-settings" || page.label === "Inventory" ? page.detail : page.label;
+            names.set(page.view, label);
+          }
+          const describe = (key, action = false) => names.get(key) ||
+            (action ? humanizeTelemetryKey(key) : "Other workspace page");
+          const render = (field, rows, empty) => {
+            const list = document.getElementById("settings-" + field);
+            if (!list) return;
+            if (!valid || !rows.length) {
+              list.textContent = valid ? empty : "Unavailable";
+              return;
+            }
+            const totals = new Map();
+            for (const row of rows) {
+              const label = describe(row.name, field === "top-actions");
+              totals.set(label, (totals.get(label) || 0) + row.count);
+            }
+            list.replaceChildren(...[...totals].map(([name, count]) => {
+              const line = document.createElement("div");
+              line.className = "rounded-lg border px-3 py-2 flex items-center justify-between gap-3";
+              line.style.borderColor = "var(--table-border)";
+              const label = document.createElement("span");
+              label.textContent = name;
+              const value = document.createElement("span");
+              value.className = "font-mono-cli";
+              value.textContent = count.toLocaleString();
+              line.append(label, value);
+              return line;
+            }));
+          };
+          const area = APP_CONFIG.workspace_context?.synthetic ? "Sample workspace" : "Workspace";
+          scope.textContent = valid
+            ? area + " · Cumulative page visits and selected dashboard actions across all members and roles. " +
+              "The five most visited pages are listed below. Pages you can’t open are grouped as Other workspace page. " +
+              "Runtime commands have separate records. " +
+              "A repeat or exit can reflect ordinary navigation. Checked " + new Date().toLocaleString() + "."
+            : "Dashboard activity is unavailable. Refresh to try again.";
+          set("first-view", !valid ? "Unavailable" : summary.first_view ? describe(summary.first_view) : "No recorded page");
+          set("first-action", !valid ? "Unavailable" : summary.first_action ? describe(summary.first_action, true) : "No recorded action");
+          set("feedback-count", valid ? summary.feedback_count.toLocaleString() + " of up to 200" : "Unavailable");
+          set("refresh-count", !valid ? "Unavailable" : summary.refresh_count ? summary.refresh_count.toLocaleString() : "None recorded");
+          render("top-views", summary?.top_views, "No recorded page visits.");
+          render("top-actions", summary?.top_actions, "No recorded dashboard actions.");
+          render("top-friction", summary?.top_friction, "No repeats, exits or refreshes recorded.");
+        }
+        function accountReadFailed() {
+          const get=id=>document.getElementById(id);
+          const message=accountReadAt
+            ? "Account details could not be refreshed. Last received " + accountReadAt + "."
+            : "Account details are unavailable. Check your connection and try again.";
+          if(!accountReadAt){
+            const set=(id,value)=>{const node=get(id);if(node)node.textContent=value;};
+            for(const id of ["settings-org","settings-created"])if(get(id))get(id).value="Unavailable";
+            set("billing-plan-meta",APP_STATE.demo_mode?"Demo only · No charges":"Plan allowance unavailable");
+            set("billing-workspace-status",APP_STATE.demo_mode?
+              (APP_CONFIG.workspace_context?.synthetic?"Sample preview":"Connected evaluation"):"Status unavailable");
+            set("billing-workspace-meta",APP_STATE.demo_mode?"No paid subscription":"Account details unavailable");
+            if(!APP_STATE.demo_mode){
+              set("billing-expiry-date","Unavailable");
+              set("billing-expiry-meta","Expiry could not be checked");
+              set("billing-expiry-state","Unknown");
+            }
+            for(const resource of ["launcher","api"]){
+              set("billing-"+resource+"-capacity","Unavailable");
+              set("billing-"+resource+"-capacity-meta","Capacity could not be checked.");
+            }
+            set("settings-telemetry-scope","Workspace activity could not be retrieved.");
+            for(const id of ["first-view","first-action","feedback-count","refresh-count"])set("settings-"+id,"Unavailable");
+          }
+          for(const [id,section] of [["billing","billing-legacy-hero"],["capacity","billing-scale-panel"],
+            ["profile","settings-profile-panel"],["activity","settings-activity-panel"]]){
+            const panel=get(section);
+            if(!panel)continue;
+            let notice=get(id+"-account-error");
+            if(!notice){
+              notice=document.createElement("div");
+              notice.id=id+"-account-error";
+              notice.className="teams-notice account-read-error";
+              const copy=document.createElement("span");
+              copy.setAttribute("role","status");
+              const retry=document.createElement("button");
+              retry.type="button";retry.id=id+"-account-retry";retry.className="teams-button";
+              retry.textContent="Retry account details";
+              retry.addEventListener("click",fetchAccountInfo);
+              notice.append(copy,retry);
+              if(id==="billing")panel.after(notice);
+              else panel.prepend(notice);
+            }
+            notice.querySelector("span").textContent=message;
+            notice.querySelector("button").disabled=false;
+          }
+        }
         async function fetchAccountInfo() {
+          return refreshAccountProjection();
+        }
+        async function refreshAccountProjection(previewAccount) {
+          const generation=++accountReadGeneration;
+          const accessEpoch=window.ivDashboardAccess?.epoch;
+          const current=()=>generation===accountReadGeneration&&accessEpoch===window.ivDashboardAccess?.epoch&&
+            !window.ivWorkspace?.stale&&!window.ivWorkspace?.checkingAccess;
+          for(const button of document.querySelectorAll(".account-read-error button"))button.disabled=true;
           try {
-            const e = await fetchAPI("/client/api/account-info");
-            if (e) {
+            const e = previewAccount?.workspace_context?.synthetic===true && window.ivWorkspace?.context?.synthetic
+              ? previewAccount : await fetchAPI("/client/api/account-info");
+            if(!current())return;
+            if(!e||!e.workspace_context||e.workspace_context.workspace_id!==window.ivWorkspace?.id||
+              e.workspace_context.revision!==window.ivWorkspace?.revision||typeof e.workspace_locked!=="boolean"||
+              typeof e.payment_status!=="string"||!e.billing||typeof e.billing!=="object"||Array.isArray(e.billing)){
+              accountReadFailed();
+              return;
+            }
+            {
+              // A scoped account read can report a new denial. Only the gated
+              // status retry can lift one, even after a successful billing sync.
+              APP_STATE.payment_status = e.payment_status;
+              const denial = e.payment_required === true ? 402 : e.workspace_locked ? 423 : 0;
+              const access = window.ivDashboardAccess;
+              if (denial && !APP_STATE.demo_mode &&
+                  (!access?.paused || (access.status === 402 && denial === 423))) {
+                pauseDashboardForAccess(denial);
+              } else if (APP_STATE.workspace_locked || APP_STATE.payment_required) {
+                renderBillingLock();
+              }
+              const locked = APP_STATE.workspace_locked || APP_STATE.payment_required;
               const t = (e) => !!e && document.activeElement !== e,
                 n = (e) => {
                   if (null == e || "" === e) return "-";
@@ -189,14 +333,6 @@
                 b = document.getElementById("billing-workspace-meta"),
                 v = document.getElementById("billing-status-icon-wrap"),
                 x = document.getElementById("billing-status-icon"),
-                w = document.getElementById("billing-diag-professional-state"),
-                _ = document.getElementById("billing-diag-professional-meta"),
-                T = document.getElementById("billing-diag-launcher-state"),
-                k = document.getElementById("billing-diag-launcher-meta"),
-                E = document.getElementById("billing-diag-api-state"),
-                S = document.getElementById("billing-diag-api-meta"),
-                I = document.getElementById("billing-diag-portal-state"),
-                A = document.getElementById("billing-diag-portal-meta"),
                 P = document.getElementById("user-menu-support-badge"),
                 C = document.getElementById("user-profile-name"),
                 $ = document.getElementById("popover-name"),
@@ -217,130 +353,40 @@
                 const t = o(e.expiry_time);
                 i.innerText = t || "No expiry date on file";
               }
-              (l &&
-                (e.workspace_locked
-                  ? ((l.innerText = "Locked"), (l.style.color = "#f87171"))
-                  : ["paid", "trialing", "canceled"].includes(
-                        String(e.payment_status || "").toLowerCase(),
-                      )
-                    ? ((l.innerText = "Active"), (l.style.color = "#34d399"))
-                    : "past_due" ===
-                        String(e.payment_status || "").toLowerCase()
-                      ? ((l.innerText = "Past Due"),
-                        (l.style.color = "#f59e0b"))
-                      : ((l.innerText = "Pending"),
-                        (l.style.color = "#fbbf24"))),
-                (APP_STATE.billing = e.billing || {}));
-              const D = Number(APP_STATE.billing.launcher_host_count || 0),
-                M = Number(APP_STATE.billing.included_launcher_hosts || 2),
-                launcherCapacityLimit = Number(APP_STATE.billing.launcher_capacity_limit || M),
-                j =
-                  (Number(APP_STATE.billing.billable_launcher_addons || 0),
-                  Number(APP_STATE.billing.api_count || 0)),
-                R = Number(APP_STATE.billing.included_startup_apis || 5),
-                apiCapacityLimit = Number(APP_STATE.billing.api_capacity_limit || R),
-                H =
-                  (Number(APP_STATE.billing.billable_api_addons || 0),
-                  !!APP_STATE.billing.api_addon_catalog_enabled),
-                F =
-                  (APP_STATE.billing.api_addon_recurring,
-                  APP_STATE.billing.catalog || {}),
-                q = F.professional || {},
-                J = F.launcher || {},
-                U = F.api || {},
-                W = !!APP_STATE.billing.manage_billing_available;
-              if ((p && (p.innerText = `${D} / ${launcherCapacityLimit} capacity`), m)) {
-                const e = Number(APP_STATE.billing.recurring_launcher_slots || 0),
-                  t = Number(APP_STATE.billing.purchased_launcher_slots || 0),
-                  n = e + t;
-                m.innerText =
-                  n > 0
-                    ? `${n} additional launcher slot${1 === n ? "" : "s"} active. Recurring add-ons remain available while billing is active.`
-                    : "Additional launcher slots are recurring $19/month add-ons.";
+              APP_STATE.billing = e.billing;
+              const capacity=(field,note,count,limit,resource,extras)=>{
+                const reported=Number.isSafeInteger(count)&&count>=0&&Number.isSafeInteger(limit)&&limit>=0;
+                if(field)field.textContent=reported?count+' of '+limit:'Limit unavailable';
+                if(note)note.textContent=APP_STATE.demo_mode?'Demo '+resource+' limit · No charges':
+                  Number.isSafeInteger(extras)&&extras>0?extras+' additional '+resource+(extras===1?'':'s'):'Workspace '+resource+' allowance';
+              };
+              const billing=APP_STATE.billing;
+              capacity(p,m,billing.launcher_host_count,billing.launcher_capacity_limit,'server',billing.billable_launcher_addons);
+              capacity(g,h,billing.api_count,billing.api_capacity_limit,'workload',billing.billable_api_addons);
+              const status = e.payment_status.toLowerCase();
+              const active = ["paid", "trialing"].includes(status);
+              const checked = active || status === "canceled";
+              if (!locked && l) {
+                l.textContent = checked ? "Active" : status === "past_due" ? "Past Due" : "Pending";
+                l.style.color = checked ? "#34d399" : status === "past_due" ? "#f59e0b" : "#fbbf24";
               }
-              if ((g && (g.innerText = `${j} / ${apiCapacityLimit} capacity`), h)) {
-                const e = Number(APP_STATE.billing.recurring_api_slots || 0),
-                  t = Number(APP_STATE.billing.purchased_api_slots || 0),
-                  n = e + t;
-                h.innerText = H
-                  ? n > 0
-                    ? `${n} additional API slot${1 === n ? "" : "s"} active. Recurring add-ons remain available while billing is active.`
-                    : "Additional API slots are recurring $9/month add-ons."
-                  : "The current Stripe catalog cannot see the API slot product yet.";
-              }
-              if (
-                (w && (w.innerText = q.connected ? "Connected" : "Missing"),
-                _ &&
-                  (_.innerText = q.connected
-                    ? "Recurring catalog price visible to this workspace."
-                    : "The current Stripe keys cannot see the Professional price."),
-                T &&
-                  (T.innerText = J.connected
-                    ? J.self_serve
-                      ? "Self-Serve Ready"
-                      : "Connected"
-                    : "Missing"),
-                k &&
-                  (k.innerText = J.connected
-                    ? J.self_serve
-                      ? "Launcher growth bills automatically against a recurring Stripe item."
-                      : "Launcher catalog is visible but not configured as a recurring self-serve item."
-                    : "The current Stripe keys cannot see the launcher add-on price."),
-                E &&
-                  (E.innerText = U.connected
-                    ? U.self_serve && "recurring" === U.mode
-                      ? "Self-Serve Ready"
-                      : "Connected"
-                    : "Missing"),
-                S &&
-                  (S.innerText = U.connected
-                    ? "recurring" === U.mode
-                      ? "API growth can be billed automatically against a recurring Stripe item."
-                      : "API product is visible, but the active catalog price is not recurring. The workspace tracks capacity clearly, but recurring self-serve billing is not fully automated yet."
-                    : "The current Stripe keys cannot see the API add-on price."),
-                I && (I.innerText = W ? "Available" : "Not Ready Yet"),
-                A &&
-                  (A.innerText = W
-                    ? "Customers can update payment methods and cancel at period end."
-                    : "The billing portal becomes available after the workspace has a Stripe customer record."),
-                c &&
-                  (c.innerText = APP_STATE.demo_mode ? (APP_CONFIG.workspace_context?.synthetic ? "Simulated workspace" : "Connected evaluation") :
-                    ["paid", "trialing"].includes(
-                      String(e.payment_status || "").toLowerCase(),
-                    ) && !e.workspace_locked
-                      ? "Workspace is active and ready"
-                      : "canceled" !==
-                            String(e.payment_status || "").toLowerCase() ||
-                          e.workspace_locked
-                        ? "past_due" ===
-                          String(e.payment_status || "").toLowerCase()
-                          ? "Payment needs attention"
-                          : e.workspace_locked
-                            ? "Workspace is locked until billing is active"
-                            : "Activate the workspace when you are ready"
-                        : "Subscription ends at period close"),
-                d &&
-                  (d.innerText = APP_STATE.demo_mode ? "This evaluation has no paid subscription. Runtime health is reported in the fleet workspace." :
-                    ["paid", "trialing"].includes(
-                      String(e.payment_status || "").toLowerCase(),
-                    ) && !e.workspace_locked
-                      ? "Billing is active. Usage is shown for visibility only, and the workspace is currently live."
-                      : "canceled" !==
-                            String(e.payment_status || "").toLowerCase() ||
-                          e.workspace_locked
-                        ? "past_due" ===
-                          String(e.payment_status || "").toLowerCase()
-                          ? "Your workspace is still within its billing grace window. Update payment details to avoid interruption."
-                          : "Usage is shown for visibility only. Infraveil is not limiting requests, nodes, logs, or security events from this panel."
-                        : `Cancellation is scheduled. Access remains active until ${formatBillingDate(APP_STATE.billing.current_period_end) || "the end of the current billing period"}.`),
-                u)
-              ) {
+              if (!locked && c) c.textContent = APP_STATE.demo_mode
+                ? (APP_CONFIG.workspace_context?.synthetic ? "Simulated workspace" : "Connected evaluation")
+                : active ? "Workspace is active and ready"
+                : status === "canceled" ? "Subscription ends at period close"
+                : status === "past_due" ? "Payment needs attention"
+                : "Activate the workspace when you are ready";
+              if (!locked && d) d.textContent = APP_STATE.demo_mode
+                ? "This evaluation has no paid subscription. Runtime health is reported in the fleet workspace."
+                : active ? "Billing is active. Usage is shown for visibility only, and the workspace is currently live."
+                : status === "canceled" ? `Cancellation is scheduled. Access remains active until ${formatBillingDate(billing.current_period_end) || "the end of the current billing period"}.`
+                : status === "past_due" ? "Your workspace is still within its billing grace window. Update payment details to avoid interruption."
+                : "Usage is shown for visibility only. Infraveil is not limiting requests, nodes, logs, or security events from this panel.";
+              if (u) {
                 u.classList.remove("hidden");
                 const t = document.getElementById("billing-primary-action"),
                   n = document.getElementById("billing-secondary-action"),
-                  o = ["paid", "trialing", "past_due", "canceled"].includes(
-                    String(e.payment_status || "").toLowerCase(),
-                  );
+                  o = ["paid", "trialing", "past_due", "canceled"].includes(status);
                 (t &&
                   ((t.textContent = o ? "Manage Billing" : "Buy Professional"),
                   (t.onclick = o ? openBillingPortal : startBillingCheckout)),
@@ -359,112 +405,38 @@
                     (extra > 0 ? ' · ' + extra + ' additional' : '')
                   : APP_STATE.demo_mode ? 'Sample plan · No charges' : 'Plan allowance unavailable';
               }
-              if (
-                (f &&
-                  (f.innerText =
-                    ["paid", "trialing"].includes(
-                      String(e.payment_status || "").toLowerCase(),
-                    ) && !e.workspace_locked
-                      ? (APP_STATE.demo_mode ? "Evaluation workspace" : "Workspace active")
-                      : "canceled" !==
-                            String(e.payment_status || "").toLowerCase() ||
-                          e.workspace_locked
-                        ? "past_due" ===
-                          String(e.payment_status || "").toLowerCase()
-                          ? "Payment Attention Needed"
-                          : e.workspace_locked
-                            ? "Workspace Locked"
-                            : "Awaiting Billing"
-                        : "Canceling At Period End"),
-                b &&
-                  (b.innerText =
-                    ["paid", "trialing"].includes(
-                      String(e.payment_status || "").toLowerCase(),
-                    ) && !e.workspace_locked
-                      ? (APP_STATE.demo_mode ? "Demonstration workspace" : "Subscription access is active")
-                      : "canceled" !==
-                            String(e.payment_status || "").toLowerCase() ||
-                          e.workspace_locked
-                        ? "past_due" ===
-                          String(e.payment_status || "").toLowerCase()
-                          ? "Update payment details to keep launcher and agent control uninterrupted"
-                          : e.workspace_locked
-                            ? "Activate billing to unlock high-trust actions"
-                            : "Workspace has not been activated yet"
-                        : "You can still manage billing and keep service through the current term"),
-                v &&
-                  (v.className =
-                    ["paid", "trialing"].includes(
-                      String(e.payment_status || "").toLowerCase(),
-                    ) && !e.workspace_locked
-                      ? "p-2 rounded bg-emerald-500/10 border border-emerald-500/20"
-                      : "past_due" ===
-                          String(e.payment_status || "").toLowerCase()
-                        ? "p-2 rounded bg-amber-500/10 border border-amber-500/20"
-                        : e.workspace_locked
-                          ? "p-2 rounded bg-red-500/10 border border-red-500/20"
-                          : "p-2 rounded bg-amber-500/10 border border-amber-500/20"),
-                x)
-              ) {
-                const t = String(e.payment_status || "").toLowerCase();
-                (x.setAttribute(
-                  "data-lucide",
-                  ["paid", "trialing", "canceled"].includes(t) &&
-                    !e.workspace_locked
-                    ? "badge-check"
-                    : "past_due" === t
-                      ? "circle-alert"
-                      : e.workspace_locked
-                        ? "lock"
-                        : "credit-card",
-                ),
-                  (x.className =
-                    ["paid", "trialing", "canceled"].includes(t) &&
-                    !e.workspace_locked
-                      ? "w-6 h-6 text-emerald-500"
-                      : "past_due" === t
-                        ? "w-6 h-6 text-amber-400"
-                        : e.workspace_locked
-                          ? "w-6 h-6 text-red-500"
-                          : "w-6 h-6 text-amber-400"));
+              if (!locked && f) f.textContent = active ? "Workspace active"
+                : status === "canceled" ? "Canceling At Period End"
+                : status === "past_due" ? "Payment Attention Needed"
+                : "Awaiting Billing";
+              if (!locked && b) b.textContent = active ? "Subscription access is active"
+                : status === "canceled" ? "You can still manage billing and keep service through the current term"
+                : status === "past_due" ? "Update payment details to keep launcher and agent control uninterrupted"
+                : "Workspace has not been activated yet";
+              if (!locked && v) {
+                v.className = active ? "p-2 rounded bg-emerald-500/10 border border-emerald-500/20"
+                  : "p-2 rounded bg-amber-500/10 border border-amber-500/20";
+                v.hidden = false;
               }
-              const ee = document.getElementById("settings-first-view"),
-                te = document.getElementById("settings-first-action"),
-                ne = document.getElementById("settings-feedback-count"),
-                oe = document.getElementById("settings-refresh-count");
-              (ee && (ee.innerText = humanizeTelemetryKey(V.first_view || "-")),
-                te &&
-                  (te.innerText = humanizeTelemetryKey(V.first_action || "-")),
-                ne && (ne.innerText = String(V.feedback_count || 0)),
-                oe && (oe.innerText = String(V.refresh_count || 0)),
-                renderTelemetryList(
-                  "settings-top-views",
-                  V.top_views || [],
-                  "No page telemetry yet.",
-                ),
-                renderTelemetryList(
-                  "settings-top-actions",
-                  V.top_actions || [],
-                  "No action telemetry yet.",
-                ),
-                renderTelemetryList(
-                  "settings-top-friction",
-                  V.top_friction || [],
-                  "No reported issues yet.",
-                ));
+              if (!locked && x) {
+                x.setAttribute("data-lucide", checked ? "badge-check"
+                  : status === "past_due" ? "circle-alert" : "credit-card");
+                x.setAttribute("class", checked ? "w-6 h-6 text-emerald-500" : "w-6 h-6 text-amber-400");
+              }
+              if(APP_STATE.demo_mode){
+                window.ivWorkspace?.refreshDeadline?.();
+                if(y)y.textContent='Demo only · No charges';
+                if(f)f.textContent=APP_CONFIG.workspace_context?.synthetic?'Sample preview':'Connected evaluation';
+                if(b)b.textContent='No paid subscription';
+                if(l)l.style.color='var(--text-main)';
+              }
+              renderWorkspaceActivity(V);
               const re = document.getElementById("expiry-warning-banner"),
                 se = document.getElementById("expiry-warning-text");
               (e.expiry_warning && e.expiry_warning.is_unpaid
                 ? (re && re.classList.remove("hidden"),
                   se && (se.innerText = e.expiry_warning.message))
                 : re && re.classList.add("hidden"),
-                (APP_STATE.workspace_locked = !!e.workspace_locked),
-                (APP_STATE.payment_required =
-                  APP_STATE.workspace_locked ||
-                  (!["paid", "trialing", "past_due", "canceled"].includes(
-                    String(e.payment_status || "").toLowerCase(),
-                  ) &&
-                    !APP_STATE.demo_mode)),
                 applyWorkspaceState(),
                 supportController.updateUnreadCount(e.support_unread_count, P));
               const ae = document.getElementById("support-contact-email");
@@ -475,8 +447,11 @@
                 : ie && ie.classList.remove("hidden"),
                 window.lucide && lucide.createIcons());
               if (typeof refreshBillingOffer === "function") void refreshBillingOffer();
+              accountReadAt=new Date().toLocaleString();
+              for(const notice of document.querySelectorAll(".account-read-error"))notice.remove();
             }
           } catch (e) {
+            if(current())accountReadFailed();
             console.error("Failed to fetch account info:", e);
           }
         }
