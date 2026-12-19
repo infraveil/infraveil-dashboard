@@ -9,8 +9,8 @@ function dismissDashboardLoader() {
 }
 function startDemoTour() { window.ivWorkspaceTour.open(); }
 
-// Full-window guide. Demo decisions are tab-local. Real setup and signing
-// always take place outside the guide using the existing product controls.
+// The full-screen tour hands focus to the real controls during connected setup.
+// Sample decisions remain tab-local. The guide never issues a command.
 ;(() => {
   'use strict'
   if (!window.APP_CONFIG?.demo_mode || !document.body?.classList?.contains('iv-signed')) return
@@ -42,7 +42,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     return el
   }
   let dialog, layer, ring, card, active, invoker, bound, currentTarget, resize, moveFrame
-  let host, service, decision, step=-1, leaveView, steps=[], revision=0
+  let guidedServer="", host, service, decision, step=-1, leaveView, steps=[], revision=0
   let pending, delayTimer, priorDisclosure
   const guideKey=()=>['infraveil','northstar','tour','v1',bound.id,bound.context.role].join('.')
   const sample=()=>bound?.context.synthetic===true
@@ -143,26 +143,257 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     }
     host=service=decision=bound=null;step=-1
   }
-  function jumpToPage(selector){
-    const el=find(selector);exit({restore:false})
-    if(visible(el)){
-      if(!el.matches('button,input,select,summary,a,textarea'))el.tabIndex=-1
-      el.focus({preventScroll:true});el.scrollIntoView({block:'center',behavior:'instant'})
+  // The modal is intentionally inert outside its spotlight. While the operator
+  // uses the real controls, keep the same step in the shell above the scroller.
+  // Only the existing controllers may submit, approve or verify anything.
+  let companion=null
+  function follow(at,serverId='',restore=false){
+    const ws=window.ivWorkspace,rev=ws?.revision,page=by('dashboard-page-scroll')
+    const owns=()=>window.ivWorkspace===ws&&ws.revision===rev&&!ws.stale&&!ws.checkingAccess&&
+      !window.ivDashboardAccess?.paused&&!window.APP_STATE?.workspace_locked&&!window.APP_STATE?.payment_required
+    if(!page||!ws||ws.context.synthetic||!owns()||!ws.allowed('release.manage'))return
+    const indexOf=id=>steps.findIndex(item=>item.id===id)
+    if(indexOf(at)<0||at==='server'&&!ws.allowed('fleet.manage'))return
+    companion?.stop(false)
+    if(!['server','setup','review','verify','focus'].includes(at))return
+    const key=['infraveil','northstar','tour','v1',ws.id,ws.context.role].join('.')
+    const save=running=>{
+      try{sessionStorage.setItem(key,JSON.stringify({seen:true,at,following:running,revision:rev,serverId}))}catch{}
     }
+    const control=new AbortController(),{signal}=control
+    const dock=create('aside','journey-follow')
+    dock.id='north-star-follow'
+    dock.setAttribute('aria-label','North Star guided tour')
+    const line=create('div','journey-follow-line'),text=create('div','journey-follow-copy')
+    const title=create('strong',''),hint=create('span',''),buttons=create('div','journey-follow-buttons')
+    hint.setAttribute('role','status')
+    const next=action('',()=>{if(live()){relight();perform?.()}},'primary')
+    const tour=action('Steps',()=>{if(live())resume(at)},'quiet')
+    tour.setAttribute('aria-label','Return to the guided tour')
+    const skip=action('Skip',()=>stop(true,true),'quiet')
+    skip.setAttribute('aria-label','Skip tour')
+    next.dataset.followAction=''
+    skip.dataset.followExit=''
+    text.append(title,hint);buttons.append(next,tour,skip);line.append(mark(),text,buttons)
+    dock.append(line);page.before(dock)
+    let frame=0,highlight=null,perform=null,cancel=null,evidence=null,checking=false,checkId=0,verified='',error=''
+    const watch=new MutationObserver(scheduleUpdate)
+    const live=()=>!signal.aborted&&owns()
+    const label=(el,value)=>{if(el.textContent!==value)el.textContent=value}
+    // Clip the blur to the page, leaving both the tour bar and the live form
+    // interactive. Exposing another view, menu or keyboard target takes priority.
+    const shade=create('div','journey-follow-veil')
+    shade.setAttribute('aria-hidden','true');shade.hidden=true;page.after(shade)
+    let region=null,relaxed=false,paint=0
+    const observer=new ResizeObserver(reposition)
+    function reposition(){
+      if(!paint&&!signal.aborted)paint=requestAnimationFrame(positionSpotlight)
+    }
+    function positionSpotlight(){
+      paint=0
+      if(relaxed||!region||!visible(region)||document.querySelector('dialog[open]')){
+        shade.hidden=true;return
+      }
+      const viewport=page.getBoundingClientRect(),rect=region.getBoundingClientRect()
+      const w=viewport.width,h=viewport.height
+      const x=Math.max(0,rect.left-viewport.left-8),y=Math.max(0,rect.top-viewport.top-8)
+      const r=Math.min(w,rect.right-viewport.left+8),b=Math.min(h,rect.bottom-viewport.top+8)
+      if(b-y<24||r-x<24){shade.hidden=true;return}
+      Object.assign(shade.style,{left:viewport.left+'px',top:viewport.top+'px',width:w+'px',height:h+'px'})
+      for(const [key,value]of Object.entries({x,y,r,b}))shade.style.setProperty('--jg-'+key,value+'px')
+      shade.hidden=false
+    }
+    function soften(){
+      relaxed=true;shade.hidden=true
+    }
+    function relight(){
+      relaxed=false;reposition()
+    }
+    shade.addEventListener('click',soften,{signal})
+    window.addEventListener('scroll',reposition,{capture:true,passive:true,signal})
+    window.visualViewport?.addEventListener('resize',reposition,{signal})
+    document.addEventListener('focusin',event=>{
+      if(region?.contains(event.target))relight()
+      else if(page.contains(event.target)&&event.target!==page&&!shade.hidden)soften()
+    },{signal})
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&!shade.hidden&&!event.defaultPrevented&&!find('dialog[open]'))soften()
+    },{signal})
+    function point(el){
+      if(highlight!==el){
+        highlight?.removeAttribute('data-guide-target')
+        highlight=el
+        highlight?.setAttribute('data-guide-target','')
+      }
+      const nextRegion=el?.closest('#ns-register,#ns-server-created,.ns-review-list')||
+        (el?.closest('#ns-server-setup')?.querySelector('.ns-setup-body'))||el
+      if(region!==nextRegion){
+        region=nextRegion;observer.disconnect();relaxed=false
+        if(region){observer.observe(region);observer.observe(page)}
+      }
+      if(!region)shade.hidden=true
+      reposition()
+    }
+    function stop(dismiss=false,focus=false){
+      if(signal.aborted)return
+      if(dismiss)save(false)
+      control.abort();cancelAnimationFrame(frame);cancelAnimationFrame(paint);watch.disconnect();cancel?.();point(null);shade.remove()
+      dock.remove();companion=null
+      if(focus)page.focus({preventScroll:true})
+    }
+    function resume(id){
+      if(!live()||indexOf(id)<0)return
+      stop()
+      open(false,id,serverId)
+    }
+    function showControl(el){
+      if(!visible(el))return
+      if(!el.matches('button, input, select, summary, a, textarea, [tabindex]'))el.tabIndex=-1
+      relight();el.focus({preventScroll:true});el.scrollIntoView({block:'center',behavior:'instant'})
+    }
+    function centerForm(selector){
+      requestAnimationFrame(()=>{
+        if(!live())return
+        const el=find(selector)
+        if(visible(el))el.scrollIntoView({block:'center',behavior:'instant'})
+        reposition()
+      })
+    }
+    function jump(){
+      if(!live())return
+      const ns=window.ivNorthStar
+      if(at==='server'){ns.beginServerRegistration();centerForm('#ns-register')}
+      if(at==='setup')ns.connectServer(serverId)
+      if(at==='review')ns.openOperations('review')
+      if(at==='verify'){
+        if(serverId&&window.getFleetScope?.()?.id!==serverId)ns.connectServer(serverId)
+        else ns.guideNavigate('deployments')
+      }
+      if(at==='focus')by('choose-workload')?.click()
+      scheduleUpdate()
+    }
+    function scheduleUpdate(){
+      if(!frame&&!signal.aborted)frame=requestAnimationFrame(render)
+    }
+    function display(copy,caption,fn,el=null){
+      label(hint,copy);label(next,caption)
+      perform=fn;next.disabled=!fn
+      point(visible(el)?el:null)
+    }
+    function observe(data){
+      if(!live())return
+      const match=data?.host&&(!serverId||serverId===data.host.id)
+      if(!match||!data?.app?.subject||data.app.subject!==evidence?.app?.subject)verified=''
+      evidence=match?data:null
+      error=data?.error?'Couldn’t read the current report. Check again.':data?.fault||''
+      if(!data){++checkId;checking=false}
+      scheduleUpdate()
+    }
+    function subscribe(){
+      cancel?.();evidence=null;verified=error='';checking=false;++checkId
+      cancel=(at==='setup'||at==='verify')?window.ivEvaluation?.watch(observe,true):null
+    }
+    async function checkGateway(){
+      const subject=evidence?.app?.subject
+      if(!subject||checking||!live())return
+      const request=++checkId
+      checking=true;render()
+      try{
+        const result=await window.ivEvaluation.check(subject)
+        if(!live()||request!==checkId)return
+        if(result?.host&&result.app?.subject===subject&&result.route&&
+          (!serverId||result.host.id===serverId)&&evidence?.app?.subject===subject){
+          verified=subject
+        }else error='No matching gateway request yet. Check again after the next report.'
+      }catch{if(live()&&request===checkId)error='Verification failed. Check again.'}
+      finally{if(live()&&request===checkId){checking=false;render()}}
+    }
+    function render(){
+      cancelAnimationFrame(frame);frame=0
+      if(!live()){stop();return}
+      const index=indexOf(at)
+      label(title,steps[index].label+' · '+(index+1)+' of '+steps.length)
+      dock.dataset.stage=at
+      if(at==='server'){
+        const field=by('launcher-host-name'),submit=by('ns-register')?.querySelector('button[onclick]')
+        if(!visible(field))return display('Return to the registration form to name your server.','Show form',jump)
+        if(submit?.disabled)return display('Waiting for registration to be confirmed.','Registering…',null,submit)
+        if(field.value.trim())return display('Select Register server to save this name.','Show button',()=>showControl(submit),submit)
+        return display('Enter a server name, then select Register server.','Show field',()=>showControl(field),field)
+      }
+      if(at==='setup'){
+        const pick=by('setup-target-server'),copy=by('trust-console-copy'),generate=by('trust-console-download')
+        const connect=by('ns-server-created')?.querySelector('button')
+        if(evidence?.host&&(!serverId||serverId===evidence.host.id))
+          return display('Launcher report received. Review the release for this server.','See releases',()=>resume('release'))
+        if(!visible(pick))return display(serverId?'Connect the registered server’s launcher.':'Choose a server and install its launcher.',
+          'Show setup',jump,connect)
+        if(pick.disabled||!pick.value||serverId&&pick.value!==serverId)
+          return display('Choose the server you want to connect.','Show server',()=>showControl(pick),pick)
+        if(copy&&!copy.matches(':disabled'))
+          return display('Run the command on that server. Waiting for its launcher report.','Check now',()=>window.ivEvaluation?.render(),copy)
+        return display(error||'Get the setup command for this server.','Find command',()=>showControl(generate),generate)
+      }
+      if(at==='review'){
+        if(!visible(by('ns-review-pending')))return display('Match the package to its server before approving it.','Show review',jump)
+        return display('Review and sign in your Trust Console. Check the running app separately.','Check health',()=>resume('verify'),by('ra-approve-all-title'))
+      }
+      if(at==='verify'){
+        if(checking)return display('Checking the same server, release and request.','Checking…',null)
+        if(verified&&verified===evidence?.app?.subject)
+          return display('The starter gateway returned a successful response.','Next',()=>resume('focus'))
+        if(!evidence?.host)return display(error||'Waiting for the selected launcher to report.','Show server',()=>resume('setup'))
+        if(!evidence.app?.subject)return display(error||'Waiting for a healthy starter on this server.','Check now',()=>window.ivEvaluation?.render())
+        return display(error||'Send a request to /api/status through the starter gateway.','Check request',checkGateway)
+      }
+      if(at==='focus'){
+        if(window.getFleetScope?.()?.kind==='agent')return display('Workload selected. Its logs and traffic follow your selection.','Finish tour',()=>{at=null;stop(true,true)})
+        return display('Select a workload to follow it across pages.','Choose workload',jump,by('choose-workload'))
+      }
+    }
+    function registered(id){
+      if(!live()||at!=='server'||!ws.allowed('fleet.manage')||!id||indexOf('setup')<0)return
+      serverId=id;at='setup';save(true);subscribe();render();centerForm('#ns-server-created')
+    }
+    companion={registered,stop}
+    const end=event=>stop(event.type!=='pagehide')
+    for(const event of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired','infraveil:demo-deadline','infraveil:preview-role-changing','pagehide'])
+      window.addEventListener(event,end,{signal})
+    for(const event of ['resize','iv:fleet-scope-change'])window.addEventListener(event,scheduleUpdate,{signal})
+    for(const event of ['click','input','toggle'])document.addEventListener(event,scheduleUpdate,{capture:true,signal})
+    document.addEventListener('change',event=>{
+      if(at==='setup'&&event.target.id==='setup-target-server'){
+        serverId=event.target.value;save(true);subscribe()
+      }
+      scheduleUpdate()
+    },{signal})
+    for(const el of document.querySelectorAll('.view-section,#ns-register,#ns-register button,#ns-server-setup,#trust-console-copy,#setup-target-server,[data-server-operation-panel]'))
+      watch.observe(el,{attributes:true,attributeFilter:['class','hidden','open','disabled']})
+    save(true);subscribe()
+    if(!restore)jump()
+    render();scheduleUpdate()
   }
   function abandon(){exit({reset:true,restore:false})}
-  function open(auto=false){
-    if(dialog?.open)return
+  function open(auto=false,at='',serverId=''){
+    if(dialog?.open||auto&&companion)return
+    companion?.stop(false)
     bound=window.ivWorkspace
     if(!allowed()||!window.ivNorthStar)return
     const state=readState()
-    if(auto&&state?.seen)return
+    guidedServer=sample()?'':serverId||(state?.revision===bound.revision&&typeof state.serverId==='string'?state.serverId:'')
+    if(auto&&state?.seen){
+      if(!sample()&&state.following&&state.revision===bound.revision){
+        steps=itinerary()
+        follow(state.at,typeof state.serverId==='string'?state.serverId:'',true)
+      }
+      return
+    }
     if(auto&&!sample()){
       try{if(sessionStorage.getItem('infraveil.preview.welcome.'+bound.id))return}catch{}
     }
     const other=find('dialog[open]')
     if(other){
-      other.addEventListener('close',()=>{if(!dialog?.open)open(auto)},{once:true})
+      other.addEventListener('close',()=>{if(!dialog?.open)open(auto,at,serverId)},{once:true})
       return
     }
     invoker=document.activeElement
@@ -187,7 +418,9 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     for(const name of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired','infraveil:demo-deadline','infraveil:preview-role-changing','pagehide'])
       window.addEventListener(name,abandon,{signal:active.signal})
     dialog.showModal()
-    intro(state)
+    const selected=steps.findIndex(item=>item.id===at)
+    if(selected>=0)show(selected)
+    else intro(state)
   }
   function title(text,copy){
     const h=create('h2','journey-title',text);h.id='journey-title';h.tabIndex=-1
@@ -214,7 +447,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     const controls=create('div','journey-welcome-actions')
     const resume=steps.findIndex(s=>s.id===state?.at)
     // A restored tour always re-reads its context and never reuses a decision.
-    const enter=action(resume>0?'Resume tour':'Take the tour',()=>show(resume>0?resume:0),'primary')
+    const enter=action(resume>=0?'Resume tour':'Take the tour',()=>show(resume>=0?resume:0),'primary')
     enter.dataset.guideStart='';enter.append(arrow())
     const skip=action('Explore on my own',()=>exit({finished:true}),'secondary')
     skip.dataset.guideExit=''
@@ -250,6 +483,10 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
   }
   const label=x=>x?.name||x?.agent_id||x?.host_id||'Unavailable'
   function targetFor(data){
+    if(!sample()&&guidedServer){
+      host=data.hosts.find(x=>x.host_id===guidedServer)
+      if(!host){service=decision=null;return null}
+    }
     const retained=host&&data.hosts.find(x=>x.host_id===host.host_id)
     if(retained)host=retained
     else{
@@ -278,7 +515,8 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     dialog.dataset.stage=id
   }
   function navigate(page){
-    if(page==='review'||page==='setup')window.ivNorthStar.openOperations(page)
+    if(page==='setup'&&guidedServer)window.ivNorthStar.connectServer(guidedServer)
+    else if(page==='review'||page==='setup')window.ivNorthStar.openOperations(page)
     else if(can(page))window.ivNorthStar.guideNavigate(page)
   }
   const fingerprint=data=>[bound.id,bound.revision,host?.host_id,data?.agent_id,data?.payload_hash].join('|')
@@ -307,7 +545,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     const state=steps[index]
     const version=++revision;pending?.abort();clearPosition()
     pending=new AbortController();const signal=pending.signal
-    step=index;writeState({seen:true,at:state.id})
+    step=index;writeState({seen:true,at:state.id,serverId:guidedServer,revision:bound.revision})
     card.replaceChildren();card.scrollTop=0;dialog.dataset.frame='center'
     stepTools(index)
     const heading=title(state.title,state.copy)
@@ -403,27 +641,32 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         }
       }
       if(!sample()&&['server','setup','review'].includes(state.id)){
-        const selector={server:'#ns-new-server',setup:'#setup-target-server',review:'#ra-approve-all-title'}[state.id]
         const use=action({server:'Register a server',setup:'Use setup controls',review:'Inspect pending releases'}[state.id],()=>{
           if(!current(version)||!canManage())return
-          if(state.id==='server'){
-            if(!bound.allowed('fleet.manage'))return
-            window.ivNorthStar.beginServerRegistration()
-            exit({restore:false})
-          }else jumpToPage(selector)
+          if(state.id==='server'&&!bound.allowed('fleet.manage'))return
+          const scope=window.getFleetScope?.()
+          const id=state.id==='server'?'':guidedServer||(scope?.kind==='launcher'?scope.id:'')
+          exit({restore:false})
+          follow(state.id,id)
         },'secondary')
         if(state.id!=='server'||bound.allowed('fleet.manage'))content.append(use)
-        note.textContent='Live evaluation · This leaves the guide. You can resume from the workspace menu.'
+        note.textContent='The guide stays with you while you use the controls.'
       }
       if(state.id==='verify' && !sample() && canManage()){
         const check=action('Verify the starter connection',()=>{
+          const scope=window.getFleetScope?.()
           exit({restore:false})
-          window.ivWorkspaceTour.start('connect')
+          follow('verify',guidedServer||(scope?.kind==='launcher'?scope.id:''))
         },'secondary')
         content.append(check)
       }
       if(state.id==='focus'){
-        const choose=action('Choose a workload',()=>{exit({finished:true,restore:false});by('choose-workload')?.click()},'secondary')
+        const choose=action('Choose a workload',()=>{
+          const interactive=!sample()
+          exit({finished:!interactive,restore:false})
+          if(interactive)follow('focus')
+          else by('choose-workload')?.click()
+        },'secondary')
         content.append(choose)
       }
       if(!current(version))return
@@ -452,7 +695,17 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       if(!signal.aborted)retry(error.name==='Error'?error.message:'This step could not load. Try again or explore on your own.')
     }
   }
-  window.ivNorthStarGuide=Object.freeze({open:()=>open(false),welcome:()=>open(true)})
+  window.ivNorthStarGuide=Object.freeze({
+    open:()=>open(false),welcome:()=>open(true),registered:id=>companion?.registered(id)
+  })
+  const restoreGuide=()=>{
+    if(!dialog?.open&&!companion&&window.ivWorkspace&&!window.ivWorkspace.context?.synthetic){
+      bound=window.ivWorkspace
+      if(readState()?.following)open(true)
+    }
+  }
+  window.addEventListener('load',restoreGuide,{once:true})
+  window.addEventListener('pageshow',event=>{if(event.persisted)restoreGuide()})
 })()
 
 window.ivWorkspaceTour = (() => {

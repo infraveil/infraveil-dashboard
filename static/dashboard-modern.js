@@ -8186,10 +8186,33 @@ function historyRows() {
   const receipts=list(fleetData?.receipts?.items)
   const section=by('star-history')
   const preferred=layoutChoice().historyRows
-  const content=receipts.filter((record,index)=>index<preferred||record.outcome_unknown||['queued','acknowledged'].includes(record.status)).map(record=>{
+  // The demo can queue starter setup, then replace it with the user's
+  // placement choice. Collapse only a confirmed supersession for that same
+  // workload. The full activity log and the individual receipts stay intact.
+  const automatic=r=>APP_CONFIG.demo_mode&&r.command==='restart'&&
+    (r.issued_by==='starter-setup'||r.issued_by==='demo-placement')
+  const target=r=>r.agent_id||r.target_id
+  const placements=new Map()
+  for(const r of receipts)if(automatic(r)&&r.issued_by==='demo-placement'&&target(r))
+    placements.set(target(r),Math.max(placements.get(target(r))||0,Number(r.issued_at)||0))
+  const visibleReceipts=receipts.filter(r=>!(automatic(r)&&r.issued_by==='starter-setup'&&
+    r.status==='cancelled'&&r.last_source==='command-superseded'&&!r.outcome_unknown&&
+    !r.acked_at&&!r.first_offer_at&&r.issued_at>0&&placements.get(target(r))>=r.issued_at))
+  const content=visibleReceipts.filter((record,index)=>index<preferred||record.outcome_unknown||['queued','acknowledged'].includes(record.status)).map(record=>{
     const info=window.ivReceiptSummary(record)
-    return row([record.command||'Operation',info.target].filter(Boolean).join(' · '),[info.issuer,info.status,info.reason].filter(Boolean).join(' · '),
-      'history',actionKey('receipt',record.command_id||info.id),`<time class="time">${localWhen(record.completed_at||record.issued_at,records?.server_now)}</time>`)
+    let title=[record.command||'Operation',info.target].filter(Boolean).join(' · ')
+    let detail=[info.issuer,info.status,info.reason].filter(Boolean).join(' · ')
+    if(automatic(record)){
+      const expired=record.status==='failed'&&!record.outcome_unknown&&!record.acked_at&&!record.first_offer_at&&
+        record.error?.startsWith('Automatic starter setup expired before dispatch.')
+      const state=record.outcome_unknown?'Setup unconfirmed':expired?'Setup expired':
+        ({queued:'Setup queued',acknowledged:'Setting up',cancelled:'Setup cancelled',
+          completed:'Setup completed',failed:'Setup failed',expired:'Setup expired'})[record.status]||'Setup status unknown'
+      title=info.target+' · '+state
+      detail=expired?'No restart ran. Check the server connection and release approval.':info.reason
+    }
+    return row(title,detail,'history',actionKey('receipt',record.command_id||info.id),
+      `<time class="time">${localWhen(record.completed_at||record.issued_at,records?.server_now)}</time>`)
   }).join('')
   draw(section,`<div class="sect"><h2>Recent operations</h2>${arrow('View all','go:trust-receipts')}</div>`+
     (content||`<p class="pad padtop">${fleetData?'No retained command receipts in this scope.':'Waiting for command receipts…'}</p>`))

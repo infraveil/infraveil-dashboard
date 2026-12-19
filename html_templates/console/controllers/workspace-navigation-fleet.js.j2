@@ -1072,7 +1072,10 @@
                   m && (m.value = "25"),
                   g && (g.value = "100"));
                 if (register && !register.hidden) document.getElementById("ns-new-server")?.click();
-                if (document.body.classList.contains("iv-signed") && window.ivNorthStar) window.ivNorthStar.serverRegistered(l.host_id,l.name || e);
+                if (document.body.classList.contains("iv-signed") && window.ivNorthStar) {
+                  window.ivNorthStar.serverRegistered(l.host_id,l.name || e);
+                  window.ivNorthStarGuide?.registered?.(l.host_id);
+                }
                 else if (getCurrentViewId() === "launcher") window.ivWorkspacePresentation?.registered(l.host_id, l.name || e, "launcher");
                 try { await updateDashboardData(); }
                 catch { showToast("Registered. Refresh Servers to see its connection status.", "info"); }

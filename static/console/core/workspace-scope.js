@@ -170,7 +170,7 @@
   function display(){
     if(stale||switching||pausedAtDeadline||!demo||!Number.isFinite(deadline)||deadline<=0)return;
     const badge=document.getElementById("ns-demo-time"),until=new Date(deadline),seconds=remaining();
-    const end=until.toLocaleTimeString([], {timeZoneName:'short'});
+    const end=until.toLocaleTimeString([], {hour:'numeric',minute:'2-digit',timeZoneName:'short'});
     if(badge){
       badge.dateTime=until.toISOString();
       const caption=seconds?'Ends at '+end+(seconds<=300?' · '+seconds+'s left':''):'Checking access…';

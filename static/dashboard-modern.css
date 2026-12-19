@@ -9133,7 +9133,8 @@ body.iv-signed #north-star-guide {
     radial-gradient(ellipse 38% 43% at 50% 40%,#3f75ff1c,transparent 95%),
     radial-gradient(ellipse 30% 24% at 51% 37%,#5652d116,transparent);
 }
-#north-star-guide .journey-veil{
+#north-star-guide .journey-veil,
+body.iv-signed .journey-follow-veil{
   position:absolute;inset:0;background:rgb(0 0 0 / .64);
   backdrop-filter:blur(6px) saturate(.58);-webkit-backdrop-filter:blur(6px) saturate(.58);
   clip-path:polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,
@@ -9281,6 +9282,51 @@ body.iv-signed #dashboard-loader[open]{width:100vw;max-width:none;height:100dvh;
  #north-star-guide .journey-action:focus-visible{outline:2px solid Highlight}
  #north-star-guide .journey-track .past{background:Highlight}
 }
+
+/* In connected evaluations the tour becomes part of the shell while
+   a real control owns focus. Page scrolling and overlays stay independent. */
+body.iv-signed #north-star-follow{
+  flex:0 0 auto;min-width:0;max-height:min(36dvh,180px);overflow:auto;
+  color:var(--text-main);background:var(--panel-bg);border-bottom:1px solid var(--panel-border);
+  padding:12px var(--space,24px);font:inherit;line-height:1.4;
+}
+#north-star-follow .journey-follow-line{
+  display:flex;align-items:center;gap:16px;max-width:var(--max,1480px);margin-inline:auto;
+}
+#north-star-follow .ns-guide-mark{display:grid;place-items:center;flex:none;color:var(--iv-link)}
+#north-star-follow .ns-guide-mark svg{width:22px;height:22px}
+#north-star-follow .journey-follow-copy{display:grid;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}
+#north-star-follow strong{font-size:14px;line-height:1.2;font-weight:600}
+#north-star-follow [role=status]{font-size:14px;color:var(--text-muted)}
+#north-star-follow .journey-follow-buttons{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+body.iv-signed #north-star-follow button{
+  cursor:pointer;min-height:40px;padding:8px 12px;font:inherit;font-size:14px;font-weight:550;
+  color:var(--text-main);background:var(--panel-bg);border:1px solid var(--input-border);border-radius:7px;
+}
+body.iv-signed #north-star-follow button.primary{color:white;background:var(--accent);border-color:var(--accent)}
+body.iv-signed #north-star-follow button:disabled{cursor:wait;opacity:.7}
+body.iv-signed #north-star-follow button:is(:hover,:focus-visible){outline:2px solid var(--iv-link);outline-offset:2px}
+body.iv-signed #dashboard-page-scroll [data-guide-target]{
+  outline:2px solid var(--iv-link);outline-offset:3px;scroll-margin-block:16px;
+}
+@media(max-width:760px){
+  body.iv-signed #north-star-follow{padding:12px 16px}
+  #north-star-follow .journey-follow-line{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px 12px}
+  #north-star-follow .journey-follow-buttons{grid-column:1/-1}
+  body.iv-signed #north-star-follow button{min-height:44px}
+  body.iv-signed #north-star-follow button.primary{flex:1}
+}
+@media(max-height:500px){
+  body.iv-signed #north-star-follow{padding-block:8px}
+  #north-star-follow .journey-follow-line{gap:8px}
+  #north-star-follow .ns-guide-mark{display:none}
+  #north-star-follow .journey-follow-copy{grid-column:1/-1}
+}
+
+body.iv-signed .journey-follow-veil{
+  position:fixed;inset:auto;z-index:45;touch-action:pan-y;
+}
+body.iv-signed .journey-follow-veil[hidden]{display:none!important}
 /* Native task instructions are an explicitly opened contextual drawer.
    Immersive first-run orientation keeps its existing full-window presentation. */
 html[data-iv-material] body.iv-signed.iv-northstar #workspace-tour:not([hidden]) {
