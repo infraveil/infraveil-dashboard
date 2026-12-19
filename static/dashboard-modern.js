@@ -6523,7 +6523,18 @@ function refreshLater(delay) {
   if (!document.hidden && operating() && (onOverview()||activeView==='remediation'||activeView==='incidents'))readTimer=setTimeout(refresh,delay)
 }
 const reduce = () => document.documentElement.dataset.reducedMotion==='true' || matchMedia('(prefers-reduced-motion:reduce)').matches
-function warn(message) {
+// Inventory and request evidence belong to the views that load them.
+// Offline and access changes still apply to the whole workspace.
+let workspaceOffline=navigator.onLine===false
+function readsFleet() {
+  return activeView==='overview'||activeView==='incidents'
+}
+function fleetWarning() {
+  if(!operating())return
+  if(workspaceOffline)return warn('Connection lost. Showing the last received reports. Check original receipts before retrying.')
+  warn(readsFleet() ? refreshError||detailError : '',readsFleet()&&allowed('workspace.read'))
+}
+function warn(message,retry=false) {
   const target=by('star-error')
   let region=by('star-feedback')
   if(!region){
@@ -6534,7 +6545,8 @@ function warn(message) {
   if(target.parentElement!==region)region.append(target)
   region.hidden=!message
   target.hidden=!message
-  draw(target,message?`<span>${e(message)}</span>${plain('Refresh','refresh','rotate-cw')}`:'')
+  const control=message&&retry ? plain('Refresh','refresh','rotate-cw') : ''
+  draw(target,message?`<span>${e(message)}</span>${control}`:'')
 }
 function inaccessible() {
   showConnection(null)
@@ -8241,7 +8253,7 @@ function render() {
   if(!mapVisible)closeMap()
   renderFleetSummary()
   if(!operating())return
-  warn(refreshError||detailError)
+  fleetWarning()
   const s=scope()
   if(activeView==='incidents'){renderIncidents();return}
   if(!onOverview())return
@@ -8417,7 +8429,7 @@ function installMap() {
 }
 
 async function refresh(force=false) {
-  if(!operating()||document.hidden||!allowed('workspace.read')||!['overview','incidents'].includes(activeView))return
+  if(!operating()||document.hidden||!allowed('workspace.read')||!readsFleet())return
   const selected=mapVisible?{kind:'fleet'}:scope()
   const key=identity()+':'+selectedRequest+':'+activeView+':'+(mapVisible?mapPage:0)
   if (inFlight && inFlight.key===key&&!force)return
@@ -11175,9 +11187,10 @@ function start() {
   })
   for(const type of ['infraveil:access-resumed','online','pageshow'])window.addEventListener(type,event=>{
     if(type==='pageshow'&&!event.persisted)return
-    if(operating()){refresh(true);refreshActivity()}
+    if(type==='online'||type==='pageshow')workspaceOffline=navigator.onLine===false
+    if(operating()){fleetWarning();refresh(true);refreshActivity()}
   })
-  window.addEventListener('offline',()=>warn('Connection lost. Showing the last received reports. Check original receipts before retrying.'))
+  window.addEventListener('offline',()=>{workspaceOffline=true;fleetWarning()})
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh(true);refreshActivity()}else{clearTimeout(readTimer);stopActivity()}})
   window.addEventListener('pagehide',()=>{++version;inFlight?.abort();inFlight=null;clearTimeout(readTimer)})
   window.addEventListener('iv:fleet-scope-change',()=>queueMicrotask(()=>{
