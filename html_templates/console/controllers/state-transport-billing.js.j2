@@ -326,6 +326,7 @@
         const dashboardRetryReads = new Set([
           "/client/api/info", "/client/api/status", "/client/api/fleet/resources",
           "/client/api/investigations", "/client/api/security/insights", "/client/api/teams/transfers",
+          "/client/api/security/assessment", "/client/api/security/events",
         ]);
         const dashboardReadQueue = [];
         let dashboardBusyReads = 0, dashboardForegroundBurst = 0;
