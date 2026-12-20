@@ -22,10 +22,10 @@ An API starts returning 503s after a deployment. Here is one way to read the cod
 | Connect a server and place an application | [Server setup](static/console/features/runtime-setup.js), [onboarding](html_templates/console/controllers/deployment-onboarding.js.j2) and the [fleet map](static/console/ui/fleet-canvas.js) |
 | Connect an AI assistant through MCP | [MCP Control](html_templates/console/views/remediation.html) starts with read access. Review the permissions for control requests and the [passkey approval flow](html_templates/identity/approved-fetch.js.j2). |
 | Inspect a Protected VM | [Protected Workloads](html_templates/console/views/protected-workloads.html) shows host-reported guests, network permissions and containment state. The [controller](html_templates/console/controllers/protected-workloads.js.j2) handles quarantine, freeze and requests for host-reviewed restoration. |
-| Work across teams | [Workspace selection](static/console/features/teams/workspaces.js), [team members and roles](html_templates/console/views/teams.html) and [personal passkeys](html_templates/identity/passkey-management.js.j2) |
+| Open your workspace | [Workspace selection](static/console/features/teams/workspaces.js) and [personal passkeys](html_templates/identity/passkey-management.js.j2) |
 | Track reliability | [Endpoint checks and error budgets](html_templates/console/controllers/reliability.js.j2) and [status page settings](html_templates/console/views/status-page.html) |
 
-**Coming with the launcher update** — Normal and Teams will each include four Protected VM slots per workspace at no extra charge. The host owner still provisions and approves guests on a supported KVM server. [Plan details](https://infraveil.com/pricing) describe the upcoming allowance. The [deployed source record](SOURCE-RELEASE.json) identifies the release in this repository.
+**Coming with the launcher update** — Normal will include four Protected VM slots per workspace at no extra charge. The host owner still provisions and approves guests on a supported KVM server. [Plan details](https://infraveil.com/pricing) describe the upcoming allowance. The [deployed source record](SOURCE-RELEASE.json) identifies the release in this repository.
 
 ## How the frontend works
 
