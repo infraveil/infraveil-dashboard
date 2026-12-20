@@ -80,7 +80,7 @@ const starPolicyInheritance=(()=>{
       note.hidden=!inherited
       if(!inherited)continue
       const explain=pending?'Review the inherited settings. Choose Restore inherited policy under Rate Limiting or Firewall to replace the saved override.':
-        'This workload uses inherited settings. Turn off Use workspace settings above to edit an override.'
+        'Turn off Inherit settings to edit this workload. Review the draft before saving.'
       if(note.textContent!==explain)note.textContent=explain
       for(const field of editor.querySelectorAll(inputs))lock(field)
       changes.observe(editor,{childList:true,subtree:true})

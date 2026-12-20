@@ -34,6 +34,8 @@
     get("later").hidden=get("latest").hidden=historical===null;
     set(get("status"),data.workloads ? count(data.requests,"completed request")+" · "+num(data.signals)+" with policy signals · at least "+count(data.source_floor,"observed client address","observed client addresses") :
       "No gateway-minute reports in this scope. A reporting agent and a completed minute are required. Retained traffic and events are shown separately.");
+    if(data.workloads && data.requests===0 && data.signals===0)
+      set(get("status"),"No requests in the received gateway reports for these five minutes.");
     get("results").hidden=!data.workloads;
     if(!data.workloads){
       selectedMinute=null;
@@ -41,10 +43,11 @@
       signature="";
       return;
     }
-    const score=get("score");set(score,data.score===null?"Insufficient coverage":num(data.score)+" / 100");
-    const meter=get("meter");meter.hidden=data.score===null;meter.value=data.score||0;
+    const idle=data.requests===0&&data.signals===0&&data.score===0;
+    const score=get("score");set(score,idle?"No traffic":data.score===null?"Waiting for reports":num(data.score)+" / 100");
+    const meter=get("meter");meter.hidden=idle||data.score===null;meter.value=data.score||0;
     if(data.requests>0 && data.requests<30)set(get("status"),get("status").textContent+" · Small sample");
-    set(get("coverage"),(data.coverage==="full"?"Five-minute assessment · Full reporting · ":"Five-minute assessment · Partial reporting · ")+num(data.workloads)+" reporting workload"+(data.workloads===1?"":"s")+" · "+num(data.complete)+" with all five full minutes · "+num(data.enrolled)+" currently enrolled in scope");
+    set(get("coverage"),count(data.complete,"workload")+" reported all five minutes. "+num(data.enrolled)+" in scope.");
     const timeline=get("timeline");
     const max=Math.max(1,...data.minutes.map(m=>m.requests||0));
     for(const [index,m] of data.minutes.entries()){
@@ -98,6 +101,9 @@
       if(focused)[...list.querySelectorAll("button")].find(b=>b.dataset.gaId===focused)?.focus({preventScroll:true});
     }
     page=data.page;get("prev").disabled=page<=1;get("next").disabled=page>=data.pages;
+    get("prev").parentElement.hidden=data.pages<=1;
+    get("search").closest("label").hidden=data.enrolled===1&&!get("search").value&&!data.matches;
+    get("families").hidden=data.requests===0&&family==="signals";
     set(get("page"),data.matches?count(data.matches,"workload")+" · page "+page+" of "+data.pages:"No matching workload");
   }
   function drawPoint(data){

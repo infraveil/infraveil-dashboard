@@ -892,12 +892,13 @@
     next.className = "btn-secondary mt-2 px-3 py-2 rounded-lg text-sm";
     next.hidden = true;
     group.append(label, select, next);
+    next.id="setup-load-more";
     const prerequisite = document.createElement("details");
     prerequisite.className = "iv-technical-details mt-2";
     const connected = window.APP_CONFIG?.demo_mode === true && !window.ivWorkspace?.context?.synthetic;
-    prerequisite.open = connected;
+    prerequisite.open = false;
     const prerequisiteTitle = document.createElement("summary");
-    prerequisiteTitle.textContent = "Prepare a fresh Ubuntu or Debian server";
+    prerequisiteTitle.textContent = connected ? "New server? Install Node.js, Python venv and Bubblewrap" : "Prepare a fresh Ubuntu or Debian server";
     const reason = document.createElement("p");
     reason.textContent = connected ? "The starter uses Node.js. Linux isolation also needs Bubblewrap and unprivileged user namespaces. The server reports whether isolation took effect." : "The launcher needs Python’s venv package. Run this in the server terminal if it is missing.";
     function copyExample(code, text) {
@@ -940,10 +941,13 @@
     const fieldset = document.createElement("fieldset");
     generate.before(fieldset);
     fieldset.append(generate);
+    // Put the reason a command is unavailable next to the button it affects.
+    fieldset.before(status);
+    generate.setAttribute("aria-describedby",status.id);
     const issuedCommand = document.getElementById("trust-console-command");
     if (issuedCommand) {
       const labelCommand = () => {
-        if (!generate.disabled) generate.textContent = issuedCommand.textContent ? "Get a fresh setup command" : generate.dataset.setupAction || "Get setup command";
+        if (!generate.disabled && !fieldset.disabled) generate.textContent = issuedCommand.textContent ? "Get a fresh setup command" : generate.dataset.setupAction || "Get setup command";
       };
       new MutationObserver(labelCommand).observe(issuedCommand, {childList:true});
       new MutationObserver(labelCommand).observe(generate, {attributes:true, attributeFilter:["disabled"]});
@@ -990,7 +994,11 @@
     function message() {
       const problem = accessProblem();
       if (problem) return problem;
-      if (loading) return ["Loading servers for this workspace…"];
+      if (loading) {
+        const scope=window.getFleetScope?.();
+        const name=scope?.kind==="launcher"&&chosen===scope.id&&scope.label&&scope.label!==chosen?scope.label:"";
+        return [name?"Checking setup access for "+name+"…":"Loading servers for this workspace…"];
+      }
       if (failed) return ["The server list could not be loaded. Try loading it again.", "Reload servers", () => load(1)];
       if (!page) return ["Loading servers for this workspace…"];
       if (!hosts.size) return ["Open Servers and choose Add Server to create your first server slot.", "Open Servers", openView("launcher")];
@@ -1003,6 +1011,18 @@
     function render(targetChanged = false) {
       const reason = message(), blocked = !!reason;
       fieldset.disabled = blocked;
+      const waiting=!!loading&&!accessProblem();
+      select.setAttribute("aria-busy",String(waiting));
+      if(waiting){
+        const scope=window.getFleetScope?.();
+        if(!select.value){
+          const text=chosen&&scope?.kind==="launcher"&&chosen===scope.id&&scope.label&&scope.label!==chosen?scope.label:"Loading servers…";
+          select.replaceChildren(new Option(text,""));
+        }
+        if(!generate.disabled)generate.textContent="Checking server…";
+      }else if(!generate.disabled && !generate.dataset.setupAction && !issuedCommand?.textContent){
+        generate.textContent="Get setup command";
+      }
       select.disabled = !!accessProblem() || !hosts.size || !!loading || failed;
       const action = reason?.[1] ? reason : !accessProblem() && page < pages && !loading && !failed ? ["", "Show more servers", () => load(page + 1)] : null;
       next.hidden = !action;
@@ -1010,7 +1030,7 @@
       next.onclick = action?.[2] || null;
       if (blocked) status.textContent = reason[0];
       else if (!generate.dataset.setupAction && !document.getElementById("trust-console-command")?.textContent && (!generate.disabled || targetChanged)) {
-        status.textContent = "Get the command for " + hosts.get(chosen).name + ", then paste it into that server’s Linux terminal. Each command allows one download and expires in five minutes.";
+        status.textContent = "For "+hosts.get(chosen).name+" · One use · Valid for five minutes after creation.";
       }
     }
 
@@ -1041,13 +1061,14 @@
       const request = new AbortController(), context = workspace(), scope = window.getFleetScope?.();
       const workload = number === 1 && scope?.kind === "agent";
       let target = chosen;
+      request.target=workload?"":target;
       loading = request;
       failed = false;
       render();
       async function list(kind, id, n) {
         const query = new URLSearchParams({kinds:"hosts", scope_kind:kind, scope_id:id, page:String(n), limit:"50", sort:"name"});
         if (kind === "agent") query.set("resolve_agent_host","1");
-        const response = await fetch("/client/api/fleet/resources?" + query, {signal:request.signal, cache:"no-store"});
+        const response = await fetch("/client/api/fleet/resources?" + query, {signal:request.signal, priority:"high", cache:"no-store"});
         if (!response.ok) throw Error("server list unavailable");
         const data = (await response.json()).resources?.hosts;
         if (!Array.isArray(data?.items) || !Number.isInteger(data.page?.total_items) || !Number.isInteger(data.page.total_pages)) throw Error("invalid server list");
@@ -1144,7 +1165,7 @@
         if (active()) enter();
         return;
       }
-      if (id === chosen && !loading) return;
+      if (id === chosen && (!loading || (id && loading.target === id))) return;
       chosen = id;
       consoleUI.clear();
       if (!active()) return;

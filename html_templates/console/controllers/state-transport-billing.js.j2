@@ -328,8 +328,18 @@
           "/client/api/investigations", "/client/api/security/insights", "/client/api/teams/transfers",
         ]);
         const dashboardReadQueue = [];
-        let dashboardBusyReads = 0;
-        function scheduleDashboardRead(run, signal) {
+        let dashboardBusyReads = 0, dashboardForegroundBurst = 0;
+        // Give user-triggered inventory and verification reads the next slot.
+        // Keep the same three-request limit, FIFO within a class and room for polling.
+        function startNextDashboardRead() {
+          if (!dashboardReadQueue.length) { dashboardForegroundBurst = 0; return; }
+          const wantInteractive = dashboardForegroundBurst < 2;
+          const position = dashboardReadQueue.findIndex(item => item.foreground === wantInteractive);
+          const next = dashboardReadQueue.splice(position < 0 ? 0 : position, 1)[0];
+          dashboardForegroundBurst = next.foreground ? dashboardForegroundBurst + 1 : 0;
+          next();
+        }
+        function scheduleDashboardRead(run, signal, foreground = false) {
           return new Promise((resolve, reject) => {
             const cancel = () => {
               const index = dashboardReadQueue.indexOf(start);
@@ -345,12 +355,13 @@
                 reject(error);
               } finally {
                 dashboardBusyReads--;
-                dashboardReadQueue.shift()?.();
+                startNextDashboardRead();
               }
             };
             if (signal?.aborted) cancel();
             else if (dashboardBusyReads < 3) start();
             else {
+              start.foreground = foreground;
               dashboardReadQueue.push(start);
               signal?.addEventListener("abort", cancel, { once:true });
             }
@@ -406,7 +417,7 @@
             // The pause handler must not abort the response that caused the lock.
             received?.();
             return observe(response);
-          }, signal);
+          }, signal, method === "GET" && init.priority === "high");
           if (!passive) return send(init.signal || input?.signal);
           // Dedupe only concurrent background GETs, never actions or different scopes.
           url.searchParams.delete("_ts");

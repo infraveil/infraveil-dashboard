@@ -120,8 +120,8 @@
           }
           if (status) {
             status.textContent = enrolled
-              ? "Key registered. This does not confirm that a server is connected. Check Servers for its latest report."
-              : "Copy the setup command into your Linux server's terminal. Verification is automatic.";
+              ? "Release key registered."
+              : "Setup will register your release key.";
             status.style.color = enrolled ? "var(--signal-healthy)" : "var(--signal-warning)";
           }
           if (note) {
@@ -567,7 +567,7 @@
             if (command) command.textContent = setupCommand.command;
             if (copy) copy.disabled = false;
             setupExpiryTimer = setTimeout(function () { if(setupCommand && setupEpoch===epoch)showSetupReport(setupCommand,"expired"); }, remaining);
-            if (status) status.textContent = "Ready. Copy the command, paste it into your selected Linux server's terminal and press Enter. This one-use command expires in five minutes.";
+            if (status) status.textContent = "Copy and run this command on the selected Linux server within five minutes.";
           } finally {
             if (button) { button.disabled = false; button.textContent = "Get setup command"; }
           }

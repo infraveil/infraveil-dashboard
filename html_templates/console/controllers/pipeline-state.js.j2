@@ -362,32 +362,65 @@
               ? (n.classList.add("hidden"), o.classList.remove("hidden"))
               : (n.classList.remove("hidden"), o.classList.add("hidden")));
         }
-        function switchSecTab(e) {
-          (document.querySelectorAll(".sec-tab").forEach((e) => {
-            ((e.style.color = "var(--text-muted)"),
-              (e.style.background = "transparent"),
-              (e.style.borderBottom = "2px solid transparent"),
-              e.classList.remove("active"),
-              e.setAttribute("aria-selected", "false"));
-          }),
-            document
-              .querySelectorAll(".sec-panel")
-              .forEach((e) => {
-                e.classList.add("hidden");
-                e.hidden = !0;
-              }));
-          const t = document.getElementById("sec-tab-" + e);
-          t &&
-            ((t.style.color = "var(--text-main)"),
-            (t.style.background = "var(--nav-active-bg)"),
-            (t.style.borderBottom = "2px solid var(--accent)"),
-            t.classList.add("active"),
-            t.setAttribute("aria-selected", "true"));
-          const n = document.getElementById("sec-panel-" + e);
-          (n && (n.classList.remove("hidden"), (n.hidden = !1)),
-            lucide.createIcons(),
-            "events" === e && refreshSecurityEvents(),
-            "overview" === e && refreshSecurityInsights());
+        function switchSecTab(key) {
+          const view=document.getElementById("view-security"), panel=document.getElementById("sec-panel-"+key);
+          const button=document.getElementById("sec-tab-"+key);
+          if(!view||!panel||!button)return;
+          const nested=button.classList.contains("policy-rule");
+          view.dataset.policySection=key;
+          view.querySelectorAll(".sec-tab").forEach(tab=>{
+            const current=tab===button, group=current||(nested&&tab.id==="sec-tab-policy");
+            tab.classList.toggle("active",group);
+            tab.setAttribute("aria-selected",String(current));
+            if(group)tab.setAttribute("aria-current","page");
+            else tab.removeAttribute("aria-current");
+          });
+          view.querySelectorAll(".sec-panel").forEach(p=>{
+            const visible=p===panel||(nested&&p.id==="sec-panel-policy");
+            p.classList.toggle("hidden",!visible);
+            p.hidden=!visible;
+          });
+          document.getElementById("sec-panel-policy").classList.toggle("policy-compact",nested);
+          document.getElementById("policy-controls").hidden=key==="overview"||key==="events";
+          view.querySelector(".policy-return").hidden=!nested;
+          document.getElementById("policy-target-picker").open=false;
+          if(nested)document.getElementById("policy-current").textContent=button.querySelector("strong").textContent;
+          showPolicySummary();
+          lucide.createIcons();
+          if(key==="events")refreshSecurityEvents();
+          if(key==="overview")refreshSecurityInsights();
+        }
+        function showPolicySummary(){
+          const by=id=>document.getElementById(id);
+          if(!by("policy-target-note"))return;
+          const id=by("sec-scope-select").value, local=id!=="global";
+          const saved=policyEditor?.id===id?_securityPolicy:null, custom=local&&saved?.agents?.[id]?.inherit===false;
+          const inherited=saved?.inherited_settings||{}, own=custom?saved.agents[id]:{};
+          const policy={...saved?.global,...inherited,...own};
+          const section=by("view-security").dataset.policySection;
+          const note=by("policy-target-note");
+          const put=(el,text)=>{if(el.textContent!==text)el.textContent=text;};
+          const keys={ratelimit:"rate_limit_enabled",firewall:"waf",geo:"geo_block_enabled",honeypot:"honeypot_enabled"};
+          const firewall=policy.waf||{}, limit=policy.rate_limit_enforcement_mode||"enforce";
+          const statuses={
+            ratelimit:policy.rate_limit_enabled&&limit!=="disabled"?[limit==="observe"?"Observe":"Enforce",(policy.rate_limit_rpm??120).toLocaleString()+" req/min"]:["Off"],
+            firewall:!firewall.enabled||firewall.mode==="off"?["Off"]:[firewall.mode==="enforce"?"Enforce":firewall.mode==="simulate"?"Simulate":"Check mode"],
+            geo:policy.geo_block_enabled?[policy.geo_block_mode==="allowlist"?"Allowlist":"Blocklist",String(policy.geo_block_countries?.length||0)]:["Off"],
+            honeypot:policy.honeypot_enabled?["On",(policy.honeypot_routes?.length||0)===1?"1 route":(policy.honeypot_routes?.length||0)+" routes"]:["Off"]
+          };
+          for(const [key,field] of Object.entries(keys)){
+            const setting=by("policy-setting-"+key), source=by("policy-source-"+key);
+            const origin=Object.hasOwn(own,field)?"Workload":Object.hasOwn(inherited,field)?"Group":"Workspace";
+            put(source,saved?origin:"");
+            const values=statuses[key];
+            put(setting,saved?values.join(" · "):by("policy-editor-retry").hidden?"Loading…":"Unavailable");
+            setting.dataset.on=saved&&values[0]!=="Off"?"yes":"no";
+            if(key===section)put(by("policy-current-source"),saved?"Saved · "+origin:"");
+          }
+          const draft=_securityPolicyDirty?"Unsaved changes. The list shows saved settings.":"";
+          const basis=!local?"Default settings for workloads without overrides.":
+            custom?"This workload has custom settings.":Object.keys(inherited).length?"Inherits workspace and group settings.":"Inherits workspace settings.";
+          put(note,saved?draft||basis:"");
         }
         let pendingPolicyRead = null, policyEditor = null, policyDraftVersion = 0;
         window.addEventListener("infraveil:preview-role-changing", () => {
@@ -421,6 +454,7 @@
           for (const section of document.querySelectorAll("[data-policy-editor]")) section.disabled = !ready;
           document.getElementById("policy-editor-status").textContent = message;
           document.getElementById("policy-editor-retry").hidden = !retry;
+          showPolicySummary();
         }
         function reloadSecurityTarget() {
           pendingPolicyRead?.controller.abort();
@@ -499,6 +533,7 @@
           if (!policyEditor || policyEditor.id !== document.getElementById("sec-scope-select").value) return;
           _securityPolicyDirty = true;
           policyDraftVersion++;
+          showPolicySummary();
         }
         function onSecurityInheritChange() {
           if (!policyEditor) return;
@@ -899,7 +934,7 @@
             document.getElementById("policy-threshold-field").hidden=recipe!=="block";
             form.elements.threshold.disabled=recipe!=="block";
             document.getElementById("policy-wire-action").textContent=recipe==="block"?(signedDraft&&!form.elements.threshold.validity.valid?"Enter a score from 1 to 1000":"Block at "+form.elements.threshold.value+" points"):recipe==="score"?"Record rule matches":"Observe requests";
-            document.getElementById("policy-preview-note").textContent=selected?"The draft starts disabled. Review its targets, stage order and effects before enabling and saving.":"Select a workload or server on the fleet map, or choose the entire workspace explicitly.";
+            document.getElementById("policy-preview-note").textContent=selected?"Starts disabled. Review the stages and targets before enabling it.":"Select a workload or server on the fleet map, or choose the entire workspace explicitly.";
             form.querySelector("button[type=submit]").disabled=!selected;
           }
           form.addEventListener("input",preview);window.addEventListener("iv:fleet-scope-change",preview);

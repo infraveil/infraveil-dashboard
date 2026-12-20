@@ -2,7 +2,7 @@
   <div id="pipeline-observations" class="star">
     <section class="panel pl-overview" aria-labelledby="pl-title">
       <header class="sect">
-        <h2 id="pl-title">Pipeline analytics</h2>
+        <h2 id="pl-title">Request outcomes</h2>
         <button type="button" id="pl-jump" class="btn plain" hidden>View events</button>
         <span class="micro" id="pl-window"></span>
       </header>
@@ -30,14 +30,14 @@
     <section class="panel pl-retained" aria-labelledby="pl-detail-title">
       <header class="sect">
         <div>
-          <h2 id="pl-detail-title" tabindex="-1">Retained events</h2>
+          <h2 id="pl-detail-title" tabindex="-1">Inspect requests</h2>
           <p id="pipeline-retained-range"></p>
           <p id="pl-coverage" role="status" hidden></p>
         </div>
 
       </header>
       <section id="pl-scope" hidden>
-        <p>Totals above cover this selection. Choose one workload below to inspect its saved request examples and pipeline events. This changes your viewing scope.</p>
+        <p>Choose a workload to follow its requests through the pipeline. This also focuses the dashboard.</p>
         <label for="pl-find">Find a workload</label>
         <input id="pl-find" class="ink-input" type="search" autocomplete="off" placeholder="Name or ID">
         <div id="pl-targets"></div>

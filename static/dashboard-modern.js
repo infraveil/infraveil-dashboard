@@ -1418,24 +1418,28 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
   function buildSecurityNavigation() {
     const view = document.getElementById("view-security");
     if (!view || view.dataset.ivStructured) return;
-    const tabShell = view.querySelector(":scope > .acrylic-panel");
-    const buttons = tabShell ? [...tabShell.querySelectorAll(".sec-tab")] : [];
-    const panels = [...view.querySelectorAll(":scope > .sec-panel")];
-    if (!tabShell || buttons.length !== panels.length) return;
-    view.dataset.ivStructured = "true";
-
-    const sections = buttons.map((button, index) => ({
-      key: button.id.replace("sec-tab-", ""),
-      button,
-      content: panels[index],
-    }));
-    const layout = createLocalLayout("Security policy sections", sections, "iv-security-layout");
-    buttons.forEach((button) => {
-      button.addEventListener("click", () => {
-        buttons.forEach((candidate) => candidate.classList.toggle("active", candidate === button));
+    view.dataset.ivStructured="true";
+    // The four policy rows open existing editors. Traffic history and events
+    // have their own destinations and never silently retarget a policy.
+    const back=view.querySelector('#policy-back');
+    const selected=view.querySelector('#sec-tab-policy');
+    if(!back||!selected)return;
+    let previous=null;
+    for(const button of view.querySelectorAll('.sec-tab')){
+      const key=button.id.slice(8);
+      button.setAttribute('aria-controls','sec-panel-'+key);
+      button.addEventListener('click',()=>{
+        if(button.matches('.policy-rule')){
+          previous=button;
+          button.focus({preventScroll:true});
+          back.scrollIntoView({block:'nearest',behavior:'instant'});
+        }
       });
+    }
+    back.addEventListener('click',()=>{
+      selected.click();
+      (previous||selected).focus();
     });
-    tabShell.replaceWith(layout);
   }
 
   function buildPipelineNavigation() {
@@ -1612,7 +1616,7 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
     document.querySelectorAll(".dashboard-main .view-section").forEach((view) => {
       view.classList.add("iv-structured-view");
       const header = [...view.children].find((child) => child.matches(".operator-page-header") || child.querySelector(":scope h2"));
-      if (header && !view.classList.contains("ns-workspace")) header.classList.add("iv-page-header");
+      if (header && view.id!=="view-security" && !view.classList.contains("ns-workspace")) header.classList.add("iv-page-header");
     });
   }
 
@@ -1846,12 +1850,16 @@ function starGatewayRisk(records){
     const level = document.getElementById("sec-threat-level"), bar = document.getElementById("sec-threat-bar");
     if (!level) return;
     const ready = summary?.available === true;
-    level.textContent = ready ? summary.pressure : "Data unavailable";
+    const emptyScope = ready && summary.pressure === "No workloads selected";
+    level.textContent = !ready ? "Data unavailable" : emptyScope ? summary.pressure
+      : !summary.reported_minutes && !summary.events ? "No traffic reports yet" : summary.pressure;
     level.style.color = ready && summary.pressure === "Broad source activity" ? "var(--signal-warning)" : "var(--text-main)";
     if (bar) {
-      bar.hidden = !ready;
+      bar.hidden = !ready || emptyScope;
       bar.value = summary?.reported_minutes || 0;
-      document.getElementById("protection-coverage").textContent = ready ? (summary.reported_minutes || 0)+" of 15 minute buckets contain a received gateway report" : "Coverage unavailable";
+      document.getElementById("protection-coverage").textContent = !ready ? "Coverage unavailable"
+        : emptyScope ? "Select a workload to view traffic"
+        : "Gateway traffic reports in " + bar.value + " of the last 15 minutes";
     }
     const denied = document.getElementById("sec-ov-blocked");
     if (denied) denied.textContent = ready && summary.outcome_coverage > 0 ? Number(summary.denied).toLocaleString() : "—";
@@ -1860,7 +1868,7 @@ function starGatewayRisk(records){
     detail.className = "iv-security-activity";
     const number = (value) => Number(value || 0).toLocaleString();
     const sources=Number.isSafeInteger(summary?.sources) ? number(summary.sources) : "Not reported";
-    const markup = ready ? `<dl class="iv-security-metrics"><div><dt>Events · 15 min</dt><dd>${number(summary.events)}</dd></div><div><dt>Event sources</dt><dd>${sources}</dd></div><div><dt>Workloads affected</dt><dd>${number(summary.affected_workloads)}</dd></div><div><dt>Request rate</dt><dd>${(Number.isFinite(summary.current_rpm)?number(summary.current_rpm)+" / min":"Insufficient coverage")}</dd></div></dl><details><summary>Baseline &amp; coverage</summary><p>${summary.baseline_ready ? `Normal rate: ${number(summary.baseline_rpm)} / min · ${analyticsEscape(summary.traffic_change || "No change reported")}.` : "A comparison needs five complete recent minutes and a complete preceding hour."}</p><p>Final outcomes: ${number(summary.outcome_coverage)} of ${number(summary.requests)} observed requests.</p><p>Traffic growth and event counts alone do not establish an attack or service impact.</p></details>` : "No current report. Activity is unknown, not zero.";
+    const markup = ready ? `<dl class="iv-security-metrics"><div><dt>Events · 15 min</dt><dd>${number(summary.events)}</dd></div><div><dt>Event sources</dt><dd>${sources}</dd></div><div><dt>Workloads affected</dt><dd>${number(summary.affected_workloads)}</dd></div><div><dt>Request rate</dt><dd>${(Number.isFinite(summary.current_rpm)?number(summary.current_rpm)+" / min":"—")}</dd></div></dl><details><summary>Baseline &amp; coverage</summary><p>${summary.baseline_ready ? `Normal rate: ${number(summary.baseline_rpm)} / min · ${analyticsEscape(summary.traffic_change || "No change reported")}.` : "A comparison needs five complete recent minutes and a complete preceding hour."}</p><p>Final outcomes: ${number(summary.outcome_coverage)} of ${number(summary.requests)} observed requests.</p><p>Traffic growth and event counts alone do not establish an attack or service impact.</p></details>` : "No current report. Activity is unknown, not zero.";
     if (detail.dataset.rendered !== markup) { const open = detail.querySelector("details")?.open; detail.innerHTML = markup; detail.dataset.rendered = markup; if (open && detail.querySelector("details")) detail.querySelector("details").open = true; }
   };
   function pipelineRequestRows(records) {
@@ -3787,12 +3795,12 @@ function starGatewayRisk(records){
     else if(!inventory.online_hosts)renderAttention([["Connect a server","The fleet can display application health once a launcher and workload report.","trust-receipts"]]);
     else renderAttention([["No open incidents reported","See component health and the most recent report for each application.","catalog"]]);
   }
-  async function resources(kinds, selected, query, limit, signal, sort="recent") {
+  async function resources(kinds, selected, query, limit, signal, sort="recent", priority="auto") {
     const params=new URLSearchParams({kinds,page:"1",limit:String(limit),q:query,sort:query?"match":sort,scope_kind:selected.kind,
       scope_id:selected.id||"",scope_host_id:selected.hostId||"",scope_ids:(selected.ids||[]).join(","),scope_host_ids:(selected.hostIds||[]).join(","),scope_selection_type:selected.selectionType||"agent"});
     if(selected.kind==="agent" && selected.id)params.set("resolve_agent_host","1");
     if(query)params.set("include_host_names","1");
-    const response=await fetch("/client/api/fleet/resources?"+params,{cache:"no-store",signal});
+    const response=await fetch("/client/api/fleet/resources?"+params,{cache:"no-store",signal,priority});
     if(!response.ok)throw Error("Inventory unavailable");
     const payload=await response.json();
     return {...payload.resources,server_time:payload.server_time};
@@ -4583,38 +4591,90 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
 })();
 
 (function policyTargets(){
-  const menu=document.getElementById("policy-target-picker");if(!menu)return;
-  const select=document.getElementById("sec-scope-select"), field=document.getElementById("policy-target-search"),results=document.getElementById("policy-target-results"), status=document.getElementById("policy-target-status"), summary=menu.querySelector("summary");
-  let timer, request=0, controller, page=1, pages=1;
-  const previous=document.getElementById("policy-target-prev"),next=document.getElementById("policy-target-next");
-  if (document.body.classList.contains("iv-signed"))window.ivChoosePolicyTarget=choose;
-  async function choose(id,name){
-    if(id!==select.value){
-      const previous=select.value;
-      if(window.ivWafEditor && !(await window.ivWafEditor.leave()))return;
-      if(previous!==select.value || window.ivWorkspace?.stale || !window.ivWorkspace?.canView("security"))return;
-      select.replaceChildren(new Option("Entire workspace","global"));
-      if(id!=="global")select.add(new Option(name,id));
-      select.value=id;
-      select.dispatchEvent(new Event("change",{bubbles:true}));
-    }
-    summary.textContent="Edit policy for "+name;menu.open=false;summary.focus();
+  const by=id=>document.getElementById(id), menu=by('policy-target-picker');
+  if(!menu)return;
+  const select=by('sec-scope-select'), field=by('policy-target-search'), results=by('policy-target-results'),
+    status=by('policy-target-status'), summary=menu.querySelector('summary'), previous=by('policy-target-prev'),next=by('policy-target-next');
+  const signed=document.body.classList.contains('iv-signed');
+  let timer, request=0, controller, page=1, pages=1, choice=0;
+  const allowed=()=>!window.ivWorkspace?.stale && !!window.ivWorkspace?.canView('security') && !window.ivDashboardAccess?.paused;
+  const selected=()=>window.getFleetScope?.()||{kind:'fleet',label:'Entire fleet'};
+  function updateScope(){
+    const target=selected(), name=select.selectedOptions[0]?.textContent||'Select a target';
+    const different=target.kind==='agent'?target.id!==select.value:select.value!=='global'||target.kind!=='fleet';
+    const label=by('policy-target-name');
+    if(!label)return;
+    label.textContent=name;
+    const current=by('policy-current-target')
+    if(current)current.textContent=', currently '+name;
+    by('policy-target-description').textContent=different?
+      'Activity shows '+(target.label||'the current selection')+'. Policy changes apply to '+name+'.':'';
+    by('policy-target-warning').hidden=!different;
+    by('policy-follow').hidden=target.kind!=='agent'||!target.id||!different;
   }
+  async function choose(id,name,fromView=false){
+    if(!id||menu.hasAttribute('inert'))return false;
+    const turn=++choice;
+    if(id!==select.value){
+      const old=select.value;
+      // A clean change must reach the native select before view hydration starts.
+      if(window.ivWafEditor && (typeof _securityPolicyDirty==='undefined'||_securityPolicyDirty) &&
+         !(await window.ivWafEditor.leave())){updateScope();return false;}
+      if(turn!==choice||old!==select.value||menu.hasAttribute('inert')||!allowed())return false;
+      select.replaceChildren(new Option('Entire workspace','global'));
+      if(id!=='global')select.add(new Option(name||id,id));
+      select.value=id;
+      updateScope();
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+    }else updateScope();
+    menu.open=false;
+    if(!fromView)summary.focus({preventScroll:true});
+    return true;
+  }
+  function follow(){
+    const target=selected();
+    if(target.kind==='agent'&&target.id)return choose(target.id,target.label||target.id,true);
+    updateScope();
+  }
+  if(signed){
+    window.ivChoosePolicyTarget=choose;
+    window.ivFocusPolicy=follow;
+    window.addEventListener('iv:fleet-scope-change',updateScope);
+    window.addEventListener('infraveil:preview-role-changing',()=>{
+      choice++; request++;controller?.abort();clearTimeout(timer);menu.open=false;
+      field.value='';page=1;results.replaceChildren();status.textContent='';
+      select.replaceChildren(new Option('Entire workspace','global'));
+      updateScope();
+    });
+  }
+  by('policy-follow')?.addEventListener('click',async()=>{if(await follow())summary.focus({preventScroll:true});});
+  updateScope();
   async function search(){
     const version=++request;controller?.abort();controller=new AbortController();
-    const query=new URLSearchParams({kinds:"agents",scope_kind:"fleet",page:String(page),limit:"20",q:field.value.trim(),sort:"name"});
+    const query=new URLSearchParams({kinds:'agents',scope_kind:'fleet',page:String(page),limit:'20',q:field.value.trim(),sort:'name'});
+    status.textContent='Finding workloads…';previous.disabled=next.disabled=true;
     try{
-      const response=await fetch("/client/api/fleet/resources?"+query,{cache:"no-store",signal:controller.signal});
-      if(!response.ok)throw Error();const data=(await response.json()).resources?.agents;if(version!==request)return;
-      const rows=data?.items||[];results.replaceChildren(...rows.map(row=>{const b=document.createElement("button");b.type="button";b.className="iv-button";b.textContent=row.name||row.agent_id;b.onclick=()=>choose(row.agent_id,row.name||row.agent_id);return b;}));
-      const total=data?.page.total_items||0;pages=Math.max(1,Math.ceil(total/20));previous.disabled=page<=1;next.disabled=page>=pages;
-      status.textContent=rows.length?total+" matching workloads · page "+page+" of "+pages:"No matching workloads.";
-    }catch(error){if(version===request&&error.name!=="AbortError")status.textContent="Inventory unavailable. The edit target has been retained.";}
+      const response=await fetch('/client/api/fleet/resources?'+query,{cache:'no-store',signal:controller.signal});
+      if(!response.ok)throw Error();
+      const data=(await response.json()).resources?.agents;
+      if(version!==request||!menu.open)return;
+      if(!Array.isArray(data?.items))throw Error();
+      const rows=data.items;
+      results.replaceChildren(...rows.map(row=>{
+        const b=document.createElement('button');b.type='button';b.className='iv-button';b.textContent=row.name||row.agent_id;
+        b.setAttribute('aria-pressed',String(row.agent_id===select.value));b.onclick=()=>choose(row.agent_id,row.name||row.agent_id);return b;
+      }));
+      const total=data.page?.total_items||rows.length;pages=Math.max(1,Math.ceil(total/20));
+      previous.disabled=page<=1;next.disabled=page>=pages;
+      previous.parentElement.hidden=pages<=1;
+      status.textContent=rows.length?(pages>1?total+' workloads · Page '+page+' of '+pages:''):'No matching workloads.';
+    }catch(error){if(version===request&&error.name!=='AbortError'){results.replaceChildren();status.textContent='Inventory unavailable. Reopen to retry.';}}
   }
-  document.getElementById("policy-target-all").addEventListener("click",()=>choose("global","Entire workspace"));
+  by('policy-target-all').addEventListener('click',()=>choose('global','Entire workspace'));
   previous.onclick=()=>{if(page>1){page--;search();}};next.onclick=()=>{if(page<pages){page++;search();}};
-  field.addEventListener("input",()=>{page=1;request++;controller?.abort();results.replaceChildren();clearTimeout(timer);timer=setTimeout(search,180);});
-  menu.addEventListener("toggle",()=>{if(menu.open)search();else{clearTimeout(timer);request++;controller?.abort();}});
+  field.addEventListener('input',()=>{page=1;request++;controller?.abort();results.replaceChildren();clearTimeout(timer);timer=setTimeout(search,180);});
+  menu.addEventListener('keydown',e=>{if(e.key==='Escape'&&menu.open){e.preventDefault();e.stopPropagation();menu.open=false;summary.focus();}});
+  menu.addEventListener('toggle',()=>{if(menu.open)search();else{clearTimeout(timer);request++;controller?.abort();results.replaceChildren();}});
 })();
 
 /* Northstar: enhance the existing authenticated routes, controls and keyed
@@ -6018,6 +6078,8 @@ navigation=new Map();
     meter.setAttribute("aria-label",`${stage} of ${labels.length} confirmed. ${caption}`);
     for(const [index,cell] of [...meter.children].entries()){
       const reported=index<stage;
+      const text=cell.lastElementChild;
+      if(text && text.textContent!==labels[index])text.textContent=labels[index];
       const state=reported?"confirmed":index===stage?(blocked?"blocked":"waiting"):"idle";
       if(changed || cell.dataset.step!==state) {
         cell.dataset.step=state;
@@ -6043,7 +6105,8 @@ navigation=new Map();
   function evaluation(phase,subject) {
     const holder=get("ns-evaluation-report");
     if(!holder)return;
-    reportMeter(holder,phase,["Server verified","Starter healthy","Request verified"],subject);
+    reportMeter(holder,phase,[phase>=1?"Server verified":"Connect server",phase>=2?"Starter healthy":"Check health",
+      phase>=3?"Request verified":"Verify request"],subject);
   }
   function densityPreview(){
     const field=get("iv-theme-density"), inventory=get("deployments-tbody")?.closest("table");
@@ -6508,9 +6571,9 @@ function apiError(status,msg) {
   error.status=status
   return error
 }
-async function readApi(path,signal) {
+async function readApi(path,signal,priority='auto') {
   const issuingWorkspace=ws
-  const response = await fetch('/client/api/'+path,{signal:signal?AbortSignal.any([signal,AbortSignal.timeout(12000)]):AbortSignal.timeout(12000),
+  const response = await fetch('/client/api/'+path,{priority,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(12000)]):AbortSignal.timeout(12000),
     credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}})
   const payload = await response.json().catch(()=>null)
   if(issuingWorkspace!==ws || !current())throw new DOMException('Authorization changed','AbortError')
@@ -6526,7 +6589,7 @@ function refreshLater(delay) {
 const reduce = () => document.documentElement.dataset.reducedMotion==='true' || matchMedia('(prefers-reduced-motion:reduce)').matches
 // Inventory and request evidence belong to the views that load them.
 // Offline and access changes still apply to the whole workspace.
-let workspaceOffline=navigator.onLine===false
+let workspaceOffline=navigator.onLine===false, connectivityEpoch=0
 function readsFleet() {
   return activeView==='overview'||activeView==='incidents'
 }
@@ -6867,9 +6930,7 @@ function viewChanged(name,historyNavigation) {
   // Reuse the same draft check and revision-bound policy reader on entry.
   // Polling and changes to the independent assessment filter never retarget it.
   if(enteringSecurity&&permitted(name)){
-    const target=scope()
-    if(target.kind==='agent'&&target.id&&by('sec-scope-select')?.value!==target.id)
-      window.ivChoosePolicyTarget?.(target.id,target.label||target.id)
+    window.ivFocusPolicy?.()
   }
   if (changed) {
     hideWorkHint()
@@ -7195,6 +7256,7 @@ async function restoreFocus(){
   }
 }
 function clearFocusState(){
+  recentChoices=null
   ++focusSequence;dashboardFocus=null;previousCase=null
   hideWorkHint()
   renderFocus()
@@ -7257,7 +7319,7 @@ async function applyWorkload(target,view,explicit=true){
     const id=target.kind==='agent'?target.id:'global'
     const policy=by('sec-scope-select')
     if(!policy||typeof window.ivChoosePolicyTarget!=='function')return toast('Open Security policy again to change workloads.','error')
-    await window.ivChoosePolicyTarget(id,target.kind==='agent'?target.label:'Entire workspace')
+    await window.ivChoosePolicyTarget(id,target.kind==='agent'?target.label:'Entire workspace',true)
     if(policy.value!==id)return
   }
   if(!mayFocus()||token!==identity()||activeView!==origin||sequence!==focusSequence)return
@@ -7288,6 +7350,25 @@ async function setWorkloadFocus(target,fromBrowse=false){
   place?.focus({preventScroll:true})
 }
 
+// Remember only names the signed-in operator has already received. Never use
+// these choices to establish health, authorize a write or resolve a release.
+let recentChoices=null
+function rememberInventory(rows){
+  if(!mayFocus()||!Array.isArray(rows))return
+  const seen=new Map()
+  for(const item of rows){
+    const {agent_id:id,name,launcher_host_id:host}=item||{}
+    if(typeof id==='string'&&id&&typeof name==='string'&&name)
+      seen.set(id,{agent_id:id,name,launcher_host_id:host||''})
+    if(seen.size===10)break
+  }
+  recentChoices={account:ws,actor:owner,revision:ws.revision,role:ws.context.role,at:performance.now(),rows:[...seen.values()]}
+}
+function knownChoices(){
+  const c=recentChoices
+  return mayFocus()&&c?.account===ws&&c.actor===owner&&c.revision===ws.revision&&c.role===ws.context.role&&
+    performance.now()-c.at<30000?c.rows:[]
+}
 function chooseWorkload(fromBrowse=false){
   if(!mayFocus())return
   const selected=dashboardFocus||fleetTarget(),view=activeView,token=identity()
@@ -7304,10 +7385,16 @@ function chooseWorkload(fromBrowse=false){
     `<div class="work-picker"><p>Filter logs, requests and other views in Browse. Changing focus keeps you on this page.</p>
     <label class="find-work"><span>Search workloads</span><span>${icon('search',18)}<input id="work-search" type="search" placeholder="Workload name" autocomplete="off" aria-controls="work-results"></span></label>
     ${choice(null,'','Entire fleet','Show all workloads')}
+    <div class="opts" id="work-known" hidden></div>
     <div class="work-count" role="status" id="work-count"></div>
     <div id="work-results" class="opts"></div><div id="work-pages" class="footactions"></div></div>`,
     {kind:'work-switch',lead:dashboardFocus?'Focused on '+selected.label:workspace,focus:'#work-search',exit(){sequence++;controller?.abort();clearTimeout(timer)}})
   const input=by('work-search'),results=by('work-results'),pages=by('work-pages'),count=by('work-count')
+  const known=by('work-known')
+  function showKnown(items){
+    known.hidden=!items.length
+    draw(known,items.map(a=>choice(a,a.agent_id,a.name,'Recently listed · '+a.agent_id.slice(0,8))).join(''))
+  }
   const choices=searchChoices(input,results,pages,'Looking up workloads…','.work-choice')
   function valid(){return modal.open && input.isConnected && currentSelection()}
   async function load(){
@@ -7316,12 +7403,17 @@ function chooseWorkload(fromBrowse=false){
     controller=new AbortController()
     choices.pending()
     const q=input.value.trim()
+    const recent=q||number!==1?[]:knownChoices()
+    showKnown(recent)
     const params=new URLSearchParams({scope_kind:'fleet',kinds:'agents',limit:'10',page:String(number),q,sort:q?'match':'name',include_host_names:'1'})
     try{
-      const response=await readApi('fleet/resources?'+params,controller.signal)
+      const response=await readApi('fleet/resources?'+params,controller.signal,'high')
       if(request!==sequence||!valid())return
       const agents=response.resources?.agents
       if(!Array.isArray(agents?.items)||!agents.page)throw Error('Inventory unavailable')
+      if(!q&&number===1)rememberInventory(agents.items)
+      const previous=known.contains(document.activeElement)?document.activeElement.dataset.star:''
+      showKnown([])
       const total=agents.page.total_items
       count.textContent=validCount(total)?num(total)+(total===1?' workload':' workloads'):'Workloads'
       draw(results,agents.items.filter(a=>a?.agent_id).map(a=>choice(a,a.agent_id,a.name||a.agent_id,
@@ -7331,16 +7423,17 @@ function chooseWorkload(fromBrowse=false){
         plain('Previous','work-prev','chevron-left',agents.page.has_previous?'':'disabled')+`<span>Page ${num(number)}</span>`+
         plain('Next','work-next','chevron-right',agents.page.has_next?'':'disabled'))
       results.scrollTop=0
+      if(previous)([...results.querySelectorAll('.work-choice')].find(el=>el.dataset.star===previous)||input).focus({preventScroll:true})
     }catch{
       if(request===sequence&&valid()){
-        count.textContent='Inventory unavailable'
+        showKnown([]);count.textContent='Inventory unavailable'
         draw(results,empty('Could not read workloads','Check your connection and try again.',btn('Try again','work-retry','refresh-cw')))
       }
     }finally{if(request===sequence&&valid())choices.settled()}
   }
   input.oninput=()=>{
     controller?.abort();sequence++;clearTimeout(timer);number=1
-    count.textContent='';choices.pending(true)
+    count.textContent='';showKnown([]);choices.pending(true)
     timer=setTimeout(load,150)
   }
   modal.querySelector('.work-picker').onclick=event=>{
@@ -7647,7 +7740,7 @@ function connectServer(id='',name=''){
 function connectionTarget(){
   const select=by('setup-target-server'),label=by('ns-connection-target')
   if(!label||!select)return
-  const text=select.value?'Setup target · '+select.selectedOptions[0].textContent+
+  const text=select.getAttribute('aria-busy')==='true'?'Checking your selected server…':select.value?'Setup target · '+select.selectedOptions[0].textContent+
     (window.APP_CONFIG?.demo_mode?'':' · '+select.value):'Choose a registered server.'
   if(label.textContent!==text)label.textContent=text
 }
@@ -8237,6 +8330,16 @@ function renderWorkloads() {
   totals.hidden=!summary
   if(summary)draw(totals,`<span>App checks · ${current&&!complete?'Shown here · ':search||!complete?'Whole fleet · ':''}${num(stats.healthy)} healthy · ${num(stats.unhealthy)} unhealthy · ${num(stats.unknown)} unconfirmed</span>${link('View service catalog','catalog')}`)
 }
+function reviewSetupReplies(){
+  if(!APP_CONFIG.demo_mode||!operating()||!allowed('workspace.read'))return
+  const rows=list(fleetData?.receipts?.items).filter(r=>r.command==='restart'&&r.outcome_unknown&&
+    ['starter-setup','demo-placement'].includes(r.issued_by))
+  if(!rows.length)return toast('No missing replies in the current report.','info')
+  sheet('Setup history',note('These earlier commands did not return a final result in time. A later health check describes the running app.')+
+    '<div class="opts">'+rows.map(r=>row(window.ivReceiptSummary(r).target||'Starter app',
+      localWhen(r.issued_at,records?.server_now),'history',actionKey('receipt',r.command_id))).join('')+'</div>'+
+    '<div class="footactions">'+link('View workloads','deployments','box')+btn('Done','close','','primary')+'</div>',{lead:workspace})
+}
 function historyRows() {
   const receipts=list(fleetData?.receipts?.items)
   const section=by('star-history')
@@ -8253,7 +8356,11 @@ function historyRows() {
   const visibleReceipts=receipts.filter(r=>!(automatic(r)&&r.issued_by==='starter-setup'&&
     r.status==='cancelled'&&r.last_source==='command-superseded'&&!r.outcome_unknown&&
     !r.acked_at&&!r.first_offer_at&&r.issued_at>0&&placements.get(target(r))>=r.issued_at))
-  const content=visibleReceipts.filter((record,index)=>index<preferred||record.outcome_unknown||['queued','acknowledged'].includes(record.status)).map(record=>{
+  const uncertain=visibleReceipts.filter(record=>automatic(record)&&record.outcome_unknown)
+  // Preserve the original receipts. A later successful health check cannot
+  // prove a particular setup command ran. Batch the missing replies once.
+  const group=new Set(uncertain)
+  const content=visibleReceipts.filter(record=>!group.has(record)).filter((record,index)=>index<preferred||record.outcome_unknown||['queued','acknowledged'].includes(record.status)).map(record=>{
     const info=window.ivReceiptSummary(record)
     let title=[record.command||'Operation',info.target].filter(Boolean).join(' · ')
     let detail=[info.issuer,info.status,info.reason].filter(Boolean).join(' · ')
@@ -8269,8 +8376,11 @@ function historyRows() {
     return row(title,detail,'history',actionKey('receipt',record.command_id||info.id),
       `<time class="time">${localWhen(record.completed_at||record.issued_at,records?.server_now)}</time>`)
   }).join('')
+  const setup=uncertain.length?row(uncertain.length===1?'One setup reply missing':num(uncertain.length)+' setup replies missing',
+    'The launcher did not confirm these earlier commands in time. Check current app health in Workloads.',
+    'history','missing-setup'):''
   draw(section,`<div class="sect"><h2>Recent operations</h2>${arrow('View all','go:trust-receipts')}</div>`+
-    (content||`<p class="pad padtop">${fleetData?'No retained command receipts in this scope.':'Waiting for command receipts…'}</p>`))
+    (setup+content||`<p class="pad padtop">${fleetData?'No retained command receipts in this scope.':'Waiting for command receipts…'}</p>`))
 }
 function renderFleet() {
   const inv=scope().kind==='fleet'?latest.quickStatus?.inventory||latest.lastStatus?.inventory:null
@@ -8482,7 +8592,7 @@ async function refresh(force=false) {
   }
   const generation=++version
   inFlight?.abort()
-  const ctl=inFlight=new AbortController()
+  const ctl=inFlight=new AbortController(), connection=connectivityEpoch
   ctl.key=key
   const token=identity()
   const controller=AbortSignal.any([ctl.signal,AbortSignal.timeout(12500)])
@@ -8521,7 +8631,18 @@ async function refresh(force=false) {
       const payload=await readApi('fleet/resources?'+query,controller)
       return {...payload.resources,server_time:payload.server_time}
     }
-    const result=await window.ivDesk.resources('agents,hosts,receipts',selected,'',selected.kind==='fleet'?8:24,controller,'attention')
+    const result=await window.ivDesk.resources('agents,hosts,receipts',selected,'',selected.kind==='fleet'?8:24,controller,'attention',fleetData?'auto':'high')
+    if(active()&&validInventory(result)&&selected.kind==='fleet')rememberInventory(result.agents.items)
+    // An inventory response may paint the read-only header before slower logs.
+    // Commands, incident matching and receipts still wait for both snapshots.
+    if(active()&&!controller.aborted&&!fleetData&&!records&&!operation&&!selectedRequest&&onOverview()&&
+        !mapVisible&&!fleetPanel&&selected.kind==='agent'&&validInventory(result)){
+      const a=result.agents.items.find(r=>r.agent_id===selected.id&&(!selected.hostId||selected.hostId===r.launcher_host_id))
+      if(a){
+        draw(by('star-lens'),`<div class="head"><div class="titlebox">${workPath()}<h1 id="star-detail-title" tabindex="-1">${e(a.name||selected.label)}</h1></div></div>
+          <div class="panel pad" role="status">${e(a.host_label||selected.label)} · ${e(health(a).label)}<p class="micro">Loading recent requests…</p></div>`)
+      }
+    }
     if(!fleetData && firstFleetRead() && validInventory(result)){
       fleetData=result
       reportNow(fleetData,'server_time')
@@ -8531,7 +8652,7 @@ async function refresh(force=false) {
   }
   async function requests(){
     if(!allowed('logs.read'))return emptyList()
-    const result=await readApi('investigations?'+params,controller)
+    const result=await readApi('investigations?'+params,controller,records?'auto':'high')
     if(active())await loadCheckProgress(result,controller)
     if(firstFleetRead() && awaitingRequests() && Array.isArray(result?.items)){
       records=result
@@ -8546,6 +8667,10 @@ async function refresh(force=false) {
   if (!active())return
   refreshError=detailError=''
   if (assets.status==='fulfilled' && validInventory(assets.value)) {
+    // Browsers can report offline while the dashboard is reachable. Require
+    // a successful in-scope read initiated since the last offline event.
+    if(connection===connectivityEpoch&&events.status==='fulfilled'&&Array.isArray(events.value?.items))
+      workspaceOffline=false
     fleetData=assets.value
     reportNow(fleetData,'server_time')
     if(mapVisible)mapPage=Math.max(fleetData.agents.page?.number||1,fleetData.hosts.page?.number||1)
@@ -10962,7 +11087,9 @@ function installControls(){
 function update(data) {
   if(!current())return
   const changedIssues=newFleetSignals(latest.reportedIssues,data.reportedIssues)
+  const inventoryChanged=latest.quickStatus?.server_time!==data.quickStatus?.server_time
   latest=data
+  if(inventoryChanged&&scope().kind==='fleet')rememberInventory(latest.quickStatus?.overview?.rows)
   reportNow(latest.quickStatus,'server_time')
   if (data.viewName && data.viewName!==activeView)viewChanged(data.viewName,false)
   if (activeView==='overview' && selectionToken!==identity()) {
@@ -11117,6 +11244,7 @@ function activate(control) {
     }
     case 'logs-at':return openOutput(selected,false)
     case 'request-detail':return requestDetail(selectedReport())
+    case 'missing-setup':return reviewSetupReplies()
     case 'receipt':return showReceipt(first)
     case 'monitor':return monitorReview()
     case 'link-check':return linkCheck(first)
@@ -11238,7 +11366,7 @@ function start() {
     if(type==='online'||type==='pageshow')workspaceOffline=navigator.onLine===false
     if(operating()){fleetWarning();refresh(true);refreshActivity()}
   })
-  window.addEventListener('offline',()=>{workspaceOffline=true;fleetWarning()})
+  window.addEventListener('offline',()=>{++connectivityEpoch;workspaceOffline=true;fleetWarning()})
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh(true);refreshActivity()}else{clearTimeout(readTimer);stopActivity()}})
   window.addEventListener('pagehide',()=>{++version;inFlight?.abort();inFlight=null;clearTimeout(readTimer)})
   window.addEventListener('iv:fleet-scope-change',()=>queueMicrotask(()=>{
@@ -11261,6 +11389,7 @@ function start() {
     }
     if(modal.open && modal.matches('.work-switch,.incident-report'))dismiss(false)
     renderContext()
+    if(activeView==='security'&&matchesFocus(scope()))window.ivFocusPolicy?.()
   }))
   installWorkloadHints()
   window.addEventListener('iv:show-map',()=>{

@@ -78,8 +78,9 @@
     const keys=['allowed','blocked','limited','decoy','unknown']
     const totals=keys.map(key=>buckets.every(b=>count(b[key]))?buckets.reduce((n,b)=>n+b[key],0):null)
     const valid=totals.every(count)&&totals.reduce((a,b)=>a+b,0)===summary.requests
-    const describe=valid&&summary.requests>0?Object.values(labels).map((s,i)=>s+' '+num(totals[i])).join(' · '):''
-    const gateway=summary.requests>0?'Gateway · '+tally(summary.requests,'request'):'No gateway request totals reported'
+    const same=valid&&outcomes&&Object.keys(labels).every((key,i)=>totals[i]===outcomes[key])
+    const describe=valid&&summary.requests>0&&!same?Object.values(labels).map((s,i)=>s+' '+num(totals[i])).join(' · '):''
+    const gateway=same?'Gateway totals match':summary.requests>0?'Gateway · '+tally(summary.requests,'request'):'No gateway request totals reported'
     paint('pl-gateway','<span><strong>'+gateway+'</strong>'+(describe?' · '+describe:'')+'</span>'+
       '<span>'+coverage+(summary.reported_minutes<buckets.length?' · Missing minutes are unknown':'')+'</span>')
   }
@@ -118,6 +119,8 @@
       set('pl-source-count',items.length?num(start+1)+'–'+num(start+items.length)+' of '+tally(info.total_items,'workload'):'No matching workloads.')
     }
     if(active&&document.activeElement===document.body)by('pl-find').focus({preventScroll:true})
+    const multiple=!!(info?.has_previous||info?.has_next)
+    by('pl-source-prev').hidden=by('pl-source-next').hidden=!multiple
     by('pl-source-prev').disabled=!info?.has_previous
     by('pl-source-next').disabled=!info?.has_next
   }
@@ -135,7 +138,7 @@
     by('pl-coverage').dataset.partial=String(partial)
     by('pl-coverage').hidden=!notice
     by('pl-jump').hidden=false
-    set('pl-jump',source.scope_required?'Choose workload for events':'View events')
+    set('pl-jump',source.scope_required?'Choose workload':'View requests')
     by('pl-scope').hidden=!source.scope_required
     by('pl-content').hidden=!!source.scope_required
     if(source.scope_required){
@@ -161,7 +164,11 @@
   function matches(rows){
     const distinct=key=>Array.from(new Set(rows.map(r=>r[key]).filter(Boolean))).sort()
     options(stack,distinct('stack_name'),'All stacks',key=>key)
-    options(agent,distinct('agent_id'),'All workloads',name)
+    const focus=window.getFleetScope?.()
+    const one=focus?.kind==='agent'&&focus.id&&rows.every(row=>row.agent_id===focus.id)
+    // Narrowing focus never broadens an existing filter under the operator.
+    agent.parentElement.hidden=!!one&&!agent.value
+    options(agent,distinct('agent_id'),one?focus.label||'Focused workload':'All workloads',name)
     const term=search.value.toLowerCase().trim()
     const filter=JSON.stringify([term,stack.value,agent.value,policy.value,status.value])
     if(filter!==lastFilter){lastFilter=filter;page=1}
@@ -245,6 +252,7 @@
     patchRows('pl-group-rows',markup,'pl-results')
     if(selected?.isConnected&&document.activeElement===selected)
       by('dashboard-page-scroll').scrollTop+=selected.getBoundingClientRect().top-before
+    by('pl-prev').hidden=by('pl-next').hidden=pages===1
     set('pl-page',num(first+1)+'–'+num(first+visible.length)+' of '+num(groups.length)+' '+modes[mode].toLowerCase()+' · HTTP 5xx first')
     by('pl-prev').disabled=page===1
     by('pl-next').disabled=page===pages
@@ -265,7 +273,7 @@
       _pipelineLogs.length?'No matches in '+tally(_pipelineLogs.length,'loaded row'):'' )
     by('pl-errors').hidden=!(summary.errors||status.value==='5')
     by('pl-errors').setAttribute('aria-pressed',String(status.value==='5'))
-    set('pl-retention',summary.identified?'Counts use one request per workload and request ID across the matching rows.':'Request IDs are incomplete. Counts use rows.')
+    set('pl-retention',summary.identified?'Each request counts once per workload.':'Some request IDs are missing. Counts use rows.')
   }
   function render(scroll){
     if(!source||source.logs!==_pipelineLogs){reset();return}
@@ -278,7 +286,8 @@
     // A quiet stream can grow busy. Group it unless an operator already
     // chose a view or began inspecting individual records.
     if(!mode&&_pipelineLogs.length>12)
-      mode=feed.contains(document.activeElement)||feed.scrollTop||expandedPipelineLogIds.size?'event':'agent'
+      mode=feed.contains(document.activeElement)||feed.scrollTop||expandedPipelineLogIds.size?'event':
+        window.getFleetScope?.()?.kind==='agent'?'route':'agent'
     const active=mode||'event',events=active==='event'||!!drill
     const rows=drill?result.filter(row=>dimension(row,drill.mode)===drill.key):result
     const limit=getLogLimitValue('pipeline-log-limit',500),summary=stats(rows)
@@ -665,20 +674,52 @@
           const pipelineRows = document.createDocumentFragment();
           (
             d.slice(0, pipelineLimit).forEach((t, n) => {
-              const o = t.rowKey,
-                r = expandedPipelineLogIds.has(o),
-                s = t.final_decision || t.decision || t.stack_decision || "unknown",
-                a =
-                  "block" === s
-                    ? "text-red-400"
-                    : "deceive" === s
-                      ? "text-amber-400"
-                      : "text-emerald-400",
-                i = document.createElement("div");
+              const o=t.rowKey, r=expandedPipelineLogIds.has(o);
+              const s=t.final_decision||t.decision||t.stack_decision;
+              const verdict=value=>({
+                allow:"Allowed",block:"Blocked",deceive:"Decoy",ratelimit:"Rate limited"
+              })[String(value||"").toLowerCase().replace(/[_ -]/g,"")]||"Unreported";
+              const rawRisk=t.risk_score??t.stack_risk_score;
+              const risk=Number.isFinite(rawRisk)?rawRisk.toLocaleString():"—";
+              const code=Number(t.http_status);
+              const http=Number.isInteger(code)&&code>=100&&code<=599?code:"unknown";
+              const reason=t.final_reason||t.decision_reason||t.stack_reason||"";
+              const steps=Array.isArray(t.logs)?t.logs:[];
+              const i=document.createElement("div");
               ((i.id = o),
                 (i.className = "operator-log-row pipeline-log-row"),
                 (i.style.borderColor = "var(--table-border)"),
-                (i.innerHTML = `\n                    <div class="px-5 py-4 cursor-pointer" role="button" tabindex="0" aria-expanded="${r}" aria-controls="pipeline-log-detail-${o}" onclick="togglePipelineLogDetails('${o}')">\n                        <div class="grid grid-cols-[140px_1fr_140px_120px_24px] gap-4 items-center text-xs">\n                            <span class="font-mono-cli" style="color: var(--text-subtle)">${logTime(t.time)}</span>\n                            <div class="min-w-0">\n                                <div class="font-bold truncate" style="color: var(--text-main)">${escapeHtml(t.stack_name || "Unnamed Stack")}</div>\n                                <div class="operator-log-line truncate" style="color: var(--text-muted)">${escapeHtml(t.method)} ${escapeHtml(t.path)} · ${escapeHtml(agentNames[t.agent_id] || t.agent_id || "Unknown Node")}</div>\n                            </div>\n                            <span class="font-mono-cli ${a}">Policy · ${escapeHtml(s)}<br><span style="color:var(--text-main)">HTTP ${Number(t.http_status)>=100&&Number(t.http_status)<=599?Number(t.http_status):"unknown"}</span></span>\n                            <span class="font-mono-cli" style="color: var(--text-muted)">risk ${t.risk_score ?? t.stack_risk_score ?? 0}</span>\n                            <i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${r ? "rotate-180" : ""}" id="pipeline-log-icon-${o}"></i>\n                        </div>\n                    </div>\n                    <div id="pipeline-log-detail-${o}" class="${r ? "" : "hidden"} px-5 py-4 border-t" style="border-color: var(--table-border)">\n                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Request</div>\n                                <pre class="operator-code-block text-blue-300">${escapeHtml(JSON.stringify({ http_status:t.http_status??"unknown", method: t.method, path: t.path, agent: agentNames[t.agent_id] || t.agent_id, ip: t.ip }, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Decision</div>\n                                <pre class="operator-code-block text-amber-300">${escapeHtml(JSON.stringify({ decision: s, reason: t.final_reason || t.decision_reason || "", stack_decision: t.stack_decision, stack_reason: t.stack_reason, risk_score: t.risk_score ?? t.stack_risk_score ?? 0, phase: t.phase || "" }, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Low-Level Logs</div>\n                                <pre class="operator-code-block text-emerald-300">${escapeHtml(JSON.stringify(t.logs || [], null, 2))}</pre>\n                            </div>\n                        </div>\n                    </div>\n                `),
+                (i.innerHTML = `
+                  <div class="pl-open" role="button" tabindex="0" aria-expanded="${r}" aria-controls="pipeline-log-detail-${o}" onclick="togglePipelineLogDetails('${o}')">
+                    <div class="grid">
+                      <span class="pl-time">${logTime(t.time)}</span>
+                      <div class="pl-request">
+                        <strong>${escapeHtml(t.method||"Request")} ${escapeHtml(t.path||"Path unavailable")}</strong>
+                        <span>${escapeHtml(agentNames[t.agent_id]||t.agent_id||"Unknown workload")} · ${escapeHtml(t.stack_name || "Unnamed Stack")}</span>
+                      </div>
+                      <span class="pl-result">${escapeHtml(verdict(s))}<span>HTTP ${http}</span></span>
+                      <span class="pl-score">Risk ${risk}</span>
+                      <i data-lucide="chevron-down" id="pipeline-log-icon-${o}" class="w-4 h-4 ${r?"rotate-180":""}"></i>
+                    </div>
+                  </div>
+                  <div id="pipeline-log-detail-${o}" class="pl-path ${r?"":"hidden"}">
+                    <div class="pl-path-summary">
+                      <div><span>Request</span><strong>${escapeHtml(t.method||"—")} ${escapeHtml(t.path||"Unknown path")}</strong></div>
+                      <div><span>Stack decision</span><strong>${escapeHtml(verdict(t.stack_decision))}</strong></div>
+                      <div><span>Final decision</span><strong>${escapeHtml(verdict(t.final_decision||t.decision))}</strong></div>
+                      <div><span>Response</span><strong>HTTP ${http}</strong></div>
+                    </div>
+                    ${reason?"<p>"+escapeHtml(reason)+"</p>":""}
+                    <h4>Reported stages</h4>
+                    ${steps.length?"<ol>"+steps.map(stage=>"<li><strong>"+escapeHtml(stage?.stage||stage?.stack||"Gateway")+"</strong><span>"+
+                       escapeHtml(typeof stage==="string"?stage:stage?.message||"No detail reported")+"</span></li>").join("")+"</ol>":"<p>No stage details were retained for this event.</p>"}
+                    <details><summary>Technical details</summary><pre class="operator-code-block">${escapeHtml(JSON.stringify({
+                      request_id:t.request_id,method:t.method,path:t.path,agent:agentNames[t.agent_id]||t.agent_id,ip:t.ip,
+                      http_status:t.http_status??null,decision:t.final_decision||t.decision,reason:t.final_reason||t.decision_reason,
+                      stack_name:t.stack_name,stack_decision:t.stack_decision,stack_reason:t.stack_reason,
+                      risk_score:t.risk_score??t.stack_risk_score??null,phase:t.phase,logs:t.logs||[]
+                    },null,2))}</pre></details>
+                  </div>`),
                 (() => {
                   if(!t.request_id || !window.ivWorkspace?.canView("network"))return;
                   const link=document.createElement("button");
@@ -686,7 +727,7 @@
                   // dataset accepts the original value, unlike an HTML string attribute.
                   link.dataset.runtimeTrace=JSON.stringify("request:"+t.request_id);
                   link.dataset.workload=t.agent_id;
-                  i.lastElementChild.prepend(link);
+                  i.lastElementChild.querySelector("details").before(link);
                 })(),
                 pipelineRows.appendChild(i));
             }),

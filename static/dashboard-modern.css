@@ -8946,6 +8946,59 @@ html[data-iv-material] body.iv-signed #dashboard-page-scroll #view-pipeline-logs
     & .pl-workspace #pipeline-analytics-cards {grid-template-columns:minmax(0,1fr)!important}
   }
 }
+
+/* Show the request before its raw event. The disclosure keeps the original details. */
+html[data-iv-material] body.iv-signed #dashboard-page-scroll #view-pipeline-logs #pipeline-observations {
+  & :is(.pl-filters>div,.pl-paging button)[hidden]{display:none!important}
+  & .pl-open {font-size:14px;line-height:1.45;cursor:pointer}
+  & .pl-open:focus-visible {outline:2px solid var(--iv-link,var(--accent));outline-offset:-3px}
+  & .pl-request, & .pl-result {display:grid;gap:4px;min-width:0}
+  & .pl-request strong{font-weight:550;overflow-wrap:anywhere}
+  & .pl-request span,& .pl-time,& .pl-score,& .pl-result span{font-size:13px;color:var(--sub)}
+  & .pl-path:not(.hidden) {padding:16px var(--pad) 20px;display:grid;gap:16px;border-top:1px solid var(--line);font-size:14px;line-height:1.5}
+  & .pl-path-summary {display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr));gap:16px}
+  & .pl-path-summary>div {border-left:2px solid var(--line);padding:4px 12px;display:grid;align-content:start;gap:4px;min-width:0}
+  & .pl-path-summary span,& .pl-path li span {color:var(--sub)}
+  & .pl-path :is(strong,h4) {font-weight:550;font-size:14px}
+  & .pl-path > p {color:var(--sub);margin:0}
+  & .pl-path :is(ol,h4) {margin:0}
+  & .pl-path ol {padding-left:24px;list-style:decimal}
+  & .pl-path li {padding:8px 0 8px 8px;border-top:1px solid var(--line)}
+  & .pl-path li span{display:block;overflow-wrap:anywhere}
+  & .pl-path summary{cursor:pointer;font-size:14px;line-height:1.5;padding:12px 0;color:var(--sub)}
+  & .pl-path button[data-runtime-trace] {justify-self:start;max-width:100%;margin:0}
+  & .pl-path pre{overflow:auto;max-height:260px;font-size:13px;line-height:1.5;padding:16px}
+  @media(min-width:1100px){
+    & .pl-filters:has(div[hidden] #pipeline-log-agent-filter){grid-template-columns:minmax(0,1.45fr) repeat(3,minmax(0,1fr))}
+    & .pl-filters:has(div[hidden] #pipeline-log-agent-filter):has(#pl-limit:not([hidden])){grid-template-columns:minmax(0,1.45fr) repeat(4,minmax(0,1fr))}
+  }
+  @media(max-width:900px){
+    & .pl-path-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+    & .pl-open>.grid .pl-score{grid-row:3;grid-column:2/4;text-align:right;white-space:nowrap}
+    & .pl-open>.grid .pl-result{grid-row:3;grid-column:1;display:flex;gap:4px 8px;align-items:center;flex-wrap:wrap}
+    & .pl-open>.grid .pl-result span{white-space:nowrap}
+  }
+}
+html[data-iv-material] body.iv-signed #dashboard-page-scroll #view-pipelines {
+  & .pl-controls-head {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
+  & .pl-controls-head>div:first-child{min-width:0;flex:1 1 340px}
+  & #pipeline-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;max-width:100%}
+  & #pipeline-actions>button{min-height:44px;font-size:14px;letter-spacing:normal;text-transform:none;white-space:normal;padding-inline:14px}
+  & #pipeline-save-targets{display:block;overflow-wrap:anywhere;margin-top:8px;color:var(--text-main)}
+  & #policy-composer{display:grid;gap:16px;padding:24px}
+  & #protection-draft-form {gap:16px}
+  & #protection-draft-form .policy-flow {display:flex;align-items:center;flex-wrap:wrap;gap:12px;font-size:14px}
+  & #protection-draft-form .policy-flow span {overflow-wrap:anywhere;border:0;padding:0}
+  & #protection-draft-form button{min-height:44px}
+  & #policy-preview-note{font-size:14px;color:var(--text-muted);line-height:1.5}
+  @media (max-width:768px) {
+    & .pl-controls-head>div:first-child{flex:0 1 auto;width:100%}
+    & #pipeline-actions {justify-content:flex-start;width:100%}
+    & #pipeline-actions>button {flex:auto}
+    & #policy-composer{padding:16px}
+    & #protection-draft-form .policy-flow{gap:8px}
+  }
+}
 /* Server and workspace workflows use the shared black surface and controls. */
 html[data-iv-material] body.iv-signed {
   .ns-operation-nav {display:flex;flex-wrap:wrap;gap:12px;padding:0 0 24px;border-bottom:1px solid var(--table-border,#262626);margin-bottom:24px}
@@ -9329,6 +9382,33 @@ body.iv-signed .journey-follow-veil{
   position:fixed;inset:auto;z-index:45;touch-action:pan-y;
 }
 body.iv-signed .journey-follow-veil[hidden]{display:none!important}
+
+/* The optional walkthrough uses the same focus and blur layer as setup. */
+#north-star-follow .journey-follow-buttons [hidden]{display:none!important}
+.iv-northstar :is(#star-chrome,#ns-directory) :is([data-guide-link],[data-guide-target]) {
+  outline:2px solid var(--iv-link,var(--accent));outline-offset:3px
+}
+.iv-northstar #dashboard-page-scroll {
+  & #evaluation-proof {
+    display:flex;align-items:center;justify-content:space-between;
+    flex-wrap:wrap;gap:16px;border-top:1px solid var(--table-border);
+    padding-block:16px;min-width:0
+  }
+  & #evaluation-proof[hidden], & #evaluation-proof [hidden],
+  & #evaluation-proof .ns-setup-history,
+  & #trust-console-copy:disabled, & #trust-console-command-details:has(#trust-console-command:empty) {display:none!important}
+  & #evaluation-proof .ns-request-result{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere;flex:1 1 320px}
+  & .ns-request-result strong{font-size:15px;line-height:1.4;color:var(--text-main)}
+  & .ns-request-result span{font-size:14px;line-height:1.5;color:var(--text-muted)}
+  & #evaluation-proof .ns-request-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;max-width:100%}
+  & .ns-request-actions button {min-height:44px;white-space:normal;overflow-wrap:anywhere}
+  & #trust-console-download-status {color:var(--text-muted);line-height:1.55}
+  & #setup-target-server[aria-busy=true] {cursor:progress}
+}
+@media(max-width:600px) {
+  .iv-northstar #evaluation-proof .ns-request-actions {width:100%}
+  .iv-northstar #evaluation-proof .ns-request-actions button{flex:1 1 124px}
+}
 /* Native task instructions are an explicitly opened contextual drawer.
    Immersive first-run orientation keeps its existing full-window presentation. */
 html[data-iv-material] body.iv-signed.iv-northstar #workspace-tour:not([hidden]) {
@@ -9435,4 +9515,167 @@ html[data-iv-material] body.iv-signed #dashboard-page-scroll {
   body.iv-signed #dashboard-page-scroll .ns-signing-options{display:grid;grid-template-columns:auto auto auto;width:100%;gap:8px}
   body.iv-signed #dashboard-page-scroll .ns-signing-options button{font-size:13px;min-height:44px;padding:8px}
   body.iv-signed #dashboard-page-scroll #ra-copy-console{width:100%}
+}
+/* Security uses the full workspace line. Keep the policy target separate from the activity filter. */
+html[data-iv-material] body.iv-signed.iv-northstar #dashboard-page-scroll #view-security {
+  --protection-panel-width:100%;
+  --policy-rule-line:var(--panel-border,var(--line));
+  --policy-text:var(--text-main);
+  --policy-muted:var(--text-muted);
+  --policy-focus:var(--iv-link,var(--accent));
+  min-width:0;
+  & > [hidden], & .policy-options [hidden], & #policy-target-warning[hidden],
+  & .ga-inventory nav[hidden], & #policy-follow[hidden], & .policy-options .hidden {display:none!important}
+  & > .policy-switch {
+    display:flex;gap:24px;flex-wrap:wrap;align-items:center;
+    margin:0 0 24px; border-bottom:1px solid var(--policy-rule-line);padding:0;
+  }
+  & .policy-switch > button {
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    line-height:1.4;font-size:15px;font-weight:550;
+    color:var(--policy-muted);background:transparent;letter-spacing:normal;text-transform:none;
+    min-height:44px;padding:8px 0;border:0;border-radius:0;border-bottom:2px solid transparent;
+  }
+  & .policy-switch > button:is(:hover,:focus-visible,.active){color:var(--policy-text)}
+  & .policy-switch > button.active{border-bottom-color:var(--policy-focus)}
+  & #policy-controls {
+    display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;
+    padding:0;margin:0 0 24px;min-width:0;
+  }
+  & :is(.policy-identity,.policy-rule-label,.policy-options,.policy-return,#policy-target-warning,#sec-inherit-toggle-wrap){
+    display:flex;align-items:center;gap:16px;min-width:0;max-width:100%;
+  }
+  & .policy-identity{flex:1 1 348px}
+  & :is(.policy-identity,.policy-rule-label)>:last-child{min-width:0;overflow-wrap:anywhere}
+  & :is(.policy-identity,.policy-rule-label) strong{display:block;color:var(--policy-text);font-size:16px;line-height:1.4;font-weight:600;letter-spacing:-.02em}
+  & #policy-target-name{font-size:20px}
+  & .policy-caption {font-weight:500;font-size:13px;color:var(--policy-muted)}
+  & .policy-symbol {
+    display:grid;place-items:center;flex:0 0 40px;height:40px;
+    color:var(--policy-text);border:1px solid var(--policy-rule-line);border-radius:10px;
+  }
+  & .policy-symbol svg{width:19px;height:19px}
+  & .policy-identity .policy-symbol{width:48px;flex-basis:48px;height:48px;color:var(--policy-focus)}
+  & .policy-identity .policy-symbol svg{width:24px;height:24px}
+  & #policy-target-note, & .policy-help{display:block;margin:4px 0 0;font-size:14px;color:var(--policy-muted);line-height:1.45}
+  & .policy-options {justify-content:flex-end;flex-wrap:wrap;gap:12px;align-items:center}
+  & .policy-options:has([open]){flex:1 1 100%;justify-content:flex-start}
+  & :is(#policy-editor-status,#policy-target-note,#policy-target-status):empty{display:none}
+  & #sec-inherit-toggle-wrap {margin:0;border:0;padding:0;gap:12px;min-height:0}
+  & #sec-inherit-toggle-wrap>span{font-size:14px;font-weight:500;letter-spacing:normal;text-transform:none;color:var(--policy-muted)!important}
+  & #sec-inherit-toggle-wrap>label{cursor:pointer;margin:0;align-self:center}
+  & #sec-inherit-toggle-wrap {align-self:center;align-items:center!important}
+  & #sec-inherit-toggle-wrap .toggle-track {margin:0}
+  & #policy-target-picker {max-width:100%;min-width:0;padding:0;border:0}
+  & #policy-target-picker>summary {
+    display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;
+    width:fit-content;border:1px solid var(--strong,var(--input-border));border-radius:8px;
+    padding:8px 14px;line-height:1.35;font-size:14px;color:var(--policy-text);font-weight:550;
+  }
+  & #policy-target-picker>summary::before{display:none}
+  & #policy-target-picker>summary::after{content:"";border:solid currentColor;border-width:0 1.5px 1.5px 0;width:7px;height:7px;transform:rotate(45deg) translateY(-1px)}
+  & #policy-target-picker[open]{flex-basis:100%;padding:16px;border-radius:10px;border:1px solid var(--policy-rule-line)}
+  & #policy-target-picker[open]>summary::after{transform:rotate(225deg)}
+  & #policy-target-picker[open]>:not(summary){margin-top:12px}
+  & #policy-target-picker>label{display:block;color:var(--policy-muted);font-size:14px}
+  & #policy-target-search{min-height:44px;width:100%;padding:10px 12px}
+  & #policy-target-results{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));max-height:258px;overflow:auto;padding:4px}
+  & #policy-target-results>button{height:auto;white-space:normal;overflow-wrap:anywhere;min-height:44px;justify-content:flex-start}
+  & #policy-target-results>[aria-pressed=true]{border-color:var(--policy-focus)}
+  & #policy-target-warning{flex-basis:100%;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px;border:1px solid var(--policy-rule-line);border-radius:8px;font-size:14px}
+  & #policy-target-warning>span{overflow-wrap:anywhere}
+  & .policy-return {flex-wrap:wrap;margin-block:0 16px;min-height:44px}
+  & #policy-back {display:flex;gap:8px;align-items:center;min-height:44px}
+  & #policy-back svg{width:16px;height:16px}
+  & #sec-panel-policy{padding:0;display:grid;gap:24px}
+  & .policy-list{min-width:0;border:1px solid var(--policy-rule-line);border-radius:12px;overflow:clip}
+  & :is(.policy-fields,.policy-rule){
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(108px,15%) minmax(180px,19%) 16px;
+    align-items:center;text-align:left;gap:20px;padding:20px 24px;width:100%;
+    font:inherit;text-transform:none;letter-spacing:normal;background:transparent;
+  }
+  & .policy-fields{padding-block:14px;font-size:13px;line-height:1.4;color:var(--policy-muted)}
+  & .policy-fields>:first-child{padding-left:56px}
+  & .policy-rule {border:0;border-top:1px solid var(--policy-rule-line);border-radius:0;cursor:pointer;white-space:normal;
+    height:auto;min-height:72px;color:var(--policy-text);box-shadow:none;line-height:1.4;}
+  & .policy-rule:is(:hover,:focus-visible) :is(.policy-symbol,strong),& .policy-rule:is(:hover,:focus-visible)>svg{color:var(--policy-focus)}
+  & .policy-rule:focus-visible{outline:2px solid var(--policy-focus);outline-offset:-3px}
+  & .policy-rule>svg{width:16px;height:16px;color:var(--policy-muted)}
+  & .policy-source{font-size:14px;color:var(--policy-muted)}
+  & .policy-setting{font-size:14px;font-weight:550;display:flex;align-items:center;gap:8px;overflow-wrap:anywhere;line-height:1.5}
+  & .policy-setting::before{content:"";display:block;width:7px;flex:0 0 7px;height:7px;border-radius:50%;background:var(--policy-muted)}
+  & .policy-setting[data-on=yes]::before{background:var(--policy-focus)}
+  & #gateway-groups{padding:0;margin:0;border:0;min-width:0}
+  & #gateway-groups>summary{cursor:pointer;min-height:44px;font-size:15px;color:var(--policy-text);padding:10px 0;font-weight:550}
+  & #gateway-groups[open]{border:1px solid var(--policy-rule-line);border-radius:12px;padding:16px 24px 24px}
+  & #sec-panel-overview .protection-composer {padding:24px;min-width:0}
+  & #sec-panel-overview .protection-composer>:not(:first-child){margin-top:12px}
+  & #sec-panel-overview :is(.ga-window,.ga-inventory nav,.ga-families){gap:8px;flex-wrap:wrap}
+  & #sec-panel-overview .ga-inventory nav:not([hidden]){display:flex}
+  & .policy-options button, & #sec-panel-overview .iv-button{min-height:44px}
+  & :is(#protection-archive, .sec-panel button.btn-primary, .sec-panel button.btn-secondary, .sec-panel button.btn-danger){
+    padding-inline:16px; min-height:44px; max-width:100%;
+    white-space:normal; overflow-wrap:anywhere;
+  }
+  & #protection-archive[hidden]{display:none!important}
+  & #protection-archive-rows:empty{margin-block:0}
+  & .policy-event-toolbar, & .policy-event-picker {
+    display:flex; align-items:center; gap:12px; min-width:0; flex-wrap:wrap;
+  }
+  & .policy-event-toolbar{justify-content:space-between}
+  & .policy-event-toolbar>label{font-size:14px; font-weight:550; color:var(--policy-text)}
+  & .policy-event-picker{max-width:100%}
+  & .policy-event-picker>:first-child{min-width:0; max-width:100%}
+  & .policy-event-picker #sec-events-filter{min-height:44px}
+}
+@container protection-view (max-width:820px) {
+  html[data-iv-material] body.iv-signed.iv-northstar #dashboard-page-scroll #view-security {
+    & > .policy-switch {gap:12px 20px;margin-bottom:16px}
+    & .policy-identity {flex-basis:100%}
+    & .policy-options {justify-content:space-between;width:100%;gap:8px}
+    & .policy-fields{display:none}
+    & .policy-rule {grid-template-columns:minmax(0,1fr) 16px;gap:8px 12px;padding:16px;align-items:center}
+    & .policy-rule:first-of-type{border-top:0}
+    & .policy-rule>svg{grid-column:2;grid-row:1/4}
+    & .policy-rule-label{gap:12px}
+    & .policy-source,& .policy-setting{grid-column:1;margin-left:52px;font-size:13px}
+    & .policy-source::before{content:"Source · "}
+    & .policy-help{font-size:13px}
+    & .policy-switch > button{font-size:14px}
+    & .policy-rule-label{align-items:flex-start}
+    & #sec-panel-overview .protection-composer, & #gateway-groups[open]{padding:16px}
+  }
+}
+@container protection-view (max-width:376px) {
+  html[data-iv-material] body.iv-signed.iv-northstar #dashboard-page-scroll #view-security {
+    & > .policy-switch{gap:8px;justify-content:space-between}
+    & .policy-switch > button{font-size:13px}
+    & #policy-target-picker>summary{padding-inline:10px}
+  }
+}
+
+/* Keep sibling sections one click away while editing a draft. */
+html[data-iv-material] body.iv-signed.iv-northstar #dashboard-page-scroll #view-security {
+  & #sec-panel-policy.policy-compact {display:block;margin-bottom:16px}
+  & .policy-compact :is(.policy-fields,.policy-help,.policy-symbol,.policy-source,.policy-setting,#gateway-groups),
+  & .policy-compact .policy-rule>svg{display:none!important}
+  & .policy-compact .policy-list{
+    display:flex;align-items:center;flex-wrap:wrap;gap:8px;
+    border:0;border-radius:0;overflow:visible;
+  }
+  & .policy-compact .policy-rule{
+    display:flex;align-items:center;justify-content:center;width:auto;min-height:44px;
+    padding:8px 14px;border:1px solid var(--policy-rule-line);border-radius:8px;
+  }
+  & .policy-compact .policy-rule strong{font-size:14px;font-weight:550;color:var(--policy-muted)}
+  & .policy-compact .policy-rule.active{border-color:var(--policy-focus)}
+  & .policy-compact .policy-rule:is(.active,:hover,:focus-visible) strong{color:var(--policy-text)}
+}
+@container protection-view (max-width:620px) {
+  html[data-iv-material] body.iv-signed.iv-northstar #dashboard-page-scroll #view-security {
+    & .policy-compact .policy-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+    & .policy-compact .policy-rule {width:100%;padding-inline:12px}
+    & .policy-event-toolbar{flex-direction:column; align-items:stretch; gap:10px}
+    & .policy-event-picker>:first-child{flex:1 1 180px; width:100%}
+  }
 }

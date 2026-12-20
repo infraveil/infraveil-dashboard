@@ -1,32 +1,19 @@
-<div
-            id="view-security"
-            class="view-section hidden max-w-7xl mx-auto pb-8"
-          >
-            <div class="flex flex-wrap gap-4 justify-between items-end mb-6">
-              <div>
-                <h2 class="text-xl font-light" style="color: var(--text-main)">
-                  Security Policy
-                </h2>
-                <p class="text-sm mt-1" style="color: var(--text-muted)">
-                  Configure protection for traffic routed through the managed gateway.
-                  Activity follows the fleet selection; the policy target determines where edits apply.
-                </p>
-              </div>
-              <div class="flex flex-wrap items-center gap-3 max-w-full">
-                <div class="flex flex-wrap items-center gap-2">
-                  <div
-                    class="text-[10px] uppercase tracking-widest font-bold shrink-0"
-                    style="color: var(--text-subtle)"
-                  >
-                    Policy target
-                  </div>
-                  <details id="policy-target-picker"><summary>Edit policy for Entire workspace</summary>
-                    <button type="button" id="policy-target-all" class="iv-button">Use the workspace policy</button>
-                    <label for="policy-target-search">Find a workload override</label><input id="policy-target-search" class="ink-input" type="search" autocomplete="off">
-                    <p id="policy-target-status" role="status"></p><div id="policy-target-results"></div>
-                    <nav aria-label="Policy targets"><button type="button" class="iv-button" id="policy-target-prev">Previous</button><button type="button" class="iv-button" id="policy-target-next">Next</button></nav>
-                  </details><select id="sec-scope-select" hidden aria-label="Selected policy edit target" onchange="reloadSecurityTarget()"><option value="global">Entire workspace</option></select>
-                </div>
+<div id="view-security" class="view-section hidden pb-8" data-policy-section="policy">
+  <nav class="policy-switch" aria-label="Security policy sections">
+    <button type="button" class="sec-tab active" id="sec-tab-policy" onclick="switchSecTab('policy')" aria-current="page">Protection</button>
+    <button type="button" class="sec-tab" id="sec-tab-overview" onclick="switchSecTab('overview')">Traffic analytics</button>
+    <button type="button" class="sec-tab" id="sec-tab-events" onclick="switchSecTab('events')">Event log</button>
+  </nav>
+  <section id="policy-controls" aria-label="Policy target">
+    <div class="policy-identity">
+      <span class="policy-symbol"><i data-lucide="shield-check" aria-hidden="true"></i></span>
+      <div>
+        <span class="policy-caption">Policy target</span>
+        <strong id="policy-target-name">Loading target…</strong>
+        <p id="policy-target-note" class="iv-caption"></p>
+      </div>
+    </div>
+    <div class="policy-options">
                 <fieldset disabled data-policy-editor aria-label="Policy inheritance"
                   id="sec-inherit-toggle-wrap"
                   class="hidden flex items-center gap-2"
@@ -34,14 +21,14 @@
                   <span
                     class="text-[10px] uppercase tracking-widest font-bold"
                     style="color: var(--text-subtle)"
-                    >Use workspace settings</span
+                    >Inherit settings</span
                   >
                   <label class="toggle-switch toggle-switch-sm"
                     ><input
                       type="checkbox"
                       id="sec-inherit-toggle"
-                      aria-label="Use workspace security settings for this app"
-                      title="Turn off to customize this app. While enabled, saves retain the inherited workspace policy."
+                      aria-label="Use inherited settings for this workload"
+                      title="Turn off to create a draft for this workload. Review before saving."
                       checked="checked"
                       onchange="onSecurityInheritChange()" /><span
                       class="toggle-track"
@@ -50,8 +37,55 @@
                 </fieldset>
                 <span id="policy-editor-status" class="iv-caption" role="status">Loading the selected policy…</span>
                 <button id="policy-editor-retry" type="button" class="iv-button" hidden onclick="fetchSecuritySettings()">Retry policy load</button>
-              </div>
-            </div>
+                  <details id="policy-target-picker"><summary>Change target<span class="sr-only" id="policy-current-target"></span></summary>
+                    <button type="button" id="policy-target-all" class="iv-button">Entire workspace</button>
+                    <label for="policy-target-search">Find a workload</label><input id="policy-target-search" class="ink-input" type="search" autocomplete="off">
+                    <p id="policy-target-status" role="status"></p><div id="policy-target-results"></div>
+                    <nav aria-label="Policy targets"><button type="button" class="iv-button" id="policy-target-prev">Previous</button><button type="button" class="iv-button" id="policy-target-next">Next</button></nav>
+                  </details><select id="sec-scope-select" hidden aria-label="Selected policy edit target" onchange="reloadSecurityTarget()"><option value="global">Entire workspace</option></select>
+
+    </div>
+    <div id="policy-target-warning" role="status" hidden>
+      <span id="policy-target-description"></span>
+      <button type="button" class="iv-button" id="policy-follow" hidden>Use focused workload</button>
+    </div>
+  </section>
+  <div class="policy-return" hidden>
+    <button type="button" id="policy-back" class="iv-button"><i data-lucide="arrow-left" aria-hidden="true"></i>All protections</button>
+    <strong id="policy-current"></strong><span class="iv-caption" id="policy-current-source"></span>
+  </div>
+  <div id="sec-panel-policy" class="sec-panel">
+    <section class="policy-list" aria-label="Configured protections">
+      <div class="policy-fields" aria-hidden="true"><span>Protection</span><span>Source</span><span>Setting</span></div>
+      <button type="button" class="sec-tab policy-rule" id="sec-tab-ratelimit" onclick="switchSecTab('ratelimit')" aria-controls="sec-panel-ratelimit">
+        <span class="policy-rule-label"><span class="policy-symbol"><i data-lucide="gauge" aria-hidden="true"></i></span>
+          <span><strong>Rate limiting</strong><span class="policy-help">Set the request budget and burst limit per client.</span></span></span>
+        <span class="policy-source" id="policy-source-ratelimit"></span>
+        <span class="policy-setting" id="policy-setting-ratelimit">Loading…</span>
+        <i data-lucide="chevron-right" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="sec-tab policy-rule" id="sec-tab-firewall" onclick="switchSecTab('firewall')" aria-controls="sec-panel-firewall">
+        <span class="policy-rule-label"><span class="policy-symbol"><i data-lucide="shield" aria-hidden="true"></i></span>
+          <span><strong>Firewall</strong><span class="policy-help">Inspect requests, manage rules and review address lists.</span></span></span>
+        <span class="policy-source" id="policy-source-firewall"></span>
+        <span class="policy-setting" id="policy-setting-firewall">Loading…</span>
+        <i data-lucide="chevron-right" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="sec-tab policy-rule" id="sec-tab-geo" onclick="switchSecTab('geo')" aria-controls="sec-panel-geo">
+        <span class="policy-rule-label"><span class="policy-symbol"><i data-lucide="globe" aria-hidden="true"></i></span>
+          <span><strong>Geo-blocking</strong><span class="policy-help">Allow or block traffic by country.</span></span></span>
+        <span class="policy-source" id="policy-source-geo"></span>
+        <span class="policy-setting" id="policy-setting-geo">Loading…</span>
+        <i data-lucide="chevron-right" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="sec-tab policy-rule" id="sec-tab-honeypot" onclick="switchSecTab('honeypot')" aria-controls="sec-panel-honeypot">
+        <span class="policy-rule-label"><span class="policy-symbol"><i data-lucide="fingerprint" aria-hidden="true"></i></span>
+          <span><strong>Honeypots</strong><span class="policy-help">Configure decoy routes and responses.</span></span></span>
+        <span class="policy-source" id="policy-source-honeypot"></span>
+        <span class="policy-setting" id="policy-setting-honeypot">Loading…</span>
+        <i data-lucide="chevron-right" aria-hidden="true"></i>
+      </button>
+    </section>
             <details id="gateway-groups" class="protection-composer waf-editor">
               <summary>Shared protection policies</summary>
               <p class="iv-caption">Assign saved settings to many workloads or launcher hosts. A workload group takes precedence over a host group. Individual workload overrides have highest priority.</p>
@@ -62,92 +96,10 @@
               <div class="iv-tour-actions"><button type="button" class="iv-button" id="gg-preview" disabled>Review targets</button><button type="button" class="iv-button" id="gg-remove" disabled hidden>Review removal</button><button type="button" class="iv-button primary" id="gg-apply" disabled>Approve group change</button><button type="button" class="iv-button" id="gg-reload">Reload groups</button></div>
               <div id="gg-status" class="break-words" role="status" aria-atomic="true"></div>
             </details>
-            <div class="acrylic-panel rounded-2xl overflow-hidden mb-6">
-              <div
-                class="flex border-b"
-                style="border-color: var(--table-border)"
-              >
-                <button
-                  onclick="switchSecTab('overview')"
-                  id="sec-tab-overview"
-                  class="sec-tab active flex-1 px-6 py-3.5 text-[10px] uppercase tracking-widest font-bold text-center transition-colors"
-                  style="
-                    color: var(--text-main);
-                    background: var(--nav-active-bg);
-                    border-bottom: 2px solid var(--accent);
-                  "
-                >
-                  <i
-                    data-lucide="activity"
-                    class="w-3.5 h-3.5 inline-block mr-1.5 -mt-0.5"
-                  ></i
-                  >Threat Overview
-                </button>
-                <button
-                  onclick="switchSecTab('ratelimit')"
-                  id="sec-tab-ratelimit"
-                  class="sec-tab flex-1 px-6 py-3.5 text-[10px] uppercase tracking-widest font-bold text-center transition-colors"
-                  style="color: var(--text-muted)"
-                >
-                  <i
-                    data-lucide="gauge"
-                    class="w-3.5 h-3.5 inline-block mr-1.5 -mt-0.5"
-                  ></i
-                  >Rate Limiting
-                </button>
-                <button
-                  onclick="switchSecTab('firewall')"
-                  id="sec-tab-firewall"
-                  class="sec-tab flex-1 px-6 py-3.5 text-[10px] uppercase tracking-widest font-bold text-center transition-colors"
-                  style="color: var(--text-muted)"
-                >
-                  <i
-                    data-lucide="flame"
-                    class="w-3.5 h-3.5 inline-block mr-1.5 -mt-0.5"
-                  ></i
-                  >Firewall
-                </button>
-                <button
-                  onclick="switchSecTab('geo')"
-                  id="sec-tab-geo"
-                  class="sec-tab flex-1 px-6 py-3.5 text-[10px] uppercase tracking-widest font-bold text-center transition-colors"
-                  style="color: var(--text-muted)"
-                >
-                  <i
-                    data-lucide="globe"
-                    class="w-3.5 h-3.5 inline-block mr-1.5 -mt-0.5"
-                  ></i
-                  >Geo-Blocking
-                </button>
-                <button
-                  onclick="switchSecTab('honeypot')"
-                  id="sec-tab-honeypot"
-                  class="sec-tab flex-1 px-6 py-3.5 text-[10px] uppercase tracking-widest font-bold text-center transition-colors"
-                  style="color: var(--text-muted)"
-                >
-                  <i
-                    data-lucide="bug"
-                    class="w-3.5 h-3.5 inline-block mr-1.5 -mt-0.5"
-                  ></i
-                  >Honeypot
-                </button>
-                <button
-                  onclick="switchSecTab('events')"
-                  id="sec-tab-events"
-                  class="sec-tab flex-1 px-6 py-3.5 text-[10px] uppercase tracking-widest font-bold text-center transition-colors"
-                  style="color: var(--text-muted)"
-                >
-                  <i
-                    data-lucide="scroll-text"
-                    class="w-3.5 h-3.5 inline-block mr-1.5 -mt-0.5"
-                  ></i
-                  >Event Log
-                </button>
-              </div>
-            </div>
-            <div id="sec-panel-overview" class="sec-panel space-y-6">
+  </div>
+            <div id="sec-panel-overview" class="sec-panel hidden space-y-6" hidden>
               <section class="protection-composer gateway-assessment" id="gateway-assessment" aria-labelledby="ga-heading">
-                <header class="iv-pane-head"><div><h2 id="ga-heading">Gateway threat assessment</h2><p id="ga-scope" class="iv-caption"></p></div><button type="button" id="ga-refresh" class="iv-button">Refresh</button></header>
+                <header class="iv-pane-head"><div><h2 id="ga-heading">Gateway activity</h2><p id="ga-scope" class="iv-caption"></p></div><button type="button" id="ga-refresh" class="iv-button">Refresh</button></header>
                 <details id="ga-explore"><summary>Explore workspace, server or workload</summary><button type="button" id="ga-entire" class="iv-button">Show entire workspace</button>
                   <label>Inspect <select id="ga-kind" class="ink-input"><option value="agents">Workloads</option><option value="hosts">Launcher hosts</option></select></label>
                   <section id="ga-picker" class="pipeline-target-browser"></section></details>
@@ -157,19 +109,21 @@
                 <div id="ga-results" hidden>
                   <div class="ga-summary">
                     <div><h3>Investigation priority</h3><strong id="ga-score"></strong><meter id="ga-meter" min="0" max="100" low="35" high="70" optimum="0" aria-label="Investigation priority out of 100"></meter><span id="ga-coverage"></span></div>
-                    <div><h3>Last five closed minutes</h3><div id="ga-timeline" role="group" aria-label="Completed requests by minute"></div><p id="ga-point" class="iv-caption"></p></div>
+                    <div><h3>Last five completed minutes</h3><div id="ga-timeline" role="group" aria-label="Completed requests by minute"></div><p id="ga-point" class="iv-caption"></p></div>
                   </div>
                   <div id="ga-findings" aria-label="Current findings"></div>
                   <details id="ga-explanation"><summary>What contributed to the score?</summary><div id="ga-drivers"></div><p id="ga-baseline" class="iv-caption"></p><p class="iv-caption">The assessment allows one minute for reports to arrive. Priority summarizes rule activity, spread, persistence, traffic growth and service effects. The evidence can flag a traffic surge or distributed pressure. Confirm cause and user impact separately.</p></details>
                   <section class="ga-inventory"><header class="iv-pane-head"><h3>Contributing workloads</h3><label>Find a workload or server<input id="ga-search" class="ink-input" type="search" autocomplete="off"></label></header>
                     <div id="ga-families" class="ga-families" role="group" aria-label="Filter contributing workloads by signal"></div><p id="ga-rules" class="iv-caption"></p>
-                    <ol id="ga-contributors"></ol><nav aria-label="Contributing workload pages"><button type="button" id="ga-prev" class="iv-button">Previous</button><span id="ga-page"></span><button type="button" id="ga-next" class="iv-button">Next</button></nav>
+                    <ol id="ga-contributors"></ol><nav aria-label="Contributing workload pages" hidden><button type="button" id="ga-prev" class="iv-button">Previous</button><span id="ga-page"></span><button type="button" id="ga-next" class="iv-button">Next</button></nav>
                   </section>
                 </div>
               </section>
-              <section class="protection-composer"><header><h2>Traffic &amp; protection</h2><p id="protection-scope-title">Workspace gateway activity</p></header><div class="policy-flow"><span>Incoming request</span><b aria-hidden="true">→</b><span>Managed gateway policy</span><b aria-hidden="true">→</b><span>Application route</span></div>
+              <section class="protection-composer"><header><h2>Gateway events</h2><p id="protection-scope-title">Workspace gateway activity</p></header><div class="policy-flow"><span>Incoming request</span><b aria-hidden="true">→</b><span>Managed gateway policy</span><b aria-hidden="true">→</b><span>Application route</span></div>
               <details><summary>Evidence sources</summary><p>Totals use received gateway observations. Unreported minutes are marked as gaps. Rule points belong to individual gateway matches. Decoy and WAF signals supply points; a configured policy can score the request and compare its total with a threshold. Establish service impact using application health and external checks.</p><p>Host history follows the assignment at receipt. Earlier records without a recorded host remain available by workload or workspace.</p></details>
-              <button type="button" id="protection-archive" class="btn-secondary" hidden>Read retained workload events</button><ol id="protection-archive-rows"></ol></section>
+              <button type="button" id="protection-archive" class="iv-button" hidden>View saved events</button>
+              <ol id="protection-archive-rows"></ol>
+            </section>
 
               <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div class="acrylic-panel p-5 rounded-2xl">
@@ -177,7 +131,7 @@
                     class="text-[10px] uppercase tracking-widest font-bold mb-3"
                     style="color: var(--text-subtle)"
                   >
-                    Security activity
+                    Reported activity in the last 15 minutes
                   </div>
                   <div
                     class="text-2xl font-mono-cli"
@@ -186,7 +140,7 @@
                   >
                     Awaiting report
                   </div>
-                  <label class="protection-coverage"><span id="protection-coverage">Waiting for receipt coverage</span><meter id="sec-threat-bar" min="0" max="15" hidden></meter></label>
+                  <label class="protection-coverage"><span id="protection-coverage">Waiting for traffic reports</span><meter id="sec-threat-bar" min="0" max="15" hidden></meter></label>
                   <p class="iv-caption mt-2" data-security-window>Selected scope · Last 15 minutes</p>
                 </div>
                 <div class="acrylic-panel p-5 rounded-2xl">
@@ -265,7 +219,7 @@
                     aria-label="Gateway outcomes by minute" id="sec-traffic-chart"
                     class="protection-chart"
                     style="border-color: var(--table-border)"
-                  ></div><p class="iv-caption">Received gateway outcomes · 15 minutes. Gaps mean no sample was received. The assessment above measures five closed minutes of gateway reports.</p><p id="protection-bucket-detail" aria-live="polite">Select a minute to inspect its outcomes.</p>
+                  ></div><p class="iv-caption">Gaps mean no request sample arrived. A gateway can report an idle minute without sending any request samples.</p><p id="protection-bucket-detail" aria-live="polite">Select a minute to inspect its outcomes.</p>
 <section id="gateway-minute-evidence" class="iv-pane" hidden aria-labelledby="minute-records-heading">
  <div class="iv-pane-head"><h3 id="minute-records-heading">Security records for this minute</h3><button type="button" id="minute-records-close" class="iv-button">Close records</button></div>
  <p id="minute-records-status" role="status" class="iv-caption"></p><ol id="minute-records-list"></ol>
@@ -1348,16 +1302,11 @@
                 class="acrylic-panel rounded-2xl overflow-hidden security-scroll-card"
               >
                 <div
-                  class="p-5 border-b flex items-center justify-between"
+                  class="p-5 border-b policy-event-toolbar"
                   style="border-color: var(--table-border)"
                 >
-                  <div
-                    class="text-[10px] uppercase tracking-widest font-bold"
-                    style="color: var(--text-subtle)"
-                  >
-                    Security Event Log
-                  </div>
-                  <div class="flex items-center gap-3">
+                  <label for="sec-events-filter">Filter events</label>
+                  <div class="policy-event-picker">
                     <select
                       id="sec-events-filter"
                       class="ink-input rounded-lg px-3 py-1.5 text-xs font-bold"

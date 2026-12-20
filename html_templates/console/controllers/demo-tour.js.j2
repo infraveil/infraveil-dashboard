@@ -147,18 +147,57 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
   // uses the real controls, keep the same step in the shell above the scroller.
   // Only the existing controllers may submit, approve or verify anything.
   let companion=null
-  function follow(at,serverId='',restore=false){
+  function follow(at,serverId='',restore=false,destination=''){
     const ws=window.ivWorkspace,rev=ws?.revision,page=by('dashboard-page-scroll')
     const owns=()=>window.ivWorkspace===ws&&ws.revision===rev&&!ws.stale&&!ws.checkingAccess&&
       !window.ivDashboardAccess?.paused&&!window.APP_STATE?.workspace_locked&&!window.APP_STATE?.payment_required
-    if(!page||!ws||ws.context.synthetic||!owns()||!ws.allowed('release.manage'))return
+    if(!page||!ws||!owns()||(at!=='focus'&&(ws.context.synthetic||!ws.allowed('release.manage'))))return
     const indexOf=id=>steps.findIndex(item=>item.id===id)
     if(indexOf(at)<0||at==='server'&&!ws.allowed('fleet.manage'))return
     companion?.stop(false)
     if(!['server','setup','review','verify','focus'].includes(at))return
+    // Optional continuation after setup. Use the same view and access checks
+    // as Browse. Nothing in this walk submits a form or creates a draft.
+    const stops=[
+      ['browse','Browse','#star-chrome [data-star=browse]','Open Browse, then choose Application logs. You can also jump straight to another tool.'],
+      ['app-logs','Application logs','#view-app-logs','Read the app’s own output. Filter by service, then open a line for details.'],
+      ['network','Gateway requests','#network-feed, #view-network','Open a request to see the response code and how the gateway handled it.'],
+      ['gateway-routes','Gateway routes','#view-gateway-routes','Match a route to its application and port. Trace Path shows how a request reaches it.'],
+      ['security','Security policy','#sec-panel-policy, #sec-panel-ratelimit, #sec-panel-firewall, #sec-panel-geo, #sec-panel-honeypot','Check the policy target. Open Rate limiting or Firewall to inspect its saved settings.'],
+      ['pipeline-logs','Pipeline events','#view-pipeline-logs','Choose a workload to follow its reported decisions and outcomes.'],
+      ['pipelines','Pipeline builder','#view-pipelines','Review where each stack applies. Its response stages can affect requests.'],
+      ['process-supervisor','Processes','#view-process-supervisor','Check each process, its manager and its latest health report.'],
+      ['protected-workloads','Protected workloads','#view-protected-workloads','Check what runs on the host and which isolation controls are available.'],
+      ['incidents','Incidents','#view-incidents','Start with the affected route. Compare a failed request with a more recent response.'],
+      ['trust-receipts','Recent operations','#view-trust-receipts','Open an operation to review its result. Check app health separately.'],
+      ['updates','Releases','#view-updates','Compare the requested release with the version the server reported.'],
+      ['launcher','Servers','#view-launcher','Check when the launcher last reported and which apps it runs.'],
+      ['deployments','Workloads','#view-deployments','Use a workload name to return to its health, logs and traffic.']
+    ].filter(([name])=>name==='browse'||(ws.canView(name)&&by('view-'+name)))
+    let walk=at==='focus'?stops.findIndex(([name])=>name===destination):-1
+    const navigateStop=(i)=>{
+      if(!live()||i<0||i>=stops.length)return
+      const name=stops[i][0]
+      if(name!=='browse'&&!ws.canView(name))return stop(true,true)
+      walk=i;save(true)
+      if(name!=='browse'){
+        if(name==='trust-receipts')window.ivNorthStar.openOperations('activity')
+        else window.ivNorthStar.guideNavigate(name)
+      }
+      render()
+      requestAnimationFrame(()=>{
+        if(!live()||walk!==i)return
+        const target=find(stops[i][2])
+        if(visible(target)){
+          if(name==='browse')target.focus({preventScroll:true})
+          else if(!target.matches('.view-section'))target.scrollIntoView({block:'start',behavior:'instant'})
+        }
+        scheduleUpdate()
+      })
+    }
     const key=['infraveil','northstar','tour','v1',ws.id,ws.context.role].join('.')
     const save=running=>{
-      try{sessionStorage.setItem(key,JSON.stringify({seen:true,at,following:running,revision:rev,serverId}))}catch{}
+      try{sessionStorage.setItem(key,JSON.stringify({seen:true,at,following:running,revision:rev,serverId,destination:walk>=0?stops[walk][0]:""}))}catch{}
     }
     const control=new AbortController(),{signal}=control
     const dock=create('aside','journey-follow')
@@ -174,9 +213,13 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     skip.setAttribute('aria-label','Skip tour')
     next.dataset.followAction=''
     skip.dataset.followExit=''
-    text.append(title,hint);buttons.append(next,tour,skip);line.append(mark(),text,buttons)
+    const previous=action('Back',()=>navigateStop(walk-1),'quiet')
+    previous.hidden=true
+    const more=action('Tour the tools',()=>navigateStop(0),'quiet')
+    more.hidden=true
+    text.append(title,hint);buttons.append(previous,next,more,tour,skip);line.append(mark(),text,buttons)
     dock.append(line);page.before(dock)
-    let frame=0,highlight=null,perform=null,cancel=null,evidence=null,checking=false,checkId=0,verified='',error=''
+    let frame=0,highlight=null,perform=null,cancel=null,evidence=null,checking=false,checkId=0,verified='',verifiedText='',error=''
     const watch=new MutationObserver(scheduleUpdate)
     const live=()=>!signal.aborted&&owns()
     const label=(el,value)=>{if(el.textContent!==value)el.textContent=value}
@@ -238,6 +281,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       if(signal.aborted)return
       if(dismiss)save(false)
       control.abort();cancelAnimationFrame(frame);cancelAnimationFrame(paint);watch.disconnect();cancel?.();point(null);shade.remove()
+      find('[data-guide-link]')?.removeAttribute('data-guide-link')
       dock.remove();companion=null
       if(focus)page.focus({preventScroll:true})
     }
@@ -287,6 +331,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       const match=data?.host&&(!serverId||serverId===data.host.id)&&(!focused||focused===data.host.id)
       if(!match||!data?.app?.subject||data.app.subject!==evidence?.app?.subject)verified=''
       evidence=match?data:null
+      if(match&&at==='verify'&&data?.route&&data.app?.subject&&checking)verifiedText=data.route
       error=data?.error?'Couldn’t read the current report. Check again.':!match&&data?.host?'The current report belongs to another server. Return to the server selected for this guide.':data?.fault||''
       if(!match){++checkId;checking=false}
       scheduleUpdate()
@@ -305,8 +350,8 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         if(!live()||request!==checkId)return
         if(result?.host&&result.app?.subject===subject&&result.route&&
           (!serverId||result.host.id===serverId)&&evidence?.app?.subject===subject){
-          verified=subject
-        }else error='No matching gateway request yet. Check again after the next report.'
+          verified=subject;verifiedText=result.route
+        }else error='No matching request yet. Run the GET /api/status test on your server, then check again.'
       }catch{if(live()&&request===checkId)error='Verification failed. Check again.'}
       finally{if(live()&&request===checkId){checking=false;render()}}
     }
@@ -318,6 +363,30 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     function render(){
       cancelAnimationFrame(frame);frame=0
       if(!live()){stop();return}
+      previous.hidden=walk<1
+      more.hidden=at!=='focus'||walk>=0||window.getFleetScope?.()?.kind!=='agent'
+      if(walk>=0){
+        const [name,heading,selector,copy]=stops[walk]
+        label(title,heading+' · '+(walk+1)+' of '+stops.length)
+        dock.dataset.stage='explore'
+        if(name==='browse'){
+          const item=find('#ns-directory [data-star="go:app-logs"]')
+          if(item)item.setAttribute('data-guide-link','')
+        }
+        const last=walk===stops.length-1
+        const visibleView=find('.view-section.active')?.id?.slice(5)
+        if(name!=='browse'&&visibleView!==name)
+          return display('Resume at '+heading+' or use Back to revisit the last step.','Resume',()=>navigateStop(walk))
+        const place=[...document.querySelectorAll(selector)].find(visible)
+        return display(copy,last?'Finish tour':walk===0?'Open Browse':'Next',()=>{
+          if(last){stop(true,true);return}
+          if(walk===0){
+            const browse=find('#star-chrome [data-star=browse]')
+            if(visible(browse)){browse.click();scheduleUpdate();return}
+          }
+          navigateStop(walk+1)
+        },place)
+      }
       const index=indexOf(at)
       label(title,steps[index].label+' · '+(index+1)+' of '+steps.length)
       dock.dataset.stage=at
@@ -335,11 +404,15 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
           return display('Launcher report received. Review the release for this server.','See releases',()=>resume('release'))
         if(!visible(pick))return display(serverId?'Connect the registered server’s launcher.':'Choose a server and install its launcher.',
           'Show setup',jump,connect)
+        if(pick.getAttribute('aria-busy')==='true')return display('Checking the selected Linux server.','Loading…',null,pick)
+        if(pick.disabled&&visible(by('setup-load-more')))return display(by('trust-console-download-status').textContent,'Show options',()=>showControl(by('setup-load-more')),by('setup-load-more'))
         if(pick.disabled||!pick.value||serverId&&pick.value!==serverId)
           return display('Choose the server you want to connect.','Show server',()=>showControl(pick),pick)
+        if(generate?.dataset.setupAction==='Get another setup command')
+          return display('Command used. Leave the launcher running while it connects.','Check now',()=>window.ivEvaluation?.render(),by('trust-console-download-status'))
         if(copy&&!copy.matches(':disabled'))
           return display('Run the command on that server. Waiting for its launcher report.','Check now',()=>window.ivEvaluation?.render(),copy)
-        return display(error||'Run setup on this server. Keep its infraveil-control folder for updates.','Find command',()=>showControl(generate),generate)
+        return display('Get the setup command below, then run it in the server’s terminal.','Find command',()=>showControl(generate),generate)
       }
       if(at==='review'){
         if(!visible(by('ns-review-pending')))return display('Match the package to its server before approving it.','Show review',jump)
@@ -358,13 +431,13 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         }
         if(checking)return display('Checking the same server, release and request.','Checking…',null)
         if(verified&&verified===evidence?.app?.subject)
-          return display('The starter gateway returned a successful response.','Next',()=>resume('focus'))
+          return display([evidence.app.name,verifiedText].filter(Boolean).join(' · '),'Next',()=>resume('focus'))
         if(!evidence?.host)return display(error||'Choose a registered server and wait for its launcher report.','Show server',nsReturn)
         if(!evidence.app?.subject)return display(error||'Waiting for a healthy starter on this server.','Check now',()=>window.ivEvaluation?.render())
-        return display(error||'Check a fresh gateway response for this server and starter release.','Verify response',checkGateway)
+        return display(error||'Check '+(evidence.app.name||'the starter')+' for a successful gateway request in the last 15 minutes.','Verify response',checkGateway)
       }
       if(at==='focus'){
-        if(window.getFleetScope?.()?.kind==='agent')return display('Workload selected. Its logs and traffic follow your selection.','Finish tour',()=>{at=null;stop(true,true)})
+        if(window.getFleetScope?.()?.kind==='agent')return display('Workload focused. Choose Tour the tools to explore Browse, logs, traffic and policies.','Finish tour',()=>{at=null;stop(true,true)})
         return display('Select a workload to follow it across pages.','Choose workload',jump,by('choose-workload'))
       }
     }
@@ -372,6 +445,16 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       if(!live()||at!=='server'||!ws.allowed('fleet.manage')||!id||indexOf('setup')<0)return
       serverId=id;at='setup';save(true);subscribe();render();centerForm('#ns-server-created')
     }
+    // Let opening any permitted destination in Browse select its guide stop.
+    document.addEventListener('click',event=>{
+      if(walk<0||!live())return
+      const link=event.target.closest('#ns-directory [data-entry],#ns-matches [data-entry]')
+      if(!link)return
+      const name=link.dataset.star?.split(':')[1]
+      const index=stops.findIndex(s=>s[0]===name)
+      if(index<1)return
+      walk=index;save(true);scheduleUpdate()
+    },{capture:true,signal})
     companion={registered,stop}
     const end=event=>stop(event.type!=='pagehide')
     for(const event of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired','infraveil:demo-deadline','infraveil:preview-role-changing','pagehide'])
@@ -384,8 +467,8 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       }
       scheduleUpdate()
     },{signal})
-    for(const el of document.querySelectorAll('.view-section,#ns-register,#ns-register button,#ns-server-setup,#trust-console-copy,#setup-target-server,[data-server-operation-panel]'))
-      watch.observe(el,{attributes:true,attributeFilter:['class','hidden','open','disabled']})
+    for(const el of document.querySelectorAll('.view-section,#ns-register,#ns-register button,#ns-server-setup,#trust-console-download,#trust-console-copy,#setup-target-server,[data-server-operation-panel]'))
+      watch.observe(el,{attributes:true,attributeFilter:['class','hidden','open','disabled','aria-busy','data-setup-action']})
     save(true);subscribe()
     if(!restore)jump()
     render();scheduleUpdate()
@@ -399,9 +482,9 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     const state=readState()
     guidedServer=sample()?'':serverId||(state?.revision===bound.revision&&typeof state.serverId==='string'?state.serverId:'')
     if(auto&&state?.seen){
-      if(!sample()&&state.following&&state.revision===bound.revision){
+      if((!sample()||state.at==='focus')&&state.following&&state.revision===bound.revision){
         steps=itinerary()
-        follow(state.at,typeof state.serverId==='string'?state.serverId:'',true)
+        follow(state.at,typeof state.serverId==='string'?state.serverId:'',true,state.destination)
       }
       return
     }
@@ -685,6 +768,11 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
           else by('choose-workload')?.click()
         },'secondary')
         content.append(choose)
+        content.append(action('Tour the tools',()=>{
+          if(!current(version))return
+          exit({finished:false,restore:false})
+          follow('focus',guidedServer,true,'browse')
+        },'secondary'))
       }
       if(!current(version))return
       // Connected verification advances only through follow() after its scoped
