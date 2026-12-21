@@ -598,7 +598,7 @@
           const initialView = fallback => window.ivDesk?.initialView?.(fallback) ?? fallback;
           if(APP_STATE.workspace_context?.synthetic){
             buildAccountMenuPages();applyWorkspaceState();dismissDashboardLoader();
-            switchView(initialView(APP_STATE.workspace_context.experience==='teams'?'teams':window.ivWorkspace.defaultView()));
+            switchView(initialView(window.ivWorkspace.defaultView()));
             return;
           }
           const n = document.getElementById("source-code-editor");

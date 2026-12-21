@@ -457,7 +457,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     },{capture:true,signal})
     companion={registered,stop}
     const end=event=>stop(event.type!=='pagehide')
-    for(const event of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired','infraveil:demo-deadline','infraveil:preview-role-changing','pagehide'])
+    for(const event of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired','infraveil:demo-deadline','pagehide'])
       window.addEventListener(event,end,{signal})
     for(const event of ['resize','iv:fleet-scope-change'])window.addEventListener(event,scheduleUpdate,{signal})
     for(const event of ['click','input','toggle'])document.addEventListener(event,scheduleUpdate,{capture:true,signal})
@@ -515,7 +515,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     resize=new ResizeObserver(schedule)
     for(const event of ['resize','scroll'])window.addEventListener(event,schedule,{capture:true,passive:true,signal:active.signal})
     if(window.visualViewport)window.visualViewport.addEventListener('resize',schedule,{signal:active.signal})
-    for(const name of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired','infraveil:demo-deadline','infraveil:preview-role-changing','pagehide'])
+    for(const name of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired','infraveil:demo-deadline','pagehide'])
       window.addEventListener(name,abandon,{signal:active.signal})
     dialog.showModal()
     const selected=steps.findIndex(item=>item.id===at)
@@ -535,7 +535,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     const logo=find('#star-chrome img.iv-brand-wordmark')
     if(logo)signature.append(logo.cloneNode(true))
     const preview=sample()
-    const kind=preview?(bound.context.experience==='teams'?'Teams demo':'Normal demo'):'Connected evaluation'
+    const kind=preview?'Normal demo':'Connected evaluation'
     signature.append(create('span','journey-kind',kind))
     const scene=create('div','journey-scene')
     scene.setAttribute('aria-hidden','true')
@@ -571,7 +571,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       copy:'Check the selected server’s recent report, the starter’s health and a fresh gateway response before continuing.'})
     if(can('overview'))sc.push({id:'focus',label:'Focus',page:'overview',selector:'#choose-workload',title:'Keep one app in view',next:'Explore the workspace',
       copy:'Choose Focus workload to carry the same app into logs, gateway traffic and process controls. Clear focus to see the entire fleet again.'})
-    if(!sc.length&&can('teams'))sc.push({id:'roles',label:'Workspace',page:'teams',selector:'#view-teams',title:'Explore your workspace',copy:'Your role determines which tools you can open. Use the role selector in a Teams sample to compare access.'})
+
     return sc
   }
   async function inventory(signal){
@@ -859,9 +859,6 @@ window.ivWorkspaceTour = (() => {
       {label:"Capacity",view:"billing",icon:"activity",title:"Find capacity limits",target:'[data-iv-local-key="capacity"]',action:"Find Capacity",hint:"Select Capacity to review the workspace limits for servers and workloads.",why:"These are plan limits. To check how applications are running, ask a teammate with operational access.",event:"click"},
       {label:"Plan & billing",view:"billing",icon:"credit-card",title:"Find the current plan",target:'[data-iv-local-key="overview"]',action:"Find Plan & billing",hint:"Select Plan & billing to return to the workspace’s billing details.",why:"Opening this tab leaves the plan and payment details unchanged.",event:"click"}
     ]});
-  tracks.push({id:"roles",title:"Compare team roles",icon:"users",goal:"Compare Owner and Viewer permissions without sending an invitation or changing your role.",
-    available:()=>window.ivWorkspace?.context?.synthetic && window.ivWorkspace.context.experience==="teams",
-    steps:[{label:"Role comparison",view:"teams",icon:"users",title:"Compare team roles",target:"#teams-demo-role",action:"Find View as role",hint:"Owners manage membership. Viewers can inspect reports but cannot invite people. Compare the examples below or use View as role to try another role in this preview.",why:"The examples leave your role unchanged. View as role updates the preview’s permissions in place. Select your previous role to switch back.",event:"roles"}]});
   let panel, target, watcher, invoker, frame=0, track=null, position=0, answers=[], hostId="", workloadId="";
   let chosenStream="", gatewayMinute="", gatewayNotice="";
   let inventory=null, inventoryState="idle", inventoryRequest=null, menuRefresh=null;
@@ -884,6 +881,7 @@ window.ivWorkspaceTour = (() => {
   function savedTask(){
     try {
       const state=JSON.parse(sessionStorage.getItem(storageKey()));
+      if(state?.id==="roles"){sessionStorage.removeItem(storageKey());return null;}
       const task=tracks.find(t=>t.id===state?.id);
       if(task && permitted(task) && Number.isInteger(state.position) && state.position>=0 && state.position<task.steps.length && Array.isArray(state.answers))return state;
     }catch{}
@@ -968,7 +966,7 @@ window.ivWorkspaceTour = (() => {
   }
   function welcome(){
     if (document.getElementById("dashboard-loader")?.dataset.incomplete) return;
-    if(!accessible()||!window.ivWorkspace?.id||!window.APP_CONFIG?.demo_mode||!["overview","teams","protected-workloads"].includes(activeView())||panel&&!panel.hidden)return;
+    if(!accessible()||!window.ivWorkspace?.id||!window.APP_CONFIG?.demo_mode||!["overview","protected-workloads"].includes(activeView())||panel&&!panel.hidden)return;
     if (window.ivNorthStarGuide) return window.ivNorthStarGuide.welcome();
     const seen="infraveil.preview.welcome."+window.ivWorkspace.id;
     try{if(sessionStorage.getItem(seen)||savedTask())return;}catch{return;}
@@ -976,7 +974,7 @@ window.ivWorkspaceTour = (() => {
     if(notice?.open){notice.addEventListener("close",welcome,{once:true});return;}
     if($("dialog[open]"))return;
     const connected=!window.ivWorkspace.context?.synthetic;
-    const task=tracks.find(t=>t.id===(connected?(activeView()==="protected-workloads"?"starter-isolation":"connect"):activeView()==="teams"?"roles":activeView()==="protected-workloads"?"protection":"fleet")&&permitted(t));
+    const task=tracks.find(t=>t.id===(connected?(activeView()==="protected-workloads"?"starter-isolation":"connect"):activeView()==="protected-workloads"?"protection":"fleet")&&permitted(t));
     if(!task)return;
     const dialog=node("dialog","","ns-welcome");
     dialog.setAttribute("aria-labelledby","ns-welcome-heading");
@@ -1309,16 +1307,6 @@ window.ivWorkspaceTour = (() => {
     const status=node("p","","iv-caption");status.dataset.tourStatus="";status.setAttribute("role","status");
     const recovery=node("div","","iv-tour-recovery");recovery.dataset.tourRecovery="";
     panel.append(makePath(),info,actions,status,recovery);remember();
-    if(step.event==="roles"){
-      const sample=node("p","Owner example · Can invite members and manage their roles.","iv-caption");
-      sample.setAttribute("role","status");
-      const compare=button("Compare Viewer",()=>{
-        sample.textContent="Viewer example · Can read reports. Invitations and changes are unavailable. Your preview role is unchanged.";
-        compare.hidden=true;restore.hidden=false;restore.focus();
-      });
-      const restore=button("Return to original role",()=>advance(step,"Compared Owner and Viewer"));
-      restore.hidden=true;panel.append(sample,compare,restore);
-    }
     if(takeFocus && activeView()!==step.view)window.switchView(step.view);
     if(track.id==="gateway" && activeView()==="security" && position===0 && takeFocus)$("#sec-tab-overview")?.click();
     watcher=new MutationObserver(()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;synchronize();});});
@@ -1511,8 +1499,6 @@ window.ivWorkspaceTour = (() => {
     if(bar){bar.hidden=true;bar.replaceChildren();}
   };
   for(const event of ["infraveil:access-paused","infraveil:workspace-stale","infraveil:session-expired"])window.addEventListener(event,()=>{accessStopped=true;clearGuide();});
-  window.addEventListener("infraveil:preview-role-changing",clearGuide);
-  window.addEventListener("infraveil:preview-role-changed",resumeControl);
   window.addEventListener("infraveil:demo-deadline",clearGuide);
   window.addEventListener("infraveil:demo-access-restored",resumeControl);
   window.addEventListener("pagehide",clearGuide);

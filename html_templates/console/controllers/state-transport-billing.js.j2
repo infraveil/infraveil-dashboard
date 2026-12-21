@@ -262,7 +262,9 @@
           const message = window.ivWorkspace && !window.ivWorkspace.allowed("workspace.read")
             ? "Reload this page after access is restored."
             : !APP_STATE.payment_required
-              ? "Contact your workspace administrator, then retry after access is restored."
+              ? window.APP_CONFIG?.workspace_context?.role === "owner"
+                ? "Contact Infraveil support, then retry after access is restored."
+                : "Contact your workspace administrator, then retry after access is restored."
               : window.ivWorkspace?.canView("billing")
                 ? "Open Billing, then retry access after activation."
                 : "Ask your workspace owner to review billing, then retry access.";
@@ -325,7 +327,7 @@
         // Account reads may sync billing. Keep the list limited to display data.
         const dashboardRetryReads = new Set([
           "/client/api/info", "/client/api/status", "/client/api/fleet/resources",
-          "/client/api/investigations", "/client/api/security/insights", "/client/api/teams/transfers",
+          "/client/api/investigations", "/client/api/security/insights",
           "/client/api/security/assessment", "/client/api/security/events",
         ]);
         const dashboardReadQueue = [];

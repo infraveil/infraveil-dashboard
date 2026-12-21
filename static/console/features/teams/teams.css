@@ -4,21 +4,12 @@
 .iv-northstar #dashboard-page-scroll #view-docs [hidden],
 .iv-northstar #view-trust-receipts .ns-review-notice[hidden] {display:none!important}
 html[data-demo-ended] body :is(.dashboard-sidebar,.dashboard-main>header,.view-section,.ns-demo-banner){display:none!important}
-.iv-northstar #teams-sections {gap:8px;display:flex;flex-wrap:wrap}
-.iv-northstar #teams-preview-state {font-size:14px;margin-top:8px;color:var(--text-muted)}
-.iv-northstar .ns-phone-role {display:none}
-@media(max-width:680px){
-  .iv-northstar .dashboard-main>header .ns-product:has(.ns-phone-role) {display:grid;grid-template-columns:20px auto;row-gap:0}
-  .iv-northstar .ns-product:has(.ns-phone-role) svg {grid-row:1/3}
-  .iv-northstar .ns-phone-role {display:block;font-size:12px;font-weight:500;letter-spacing:normal;color:var(--text-muted)}
-}
 .iv-northstar #teams-message,.iv-northstar #teams-billing-message {overflow-wrap:anywhere}
 .iv-northstar #sign-out-progress {width:min(460px,calc(100% - 32px));margin:auto;padding:24px;overflow:auto}
 .iv-northstar #sign-out-progress::backdrop {background:var(--bg-body)}
 .iv-northstar #sign-out-progress h2 {font-size:22px;font-weight:600;margin:0 0 12px}
 .iv-northstar #sign-out-progress [hidden] {display:none!important}
 .iv-northstar #sign-out-progress button {min-height:44px;padding:8px 12px}
-.iv-northstar #view-teams[data-changing-role] > :not(#teams-demo-note):not(.teams-row) {display:none!important}
 .iv-northstar #view-teams .teams-read-state {font-size:14px;color:var(--text-muted);margin:12px 0}
 .iv-northstar #view-teams .teams-read-state[data-error=true] {color:var(--text-main)}
 .iv-northstar .account-read-error{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
@@ -37,7 +28,7 @@ html[data-demo-ended] body :is(.dashboard-sidebar,.dashboard-main>header,.view-s
 .iv-northstar #billing-usage-window {font:400 14px/1.45 var(--iv-font-sans);text-transform:none;letter-spacing:normal;margin-top:12px}
 .iv-northstar #view-billing :is(.payment-paths,#teams-billing-portal)[hidden]{display:none!important}
 .iv-northstar #view-trust-receipts .ns-review-grid:has(.ns-review-side[hidden]){grid-template-columns:minmax(0,1fr)}
-.iv-northstar #dashboard-page-scroll .ns-demo-banner #demo-role-shortcut {font:inherit;color:var(--ns-action);text-decoration:underline}
+
 .iv-northstar #view-billing .iv-billing-overview>.grid:has(>.payment-paths){grid-template-columns:1fr}
 .iv-northstar #view-billing .payment-paths>.grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
 @media(max-width:700px) {
@@ -45,7 +36,6 @@ html[data-demo-ended] body :is(.dashboard-sidebar,.dashboard-main>header,.view-s
   .iv-northstar #teams-member-management thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
   .iv-northstar #teams-member-management td{border:none;padding:4px 0}
   .iv-northstar #teams-member-management tr{padding:12px 0;border-bottom:1px solid var(--panel-border)}
-  .iv-northstar #dashboard-page-scroll #view-teams #teams-sections {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @font-face {
   font-family: 'Source Sans 3';
@@ -68,7 +58,7 @@ html[data-demo-ended] body :is(.dashboard-sidebar,.dashboard-main>header,.view-s
 .teams-person { padding-top:16px; margin-top:24px; border-top:1px solid var(--panel-border); color:var(--text-muted); overflow-wrap:anywhere; font-size:14px; }
 .teams-person:empty { display:none; }
 .teams-view { color:var(--text-main); font-family:'Source Sans 3',sans-serif; max-width:1240px; }
-.teams-view [hidden],.teams-entry [hidden],#teams-billing [hidden],#workspace-team-badge[hidden],
+.teams-view [hidden],.teams-entry [hidden],#teams-billing [hidden],
 #workspace-scope-alert[hidden],#global-ai-access[hidden],.dashboard-sidebar [hidden],#user-popover [hidden] { display:none!important; }
 .teams-eyebrow { font-size:12px; text-transform:uppercase; letter-spacing:.12em; color:var(--text-muted); }
 .teams-muted { color:var(--text-muted); }
@@ -122,18 +112,8 @@ html[data-demo-ended] body :is(.dashboard-sidebar,.dashboard-main>header,.view-s
 .teams-table .teams-actions { margin-top:12px; }
 .teams-table details { margin-top:16px; }
 .teams-table summary { cursor:pointer; color:var(--text-muted); }
-.teams-roles-disclosure { margin:0 0 24px; }
-.teams-roles-disclosure summary { min-height:48px; font-size:15px; }
-.teams-roles-disclosure summary:hover { color:var(--accent); }
-.teams-roles-disclosure summary:focus-visible { outline:3px solid var(--focus-color,#2878ff); outline-offset:-3px; }
-.teams-roles-disclosure dl { display:grid; grid-template-columns:minmax(100px,160px) minmax(0,1fr); gap:0 16px; margin:0; padding:8px 16px 16px; }
-.teams-roles-disclosure dt,.teams-roles-disclosure dd { margin:0; padding:12px 0; border-bottom:1px solid var(--table-border); font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
-.teams-roles-disclosure dt { color:var(--text-main); font-weight:700; }
-.teams-roles-disclosure dd { color:var(--text-muted); }
 #view-billing #billing-legacy-hero,#view-billing #billing-legacy-plan-pitch,
 #view-billing #billing-scale-panel button:not(#capacity-account-retry) { display:none!important; }
-.teams-roles-disclosure dt:nth-last-of-type(1),.teams-roles-disclosure dd:nth-last-of-type(1) { border-bottom:0; }
-@media(max-width:520px) { .teams-roles-disclosure dl { grid-template-columns:minmax(0,1fr); gap:0; } .teams-roles-disclosure dt { padding-bottom:0; border-bottom:0; } .teams-roles-disclosure dd { padding-top:4px; } }
 .teams-table caption { text-align:left; margin:12px 0; font-size:13px; color:var(--text-muted); }
 .teams-badge { display:inline-block; padding:4px 8px; border:1px solid var(--panel-border); border-radius:4px; font-size:12px; font-weight:600; letter-spacing:.02em; }
 .teams-notice { padding:16px; border:1px solid var(--input-border); border-radius:8px; background:var(--panel-bg); margin:16px 0; color:var(--text-main); }
@@ -148,10 +128,6 @@ html[data-demo-ended] body :is(.dashboard-sidebar,.dashboard-main>header,.view-s
 .teams-workspace-link:hover { border-color:var(--text-muted); }
 .teams-entry a:not(.teams-button):not(.teams-workspace-link) { color:var(--text-main); text-underline-offset:4px; }
 .dashboard-sidebar > .h-24 .teams-brand-row { align-items:center; min-width:0; }
-.dashboard-sidebar > .h-24 #workspace-team-badge {
-  flex:none; margin:0 0 0 8px; padding:0; border:0; border-radius:0;
-  font:700 15px/20px 'Source Sans 3',sans-serif; letter-spacing:.04em; color:var(--text-main);
-}
 @media(max-width:640px) {
   .teams-card { padding:16px; }
   .teams-entry { padding:48px 22px 64px; }

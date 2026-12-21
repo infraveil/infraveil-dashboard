@@ -14,22 +14,14 @@
     <h1 tabindex="-1">Have a Linux server for testing?</h1>
     <p>Run a starter API on your Linux server and check its isolation, or explore a sample workspace.</p>
     <a class="ns-choice" href="/demo?tour=production"><strong>Yes, I have a test server</strong><span>Use Linux with Python 3, venv and Node.js LTS. Review setup before anything runs. After eight hours, Infraveil asks the launcher to stop the demo apps and agents.</span></a>
-    <button class="ns-choice" type="button" data-next="mode"><strong>Use a sample workspace</strong><span>Explore for one hour. No installation, invitations or payments.</span></button>
+    <button class="ns-choice" type="button" data-next="standard"><strong>Use a sample workspace</strong><span>Explore for one hour. No installation or payment required.</span></button>
   </div>
-  <div data-choice="mode" hidden>
-    <h1 tabindex="-1">How do you work?</h1>
-    <p>Both previews work solo. You can switch to a different demo at any time.</p>
-    <button type="button" class="ns-choice" data-next="standard"><strong>On my own</strong><span>Follow an application from its server to its logs.</span></button>
-    <button type="button" class="ns-choice" data-next="teams"><strong>With a team</strong><span>Preview how different roles change what people can do.</span></button>
-  </div>
-  {% for id,label in [('standard','Normal'),('teams','Teams')] %}
-  <div data-choice="{{ id }}" hidden>
+  <div data-choice="standard" hidden>
     <h1 tabindex="-1">Where would you like to start?</h1>
-    <p>Both paths include Protected Workloads. Practice quarantine, freeze and host approval with sample data.</p>
-    <button type="button" class="ns-choice" data-demo-experience="{{ id }}"><strong>{{ label }} preview</strong><span>{{ 'Open Team to compare roles and permissions.' if id == 'teams' else 'Start with servers, applications and their health.' }}</span></button>
-    <button type="button" class="ns-choice" data-demo-experience="{{ id }}" data-demo-protected="true"><strong>Start in Protected Workloads</strong><span>Explore isolation and network access in the {{ label }} preview.</span></button>
+    <p>Both paths open the same Normal sample. Practice quarantine, freeze and host approval with sample data.</p>
+    <button type="button" class="ns-choice" data-demo-experience="standard"><strong>Normal preview</strong><span>Start with servers, applications and their health.</span></button>
+    <button type="button" class="ns-choice" data-demo-experience="standard" data-demo-protected="true"><strong>Start in Protected Workloads</strong><span>Explore isolation and network access in the Normal preview.</span></button>
   </div>
-  {% endfor %}
   <div class="ns-choice-nav"><button type="button" id="ns-entry-back" hidden>← Back</button><button type="button" id="ns-entry-skip">Skip to Normal preview</button></div>
   <noscript>Enable JavaScript to create a sample workspace.</noscript>
 </section>

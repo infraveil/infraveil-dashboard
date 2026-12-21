@@ -27,7 +27,7 @@ window.ivReliability = (() => {
   // Practice monitors never go to the API. A read-only response without the
   // matching demo document must remain locked, including during refresh.
   const demoPage = window.APP_CONFIG?.demo_mode===true;
-  const switchesRoles = window.ivWorkspace?.context?.synthetic && window.ivWorkspace.context.experience==='teams';
+
   const practice = () => demoPage && snapshot?.demo_read_only===true && !window.ivWorkspace?.stale && !accessStopped && canManage();
   let practiceRows=[], serial=0, responseData=null, practiceNotice='';
   function urlError(message='') {
@@ -42,9 +42,9 @@ window.ivReliability = (() => {
     consent.required=!local;
     consent.closest('label').hidden=local;
     text($('activation-title'),local?'Preview scheduled checks':'Enable periodic checks');
-    text($('form-note'),local?'Stored in this tab until you reload'+(switchesRoles?' or switch roles':'')+'. No external requests.':'Changing settings or pausing starts a new measurement series. Your application is not changed.');
+    text($('form-note'),local?'Stored in this tab until you reload. No external requests.':'Changing settings or pausing starts a new measurement series. Your application is not changed.');
     text($('empty-copy'),local?'Try an HTTPS rule using an example endpoint. This demo never contacts it.':'Choose a public HTTPS endpoint you control. See its responses, latency and measurement gaps in one place.');
-    text($('empty-note'),local?'Practice settings clear on reload'+(switchesRoles?' or when you switch roles':'')+'.':'Nothing sends traffic until you explicitly enable checks.');
+    text($('empty-note'),local?'Practice settings clear on reload.':'Nothing sends traffic until you explicitly enable checks.');
     text($('empty-add'),local?'Try monitor setup':'Set up a monitor');
     $('add').lastChild.textContent=local?' Add demo monitor':' Add monitor';
   }
@@ -97,7 +97,7 @@ window.ivReliability = (() => {
       full?'This workspace has reached its monitor limit. Delete a monitor before adding another.':
       busy?'Saving a monitor change. Please wait.':
       editorOpen?'Finish or cancel the current monitor draft before adding another.':
-      local?'Practice setup resets on reload'+(switchesRoles?' or when you switch roles':'')+'. No DNS lookup, network traffic or real health data.':
+      local?'Practice setup resets on reload. No DNS lookup, network traffic or real health data.':
       'Monitor setup is available for this workspace. A connected server is not required for hosted HTTPS checks.');
     for(const id of ['add','empty-add']) $(id).setAttribute('aria-expanded',String(editorOpen));
     $('empty').hidden = !snapshot || snapshot.monitors.length > 0 || editorOpen;
@@ -288,7 +288,7 @@ window.ivReliability = (() => {
         text(node.querySelector('[data-field=counts]'),'');
         text(node.querySelector('[data-field=burn]'),'');
         text(node.querySelector('.iv-rel-history summary'),'Demo monitor details');
-        text(node.querySelector('.iv-rel-history .iv-rel-card-footer span'),'Stored until you reload'+(switchesRoles?' or switch roles':''));
+        text(node.querySelector('.iv-rel-history .iv-rel-card-footer span'),'Stored until you reload');
       }
       node.querySelector('[data-field=url]').title=monitor.url;
       node.querySelector('[data-field=dot]').dataset.state=current?latestState:monitor.enabled?'unknown':'paused';

@@ -1,5 +1,5 @@
 async function confirmDeleteAccount() {
-  if (!await ivConfirm('This permanently deletes this workspace, its agents, logs and configurations. Your personal passkeys and other workspace memberships remain.', {
+  if (!await ivConfirm('This permanently deletes this workspace, its agents, logs and configurations. Your personal passkeys and access to other workspaces remain.', {
     title:'Delete workspace',confirmText:'Continue to passkey',danger:true
   })) return;
   return deleteAccount();

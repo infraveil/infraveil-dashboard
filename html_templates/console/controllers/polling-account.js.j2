@@ -202,8 +202,10 @@
             }));
           };
           const area = APP_CONFIG.workspace_context?.synthetic ? "Sample workspace" : "Workspace";
+          const shared = !APP_CONFIG.workspace_context?.demo && APP_CONFIG.workspace_context?.experience === "teams";
           scope.textContent = valid
-            ? area + " · Cumulative page visits and selected dashboard actions across all members and roles. " +
+            ? area + " · Cumulative page visits and selected dashboard actions" +
+              (shared ? " across all members and roles. " : ". ") +
               "The five most visited pages are listed below. Pages you can’t open are grouped as Other workspace page. " +
               "Runtime commands have separate records. " +
               "A repeat or exit can reflect ordinary navigation. Checked " + new Date().toLocaleString() + "."

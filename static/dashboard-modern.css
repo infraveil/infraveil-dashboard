@@ -4692,7 +4692,7 @@ body.iv-northstar {
 }
 .iv-northstar .dashboard-sidebar .ns-brand .iv-brand-wordmark {width:120px;height:auto;display:block}
 .iv-northstar .ns-brand .teams-brand-row {min-width:0;gap:0}
-.iv-northstar .ns-brand :is(#workspace-team-badge,#network-status-dot,.operator-status-dot) {display:none!important}
+.iv-northstar .ns-brand :is(#network-status-dot,.operator-status-dot) {display:none!important}
 .iv-northstar .dashboard-sidebar .ns-scroll-nav {
   flex:1 1 auto; display:block; min-height:0; overflow-x:hidden; overflow-y:auto;
   scrollbar-width:thin; scrollbar-color:var(--table-border) transparent; padding:14px 13px 18px;
@@ -5112,10 +5112,6 @@ html[data-density=compact] .iv-northstar .review-workload-table .review-workload
 .iv-northstar #dashboard-page-scroll .iv-trust-layout :is(.iv-evidence-step,.iv-approval-bulk) {padding:18px;border-radius:10px;background:var(--panel-bg)}
 .iv-northstar #dashboard-page-scroll .iv-trust-layout .iv-evidence-step :is(p,div[role=status]) {font-size:14px;line-height:1.55}
 .iv-northstar #dashboard-page-scroll .iv-trust-layout :is(.iv-evidence-step h4,.iv-approval-bulk h4) {font-size:16px}
-.iv-northstar #teams-seat-bar:not([hidden]) {display:flex;gap:0;overflow:hidden;background:var(--table-border);height:9px;border-radius:4px;margin:14px 0}
-.iv-northstar #teams-seat-bar i:first-child {background:var(--accent)}
-.iv-northstar #teams-seat-bar i:last-child {background:var(--signal-warning)}
-.iv-northstar #teams-seat-impact[data-full=true] {color:var(--signal-warning)}
 .iv-northstar #dashboard-page-scroll .teams-card {padding:var(--ns-panel)}
 .iv-northstar #dashboard-page-scroll .teams-card h3 {font-size:17px;line-height:1.3}
 .iv-northstar #dashboard-page-scroll .teams-table :is(td,th) {padding:13px 10px;font-size:14px}
@@ -5134,7 +5130,6 @@ html[data-density=compact] .iv-northstar .review-workload-table .review-workload
 @media (prefers-reduced-motion:no-preference) {
   html:not([data-reduced-motion=true]) .iv-northstar .ns-destination .ns-icon {transition:transform .18s ease}
   html:not([data-reduced-motion=true]) .iv-northstar .ns-destination:hover .ns-icon {transform:translateY(-1px)}
-  html:not([data-reduced-motion=true]) .iv-northstar #teams-seat-bar i {transition:width .24s ease}
 }
 .iv-northstar #dashboard-page-scroll :is(#view-deployments,#ns-density-preview) .desk-inventory .desk-name {text-decoration:none;font-size:14px;font-weight:600}
 .iv-northstar #dashboard-page-scroll :is(#view-deployments,#ns-density-preview) .desk-inventory .desk-name:hover {text-decoration:underline;color:var(--ns-action)}
@@ -6240,13 +6235,6 @@ html[data-theme=light] .iv-northstar select{color-scheme:light}
   .iv-northstar select option:is(:hover,:focus-visible){outline:1px solid var(--ns-action);outline-offset:-2px}
   .iv-northstar select option:disabled{opacity:.6}
 }
-.iv-northstar #dashboard-page-scroll #teams-sections{margin:12px 0 18px;display:flex;flex-wrap:wrap;gap:12px;border-bottom:1px solid var(--ns-line)}
-.iv-northstar #dashboard-page-scroll #teams-sections button{font:550 14px/1.4 var(--iv-font-sans);padding:9px 4px 12px;min-height:44px;border:0;border-bottom:2px solid transparent;background:transparent}
-.iv-northstar #dashboard-page-scroll #teams-sections button[aria-pressed=true]{border-color:var(--ns-action);color:var(--text-main)}
-.iv-northstar #view-teams [data-group-hidden]{display:none!important}
-.iv-northstar #dashboard-page-scroll #teams-demo-role-control{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.iv-northstar #dashboard-page-scroll #teams-demo-role-control[hidden]{display:none!important}
-.iv-northstar #dashboard-page-scroll #teams-demo-note{overflow-wrap:anywhere}
 .iv-northstar #dashboard-page-scroll #desk-neighbors{display:flex;align-items:center;flex-wrap:wrap;gap:10px;max-height:160px;overflow:auto;padding-block:12px}
 .iv-northstar #dashboard-page-scroll #desk-neighbors button{min-height:36px;max-width:100%;white-space:normal;text-align:left}
 .iv-northstar #dashboard-page-scroll .ns-detail-note{line-height:1.5}
@@ -6398,11 +6386,9 @@ html[data-northstar-black] .iv-northstar #dashboard-page-scroll .ns-demo-banner[
  .iv-northstar #dashboard-page-scroll :is(#view-deployments,#ns-density-preview) .desk-inventory.ns-scroll {height:auto!important;max-height:none!important;overflow:visible!important}
 }
 .iv-northstar #dashboard-page-scroll :is(#workload-bulk-actions,#launcher-bulk-actions) .btn-danger{border-color:var(--ns-bad);color:var(--ns-bad)}
-html[data-northstar-black] .iv-northstar #dashboard-page-scroll #teams-seat-bar i{background:var(--text-muted)}
 html[data-northstar-black] .iv-northstar #dashboard-page-scroll #pw-workloads button[aria-pressed=true],
 html[data-northstar-black] .iv-northstar #dashboard-page-scroll .pw-host-boundary{border-color:var(--text-muted)}
 html[data-northstar-black] .iv-northstar #dashboard-page-scroll .pw-host-boundary svg{color:var(--text-main)}
-.iv-northstar #dashboard-page-scroll #teams-id{overflow-wrap:anywhere;font:13px/1.5 var(--ns-mono)}
 .iv-northstar #view-protected-workloads .pw-detail{scroll-margin-block-start:18px}
 .iv-northstar #view-protected-workloads #pw-demo-banner .ns-plain-details{margin-top:6px;overflow-wrap:anywhere}
 @media(max-width:700px){
@@ -6420,7 +6406,6 @@ html[data-northstar-black] .iv-northstar #dashboard-page-scroll .pw-host-boundar
 }
 .iv-northstar #dashboard-page-scroll .review-resources[open]>summary{border-bottom:1px solid var(--ns-line)}
 .iv-northstar #dashboard-page-scroll .review-resources .desk-facts{padding:var(--ns-panel)}
-.iv-northstar #dashboard-page-scroll #teams-summary details{margin-block:12px}
 .iv-northstar #workspace-tour .iv-tour-path[data-progress]::before{content:attr(data-progress);font-size:13px;color:var(--text-muted)}
 .iv-northstar #workspace-tour .iv-tour-path[data-progress] li:not([data-state=current]){display:none}
 .iv-northstar #workspace-tour .iv-tour-path[data-progress] li::after{display:none}
@@ -6429,7 +6414,7 @@ html[data-northstar-black] .iv-northstar .dashboard-main .ns-workspace .ns-icon:
 html[data-northstar-black] .iv-northstar .dashboard-main #iv-global-fleet-scope svg{
   color:var(--text-muted)!important;border-color:var(--ns-strong)!important;background:#000!important
 }
-html[data-northstar-black] .iv-northstar #dashboard-page-scroll :is(#teams-seat-bar i,.ns-startup i[data-confirmed=true]){background-color:#ccc}
+html[data-northstar-black] .iv-northstar #dashboard-page-scroll :is(.ns-startup i[data-confirmed=true]){background-color:#ccc}
 html[data-northstar-black] .iv-northstar #dashboard-page-scroll #desk-wire-nodes .desk-wire-node{border-color:var(--ns-strong)}
 
 .iv-northstar #dashboard-page-scroll #view-console .ns-log-tools :is(.iv-runtime-charts,.ns-important)>summary{

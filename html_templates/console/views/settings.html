@@ -291,7 +291,7 @@
 {% if app_config.demo_mode %}                    This action is permanent and cannot be undone. All your
                     data, agents, and configurations will be permanently
                     deleted.
-{% endif %}{% if not app_config.demo_mode %}This permanently deletes the current workspace and its configuration. Your personal passkeys and memberships in other workspaces remain available.{% endif %}
+{% endif %}{% if not app_config.demo_mode %}This permanently deletes the current workspace and its configuration. Your personal passkeys and access to other workspaces remain available.{% endif %}
                   </p>
                   <button
                     onclick="confirmDeleteAccount()"

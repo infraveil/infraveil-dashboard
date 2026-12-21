@@ -3,8 +3,7 @@
         const $=id=>document.getElementById(id);
         let revision=0, saving=false, enabled=false, draft=false, loaded=false;
         const demo=()=>window.APP_CONFIG?.demo_mode===true;
-        const draftHint=()=>window.ivWorkspace?.context?.synthetic&&window.ivWorkspace.context.experience==="teams"?
-          "Preview only. Names and selections reset on reload or when you switch roles. No public link is created.":
+        const draftHint=()=>
           "Preview only. Names and selections reset on reload. No public link is created.";
         const permitted=()=>!window.ivWorkspace?.stale&&!window.ivWorkspace?.checkingAccess&&
           !window.ivDashboardAccess?.paused&&!window.ivDashboardAccess?.switchingPreview&&window.ivWorkspace?.allowed('security.manage')===true;

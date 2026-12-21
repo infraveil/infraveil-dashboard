@@ -217,7 +217,9 @@
           if (lockRequiresBilling() && !APP_STATE.demo_mode && !isBillingAccessibleWhileLocked(e)) {
             showToast(APP_STATE.payment_required
               ? "This workspace is locked until billing is active."
-              : "This workspace is locked. Contact your workspace administrator.", "error");
+              : window.APP_CONFIG?.workspace_context?.role === "owner"
+                ? "This workspace is locked. Contact Infraveil support."
+                : "This workspace is locked. Contact your workspace administrator.", "error");
             e = lockedWorkspaceView();
           }
           if (!e || (window.ivWorkspace && !window.ivWorkspace.canView(e))) return;
@@ -246,7 +248,7 @@
               "status-page": "Status Page",
               reliability: "Reliability",
               "protected-workloads": "Protected Workloads",
-              teams: "Workspace & Team",
+              teams: "Workspace access",
               catalog: "Service Catalog",
               deployments: "Workloads",
               launcher: "Servers",
@@ -849,66 +851,12 @@
           });
           bindPlacementDraftInputs();
         }
-        window.addEventListener("infraveil:preview-role-changing", () => {
-          dashboardAccess.switchingPreview=true;
-          dashboardAccess.epoch++;
-          for(const entry of dashboardAccess.requests.values())entry.controller.abort();
-          dashboardAccess.requests.clear();
-          clearTimeout(dashboardPollingInterval);clearTimeout(dashboardDrainTimer);
-          dashboardPollingInterval=dashboardDrainTimer=null;
-          dashboardRefreshQueuedAll=false;dashboardRefreshQueuedSections.clear();
-          dashboardRefreshQueuedReason="";pendingDashboardSections.clear();
-          dashboardRevision=pendingDashboardRevision=dashboardLastFullRefreshAt=0;
-          dashboardRevisionEpoch=pendingDashboardEpoch="";
-          accountReadGeneration++;
-          accountReadAt="";
-          fleetSelectionState.selectedWorkloadIds.clear();
-          fleetSelectionState.selectedLauncherHostIds.clear();
-          fleetSelection.saveStoredLauncherSelection();
-          fleetSelection.updateLauncherBulkActions();
-          updateWorkloadBulkActions();
-          window.ivClearFleetScope?.();
-          window.__ivFleetScopeGeneration=(window.__ivFleetScopeGeneration||0)+1;
-          for(const timer of fleetInventoryQueryTimers.values())clearTimeout(timer);
-          fleetInventoryQueryTimers.clear();
-          for(const state of fleetSurfaceState.values()){
-            state.refreshQueued=false;state.queryRevision++;state.payloads={};state.errorContext=null;
-          }
-          _opsState=_securityPolicy=_securityInsights=null;
-          window.__latestStatusPayload=window.__latestInfoPayload=window.__ivSecurityOverview=null;
-          window.__launcherHosts=[];window.__launcherAgents=[];window.__latestSecurityEvents=[];
-          _appLogs=[];_consoleLogs=[];_networkLogs=[];_internalNetworkLogs=[];_pipelineLogs=[];
-          lastDeploymentsSignature=lastAppLogsRenderSignature=lastIncidentRenderSignature="";
-          lastStatusPageRenderSignature=lastServiceCatalogRenderSignature="";
-          setLatestCommandReceipts([]);
-          for(const id of ["period-requests","usage-network","usage-servers","usage-security","usage-nodes"]){
-            const node=document.getElementById("billing-"+id);
-            if(node)node.textContent="—";
-          }
-          for(const id of ["launcher-host-grid","app-log-feed","console-feed","network-feed",
-              "internal-network-feed","pipeline-logs-feed","trust-receipt-list","capacity-audit-list"])
-            document.getElementById(id)?.replaceChildren();
-        });
-        window.addEventListener("infraveil:preview-role-changed", event => {
-          dashboardAccess.switchingPreview=false;
-          if(window.ivWorkspace.stale||dashboardAccess.paused)return;
-          const canRead=window.ivWorkspace.allowed("workspace.read");
-          for(const id of ["billing-request-window","billing-usage-window"]){
-            const node=document.getElementById(id);
-            if(node)node.textContent=canRead?"Awaiting operational reports.":"Your role does not include operational metrics.";
-          }
-          refreshAccountProjection(event.detail.account);
-          if(canRead){
-            updateDashboardData({reason:"preview-role",force:true});
-            startDashboardPolling();
-          }
-        });
         ((window.__demoAccessCode = APP_STATE.demo_access_code || ""),
           (window.__demoUsername = APP_STATE.demo_username || ""),
           setTimeout(() => setFeedbackSentiment("neutral"), 0),
           window.addEventListener("beforeunload", () => {
             try {
-              if (dashboardAccess.switchingPreview || window.ivWorkspace?.stale || logoutInProgress) return;
+              if (window.ivWorkspace?.stale || logoutInProgress) return;
               // Beacon cannot carry this tab's explicit scope/CSRF headers.
               // Use the same scoped transport as other requests, once only.
               fetch(API.telemetry,{method:'POST',keepalive:true,

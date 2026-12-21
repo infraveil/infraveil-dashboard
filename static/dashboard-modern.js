@@ -11,8 +11,6 @@
   };
 
   const SEARCH_ALIASES = [
-    { label: "Workspace Access", detail: "Authorized workspaces, roles and invitations", view: "teams", icon: "users" },
-    { label: "Teams members and roles", detail: "Manage access to this workspace", view: "teams", icon: "users" },
     { label: "Uptime, SLO and error budgets", detail: "External HTTPS checks and measurement coverage", view: "reliability", icon: "activity" },
     { label: "Protected Workloads", detail: document.getElementById("starter-boundary") ? "Starter isolation and SSH checks" : "VM boundaries, containment and host setup", view: "protected-workloads", icon: "shield-check" },
     { label: "Passkeys and security keys", detail: "Authentication settings", view: "auth-settings", target: "settings-auth-panel", icon: "key-round", settings: "authentication" },
@@ -579,8 +577,7 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
     fleetIndicator.append(icon("crosshair", "w-3.5 h-3.5"), Object.assign(document.createElement("span"), { textContent: "Entire fleet" }));
 
     const headerItems = [sidebarToggle, search];
-    const preview=!!window.ivWorkspace?.switchPreviewRole;
-    if(preview||!window.ivWorkspace||window.ivWorkspace.allowed("workspace.read"))headerItems.push(fleetIndicator);
+    if(!window.ivWorkspace||window.ivWorkspace.allowed("workspace.read"))headerItems.push(fleetIndicator);
     const learn = document.createElement("button"); learn.type = "button"; learn.className = "iv-demo-launcher";
     learn.setAttribute("aria-label", "Open workspace tour");
     if (window.ivWorkspace?.context?.role === "billing") {
@@ -600,23 +597,9 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
       if (window.ivDesk?.openRecommendations?.()) return;
       window.switchView?.("incidents");
     });
-    if(preview||!window.ivWorkspace||window.ivWorkspace.allowed("workspace.read"))headerItems.push(issues);
+    if(!window.ivWorkspace||window.ivWorkspace.allowed("workspace.read"))headerItems.push(issues);
     const aiAccess = document.getElementById("global-ai-access");
-    if (aiAccess && (preview || !window.ivWorkspace || window.ivWorkspace.allowed('mcp.self'))) { aiAccess.className = "iv-icon-button"; headerItems.push(aiAccess); }
-    if(preview){
-      fleetIndicator.dataset.capability=issues.dataset.capability="workspace.read";
-      if(aiAccess)aiAccess.dataset.capability="mcp.self";
-      const updatePreviewHeader=()=>{
-        const billing=window.ivWorkspace.context.role==="billing";
-        learn.title=billing?"Billing-only tour · See your plan and capacity limits. Operational metrics and server logs are unavailable.":"Open workspace tour";
-        learn.setAttribute("aria-label",learn.title);
-        for(const control of [fleetIndicator,issues,aiAccess]){
-          if(control)control.hidden=!window.ivWorkspace.allowed(control.dataset.capability);
-        }
-      };
-      updatePreviewHeader();
-      window.addEventListener("infraveil:preview-role-changed",updatePreviewHeader);
-    }
+    if (aiAccess && (!window.ivWorkspace || window.ivWorkspace.allowed('mcp.self'))) { aiAccess.className = "iv-icon-button"; headerItems.push(aiAccess); }
     host.append(...headerItems);
     updateSidebarToggle();
     updateThemeToggle();
@@ -1307,7 +1290,7 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
     const sections = [
       { key: "account", label: "Account", icon: "building-2", nodes: [expiry, profile, danger] },
       { key: "authentication", label: "Authentication", icon: "key-round", nodes: [auth] },
-      ...(window.ivWorkspace?.allowed('audit.read')||window.ivWorkspace?.switchPreviewRole?[{ key: "trust", label: "Runtime reports", icon: "badge-check", nodes: [trust] }]:[]),
+      ...(window.ivWorkspace?.allowed('audit.read')?[{ key: "trust", label: "Runtime reports", icon: "badge-check", nodes: [trust] }]:[]),
       { key: "appearance", label: "Appearance", icon: "palette", nodes: [appearance] },
     ];
     sections.forEach((section, index) => {
@@ -1336,7 +1319,7 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
       ["export-data", "Export data", "archive"],
       ["support", "Support", "life-buoy"],
     ].forEach(([view, label, iconName]) => {
-      if(window.ivWorkspace && !window.ivWorkspace.canView(view) && !window.ivWorkspace.switchPreviewRole)return;
+      if(window.ivWorkspace && !window.ivWorkspace.canView(view))return;
       const button = document.createElement("button");
       button.dataset.settingsDestination=view;
       button.hidden=!!window.ivWorkspace&&!window.ivWorkspace.canView(view);
@@ -1347,15 +1330,6 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
     });
     layout.append(nav, panel);
     host.appendChild(layout);
-    window.addEventListener("infraveil:preview-role-changed",()=>{
-      const denied=!window.ivWorkspace.allowed("audit.read");
-      trust.hidden=denied;
-      const report=nav.querySelector('[data-settings-key="trust"]');
-      if(report)report.hidden=denied;
-      for(const button of nav.querySelectorAll("[data-settings-destination]"))
-        button.hidden=!window.ivWorkspace.canView(button.dataset.settingsDestination);
-      selectSettingsSection("account");
-    });
     window.ivWorkspacePresentation?.settingsReady();
     refreshIcons();
   }
@@ -1412,7 +1386,6 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
       layout.replaceWith(next);layout=next;
     }
     showGuides();
-    window.addEventListener("infraveil:preview-role-changed",showGuides);
   }
 
   function buildSecurityNavigation() {
@@ -1529,7 +1502,6 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
     }
     const note=nodeForHistory();
     setReviewAccess();
-    window.addEventListener("infraveil:preview-role-changed",setReviewAccess);
     function nodeForHistory(){
       const p=document.createElement('p');
       p.className='ns-review-notice';
@@ -1566,14 +1538,10 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
       { key: "usage", label: "Usage", icon: "activity", content: usageSection },
       { key: "capacity", label: "Capacity", icon: "gauge", content: capacitySection },
     ], "iv-billing-layout");
-    if (window.ivWorkspace?.context?.role === "billing" || window.ivWorkspace?.switchPreviewRole) {
+    if (window.ivWorkspace?.context?.role === "billing") {
       const guide = document.createElement("div");
       guide.className = "ns-actions";
       guide.hidden=window.ivWorkspace.context.role!=="billing";
-      window.addEventListener("infraveil:preview-role-changed",()=>{
-        guide.hidden=window.ivWorkspace.context.role!=="billing";
-        selectLocalSection(layout,"overview");
-      });
       const note = document.createElement("span");
       note.className = "iv-caption";
       note.textContent = "Billing-only access includes your plan and capacity limits. Operational metrics and server logs are unavailable.";
@@ -1930,18 +1898,6 @@ function starGatewayRisk(records){
       if (ivIssueResumePending && !window.ivDashboardAccess?.paused) ivPollIssues();
     }
   }
-  window.addEventListener("infraveil:preview-role-changing",()=>{
-    ivIssuePollingStopped=true;
-    ivIssueResumePending=false;
-    window.ivRenderIssueIndicator({available:false});
-    window.ivCloseUserMenu?.();
-    window.ivCloseDashboardSearch?.();
-  });
-  window.addEventListener("infraveil:preview-role-changed",()=>{
-    ivIssuePollingStopped=!window.ivWorkspace.allowed("workspace.read");
-    ivIssueResumePending=!ivIssuePollingStopped;
-    ivPollIssues();
-  });
   window.addEventListener("infraveil:access-paused", () => {
     ivIssuePollingStopped = true; ivIssueResumePending = false;
     window.ivRenderIssueIndicator({ available: false, refresh_paused: true });
@@ -2740,19 +2696,6 @@ function starGatewayRisk(records){
   window.addEventListener("infraveil:session-expired", ivMcpInvalidateContext);
   window.addEventListener("infraveil:access-resumed", () => { ivMcpSetBusy(false); ivMcpMessage("Workspace access restored. Previously displayed connections may be stale until the next refresh."); });
   window.addEventListener("pagehide", ivMcpInvalidateContext);
-  window.addEventListener("infraveil:preview-role-changing",ivMcpInvalidateContext);
-  window.addEventListener("infraveil:preview-role-changed",()=>{
-    const scope=document.getElementById("mcp-scope");
-    if(!scope)return;
-    const canControl=window.ivWorkspace.allowed("workloads.control");
-    scope.value="read";
-    scope.querySelector('option[value="control"]')?.remove();
-    if(canControl)scope.add(new Option("Read + control — supported workspace operations","control"));
-    const hint=document.getElementById("mcp-role-help");
-    if(hint)hint.textContent=canControl?"Access covers this workspace. Review each operation before approving changes.":
-      "Viewer access is read-only. The client can inspect status and logs but cannot change workloads.";
-    ivMcpRequireWorkspace();
-  });
   if (ivMcpPreviewOnly()) ivMcpRequireWorkspace();
   ivMcpSetStage("start");
   ivMcpSetBusy(false);
@@ -4728,7 +4671,7 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     ["Gateway", "network", ["gateway-routes","security","pipelines","pipeline-logs"]],
     ["Logs", "square-terminal", ["app-logs","console","network","internal-network"], "Observe"],
     ["Reliability", "activity", ["reliability","status-page"]],
-    ["Team", "users", ["teams"], "Workspace"],
+    ["Workspace access", "users", ["teams"], "Workspace"],
     ["Integrations", "blocks", ["integrations","remediation"]],
     ["Settings", "settings", ["auth-settings","billing","usage","scale","export-data","settings"]],
     ["Help & support", "circle-help", ["docs","api-reference","support","feedback"]]
@@ -4844,42 +4787,18 @@ navigation=new Map();
     const originalTitle = get("page-title");
     const workspace = node("a","ns-workspace");
     workspace.title=window.APP_CONFIG?.business_name || "Choose workspace";
-    const rolePreview=window.ivWorkspace?.context?.synthetic&&window.ivWorkspace.context.experience==="teams";
-    const displayRole=()=>{
-      const role=window.ivWorkspace?.context?.role||"";
-      return role==="billing"?"Billing-only":role.slice(0,1).toUpperCase()+role.slice(1);
-    };
     workspace.href = window.APP_CONFIG?.demo_mode ? "/client/demos" : "/client/workspaces";
-    workspace.setAttribute("aria-label",rolePreview?"Preview role "+displayRole()+". Change role":window.APP_CONFIG?.demo_mode?"Choose demo":"Choose workspace");
+    workspace.setAttribute("aria-label",window.APP_CONFIG?.demo_mode?"Choose demo":"Choose workspace");
     if(window.APP_CONFIG?.demo_mode && !window.ivWorkspace?.context?.synthetic){
       workspace.title="Choose another demo";
       workspace.setAttribute("aria-label","Choose another demo");
     }
-    if(rolePreview){
-      workspace.title="Change preview role";
-      workspace.onclick=event=>{
-        event.preventDefault();go("teams");
-        window.ivTeams?.refresh().then(()=>get("teams-demo-role")?.focus());
-      };
-    }
-    const caption=window.APP_CONFIG?.demo_mode ? window.ivWorkspace?.context?.synthetic ? (window.ivWorkspace.context.experience==="teams"?"Teams preview":"Normal preview") : "Evaluation" : window.APP_CONFIG?.business_name;
-    const workspaceText=node("span", "", rolePreview?"Preview · "+displayRole():caption || "Workspace");
+    const caption=window.APP_CONFIG?.demo_mode ? window.ivWorkspace?.context?.synthetic ? "Normal preview" : "Evaluation" : window.APP_CONFIG?.business_name;
+    const workspaceText=node("span", "", caption || "Workspace");
     workspace.append(glyph("layers"),workspaceText,glyph("chevrons-up-down"));
-    const phoneRole=node("span","ns-phone-role",displayRole()+" preview");
-    if(rolePreview)query(".ns-product")?.append(phoneRole);
-    if(rolePreview)window.addEventListener("infraveil:preview-role-changed",()=>{
-      workspaceText.textContent="Preview · "+displayRole();
-      phoneRole.textContent=displayRole()+" preview";
-      workspace.setAttribute("aria-label","Preview role "+displayRole()+". Change role");
-      populateRail(destinations,legacy);
-      currentSection="";
-      selectView("teams");
-      window.lucide?.createIcons();
-      showMore();
-    });
     originalTitle?.before(workspace);
     const scope = get("iv-global-fleet-scope");
-    if (scope && (canRead("overview") || rolePreview)) {
+    if (scope && canRead("overview")) {
       workspace.after(scope);
       scope.setAttribute("role","button");
       scope.tabIndex=0;
@@ -5110,7 +5029,7 @@ navigation=new Map();
     "app-log-feed":"Application output","console-feed":"Agent logs","network-feed":"Gateway requests","internal-network-feed":"Control traffic",
     "pipeline-log-feed":"Pipeline events","launcher-host-grid":"Server inventory","upd-changelog":"Release history",
     "order-steps":"Startup order","rollout-api-list":"Application assignments","rollout-launcher-list":"Server priority",
-    "teams-members":"Team members","teams-invitations":"Pending team invitations","pw-workloads":"Protected workloads",
+    "teams-members":"Workspace members","teams-invitations":"Outstanding invitations","pw-workloads":"Protected workloads",
     "sec-top-threats":"Workloads with gateway events","sec-attack-patterns":"Observed gateway events","sec-event-list":"Gateway event log",
     "pipeline-builder-content":"Pipeline settings","pipeline-visualization-workbench":"Traffic and decision charts",
     "incident-list":"Incident list","gateway-route-list":"Gateway routes","console-priority-feed":"Priority events",
@@ -5497,7 +5416,6 @@ navigation=new Map();
           (id==="launcher" || !window.ivWorkspace.allowed("deployments.write"));
       };
       available();
-      window.addEventListener("infraveil:preview-role-changed",available);
       toggle.setAttribute("aria-label",id==="launcher"?"Selected server actions":"Selected workload actions");
       const clear=button("Clear selection","ns-link",()=>{
         closeBulk();
@@ -5547,7 +5465,7 @@ navigation=new Map();
     // activation. Dismiss only when the anchor's scroll position has changed.
     page.addEventListener("scroll",()=>{if(page.scrollTop!==openedAt)closeBulk();},{passive:true});
     window.addEventListener("resize",()=>closeBulk());
-    for(const event of ["iv:fleet-scope-change","infraveil:preview-role-changing","infraveil:workspace-stale","infraveil:access-paused"]){
+    for(const event of ["iv:fleet-scope-change","infraveil:workspace-stale","infraveil:access-paused"]){
       window.addEventListener(event,()=>closeBulk());
     }
   }
@@ -5837,6 +5755,7 @@ navigation=new Map();
     list.scrollTop=position;
   }
   window.addEventListener("infraveil:access-paused",()=>latestBatch?.request?.abort());
+  // Retain the cancellation signal for an older controller still draining a batch.
   for(const event of ["infraveil:workspace-stale","infraveil:session-expired","infraveil:preview-role-changing"]){
     window.addEventListener(event,()=>{
       clearTimeout(latestBatch?.timer);
@@ -6794,7 +6713,7 @@ function directoryGroups(section){
 }
 const primary=directoryGroups('primary'),more=directoryGroups('more')
 const specials = {'fleet-summary':'overview',map:'overview',layout:'overview',authentication:'auth-settings',appearance:'auth-settings',trust:'auth-settings',
-  activity:'remediation',workspaces:'teams',tour:'teams'}
+  activity:'remediation',workspaces:'docs',tour:'docs'}
 function availableItem(key) {
   return permitted(specials[key]||key) && (key!=='trust'||allowed('audit.read'))
 }
@@ -7751,7 +7670,7 @@ async function openWorkspaceChooser(){
   workspaceRequest?.abort()
   const request=workspaceRequest=new AbortController(),initial=owner
   sheet('Switch workspace',`<p>Each workspace has separate resources and permissions. Your current workspace stays open until you choose another.</p>
-    <div id="ns-workspace-choices" class="ns-workspace-choices" aria-busy="true" role="status">Loading your memberships…</div>
+    <div id="ns-workspace-choices" class="ns-workspace-choices" aria-busy="true" role="status">Loading your workspaces…</div>
     <div class="footactions">${btn('Cancel','close','','plain')}</div>`,{kind:'workspace-switch',lead:workspace,trigger:opener,exit:()=>{request.abort();workspaceChoices=[]}})
   const target=by('ns-workspace-choices')
   const valid=()=>workspaceRequest===request&&current()&&owner===initial&&modal.open&&target?.isConnected
@@ -7777,7 +7696,7 @@ async function openWorkspaceChooser(){
     if(!response.ok||!Array.isArray(data.workspaces))throw Error('Could not load your workspaces. Your current workspace is still open.')
     workspaceChoices=data.workspaces.filter(row=>typeof row.workspace_id==='string'&&row.workspace_id&&typeof row.display_name==='string'&&typeof row.role==='string')
     target.innerHTML=workspaceChoices.map(row=>`<a class="ns-workspace-choice" href="${e('/dashboard?'+new URLSearchParams({workspace:row.workspace_id}))}" ${row.workspace_id===ws.id?'aria-current="true"':''}>
-      ${glyph('layers')}<span><strong>${e(row.display_name)}</strong><small>${e(row.role)} · ${e(row.experience==='teams'?'Teams':'Normal')}${row.workspace_id===ws.id?' · Current workspace':''}</small></span>${icon(row.workspace_id===ws.id?'check':'arrow-right')}</a>`).join('')||'<p>No current memberships were returned. Ask your workspace owner to review your access.</p>'
+      ${glyph('layers')}<span><strong>${e(row.display_name)}</strong><small>${e(row.role)} · ${e(row.experience==='standard'?'Normal':'Existing workspace')}${row.workspace_id===ws.id?' · Current workspace':''}</small></span>${icon(row.workspace_id===ws.id?'check':'arrow-right')}</a>`).join('')||'<p>No workspaces were returned. Refresh or check your access.</p>'
     const all = document.createElement('a')
     all.className='btn plain'
     all.href='/client/workspaces'
@@ -11280,40 +11199,6 @@ function showConnection(state){
   if(label.textContent!==text)label.textContent=text
 }
 function start() {
-  if(APP_CONFIG.demo_mode&&ws.context.synthetic&&ws.context.experience==='teams'){
-    window.addEventListener('infraveil:preview-role-changing',()=>{
-      showConnection('')
-      closeMap()
-      inaccessible()
-      previousCase=nextLocation=null
-      selectedEvent=selectedRequest=''
-      layoutDraft=null
-    })
-    window.addEventListener('infraveil:preview-role-changed',()=>{
-      const next=window.ivWorkspace
-      if(!next?.context?.synthetic||next.context.experience!=='teams'||next.id!==ws.id||
-         !next.revision||next.stale||next.checkingAccess)return
-      ws=next
-      workspace=ws.context.display_name||APP_CONFIG.business_name||'Workspace'
-      const summary=by('star-account-identity')
-      if(summary)summary.textContent=workspace+' · '+ws.context.role.replace(/^./,ch=>ch.toUpperCase())
-      owner=JSON.stringify([ws.id,ws.context.actor_id])
-      focusKey='infraveil.northstar.focus.v1.'+owner+'.'+ws.context.role
-      layoutKey='infraveil.northstar.layout.v1.'+owner
-      savedLayout=loadLayout()
-      arrange(savedLayout)
-      selectionToken=identity()
-      warn('')
-      queueMicrotask(()=>{
-        if(!current())return
-        const view=document.querySelector('.view-section.active')?.id.slice(5)
-        if(!view||!permitted(view))window.switchView(ws.defaultView())
-        else viewChanged(view,false)
-        renderContext()
-        if(mayFocus())void restoreFocus()
-      })
-    })
-  }
   installServerWorkspace()
   arrange(savedLayout)
   installControls()

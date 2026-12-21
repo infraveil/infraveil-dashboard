@@ -67,7 +67,7 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
       <div class="ns-guide-mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" fill="currentColor">
                 <path fill-rule="evenodd" d="M16 0C18.3 12 19 13 31 16 19 19 18.3 20 16 32 13.7 20 13 19 1 16 13 13 13.7 12 16 0ZM16 10l-3 6 3 6 3-6Z"/>
               </svg></div>
-      <strong>North Star · {{ 'Teams sample' if app_config.workspace_context.synthetic and app_config.workspace_context.experience == 'teams' else 'Normal sample' if app_config.workspace_context.synthetic else 'Connected evaluation' }}</strong>
+      <strong>North Star · {{ 'Normal sample' if app_config.workspace_context.synthetic else 'Connected evaluation' }}</strong>
       <span id="dashboard-load-progress" role="status">Loading navigation and checking access…</span>
       <a class="iv-view-link" href="/dashboard?workspace={{ app_config.client_id|urlencode }}" hidden id="dashboard-load-retry">Reload this workspace</a>
     </dialog>
@@ -362,7 +362,7 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
           <i data-lucide="fingerprint" class="w-4 h-4"></i>
           <span id="menu-passkey-label">Add passkey or security key</span>
         </button>
-        <p class="star-account-summary"><span id="star-account-identity">{{ app_config.workspace_context.display_name }} · {{ app_config.workspace_context.role|capitalize }}</span> <span id="workspace-team-badge" hidden>Teams</span></p>
+        <p class="star-account-summary"><span id="star-account-identity">{{ app_config.workspace_context.display_name }} · {{ app_config.workspace_context.role|capitalize }}</span></p>
         <div id="star-runtime-state" data-capability="workspace.read" hidden>
           <span id="network-status-dot" aria-hidden="true"></span>
           <span id="star-runtime-label"></span>
@@ -418,7 +418,7 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
     <button type="button" id="nav-export-data" class="diropt" data-star="go:export-data" data-entry data-icon="download" data-terms="audit evidence proof packet"><span>Export data</span></button>
   </section>
   <section data-menu="more" aria-label="Workspace">
-    <button type="button" id="nav-teams" class="diropt" data-star="go:teams" data-entry data-icon="users" data-terms="members invitation seats role access"><span>Workspace and team</span></button>
+    {% if not app_config.workspace_context.demo and app_config.workspace_context.experience == 'teams' %}<button type="button" id="nav-teams" class="diropt" data-star="go:teams" data-entry data-icon="users" data-terms="existing access"><span>Workspace access</span></button>{% endif %}
     <button type="button" id="nav-billing" class="diropt" data-star="go:billing" data-entry data-icon="credit-card" data-terms="invoices checkout subscription portal"><span>Billing and plan</span></button>
     <button type="button" id="nav-usage" class="diropt" data-star="go:usage" data-entry data-icon="chart-column" data-terms="summary"><span>Usage</span></button>
     <button type="button" id="nav-scale" class="diropt" data-star="go:scale" data-entry data-icon="expand" data-terms="purchased extra capacity limits"><span>Capacity</span></button>
@@ -446,8 +446,7 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
       >
         <div id="dashboard-page-scroll" tabindex="-1" class="iv-dashboard-page-scroll flex-1 min-h-0 overflow-y-auto custom-scroll p-10 pt-4">
           {% if app_config.workspace_context.synthetic %}<aside class="teams-notice ns-demo-banner" aria-label="Demo boundary">
-            <span><strong>{{ 'Teams' if app_config.workspace_context.experience == 'teams' else 'Normal' }} demo preview</strong> · Sample data. No invitations, payments or live actions.</span>
-            {% if app_config.workspace_context.experience == 'teams' %}<button type="button" id="demo-role-shortcut" title="Change preview role">{{ 'Billing-only' if app_config.workspace_context.role == 'billing' else app_config.workspace_context.role|capitalize }} · Change role</button>{% endif %}
+            <span><strong>Normal demo preview</strong> · Sample data. No payments or live actions.</span>
             <details><summary>Demo ID</summary><code>{{ app_config.workspace_context.workspace_id }}</code></details>
             <time id="ns-demo-time"></time>
             <a href="/client/demos">Choose a different demo</a>
@@ -466,7 +465,7 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
             <button class="teams-button" onclick="location.reload()">Refresh this page</button>
             {% endif %}
           </div>
-          {% include "console/views/teams.html" %}
+          {% if not app_config.workspace_context.demo and app_config.workspace_context.experience == 'teams' %}{% include "console/views/teams.html" %}{% endif %}
           {% block home %}{% include "console/views/overview.html" %}{% endblock %}
           {% include "console/views/deployments.html" %}
           {% include "console/views/incidents.html" %}

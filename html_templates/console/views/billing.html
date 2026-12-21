@@ -97,7 +97,7 @@
                     class="text-2xl md:text-3xl font-mono-cli break-words leading-tight"
                     style="color: var(--text-main)"
                   >
-                    {% if app_config.workspace_context.demo %}{{ 'Teams sample' if app_config.workspace_context.experience == 'teams' else 'Normal sample' if app_config.workspace_context.synthetic else 'Connected evaluation' }}{% else %}{{ 'Teams' if app_config.workspace_context.experience == 'teams' else 'Normal' }}{% endif %}
+                    {% if app_config.workspace_context.demo %}{{ 'Normal sample' if app_config.workspace_context.synthetic else 'Connected evaluation' }}{% else %}{{ 'Normal' if app_config.workspace_context.experience == 'standard' else 'Existing subscription' }}{% endif %}
                   </div>
                   <div
                     id="billing-plan-meta"
@@ -307,7 +307,7 @@
                       Invoice / Procurement
                     </div>
                     <div class="text-xs mt-1" style="color: var(--text-muted)">
-                      Available without switching to a different plan.
+                      Ask about invoicing for your current workspace.
                     </div>
                   </div>
                 </div>
@@ -399,7 +399,7 @@
                 </div>
               </div>
             </div>
-  <section id="teams-billing" class="teams-card" data-capability="billing.read"><div class="teams-row"><div><h3>Workspace subscription</h3><p id="teams-billing-summary" class="teams-muted">{% if app_config.workspace_context.demo %}No subscription or payment. Checkout and invoice management are unavailable in a demo.{% else %}Normal costs $99 per month. Teams costs $249 per month with three operators, plus $25 per additional operator each month.{% endif %}</p></div><button id="teams-billing-portal" class="teams-button" {% if app_config.workspace_context.demo %}hidden disabled{% endif %}>Manage invoices and payment</button></div><p id="teams-billing-message" role="status" aria-live="polite"></p>
+  <section id="teams-billing" class="teams-card" data-capability="billing.read"><div class="teams-row"><div><h3>Workspace subscription</h3><p id="teams-billing-summary" class="teams-muted">{% if app_config.workspace_context.demo %}No subscription or payment. Checkout and invoice management are unavailable in a demo.{% elif app_config.workspace_context.experience == 'standard' %}Normal costs $99 per month for one owner.{% else %}Your existing subscription continues under its current terms. Contact support for changes.{% endif %}</p></div><button id="teams-billing-portal" class="teams-button" {% if app_config.workspace_context.demo %}hidden disabled{% endif %}>Manage invoices and payment</button></div><p id="teams-billing-message" role="status" aria-live="polite"></p>
     <section id="billing-offer-panel" class="teams-notice" hidden aria-labelledby="billing-offer-title">
       <h4 id="billing-offer-title">Normal trial and first-payment refund</h4>
       <p id="billing-offer-copy" class="teams-muted"></p>
@@ -408,14 +408,14 @@
         <button id="billing-refund-action" type="button" onclick="requestFirstPaymentRefund()" class="teams-button" hidden>Request first-payment refund</button></div>
     </section>
     <div id="teams-pending-billing" class="teams-notice" hidden><p id="teams-pending-billing-copy"></p><div class="teams-actions" data-capability="billing.purchase" data-live-only="true"><button id="teams-billing-resume" class="teams-button">Resume this change</button><button id="teams-billing-cancel-checkout" class="teams-button">Cancel unfinished Checkout</button></div></div>
+    {% if app_config.workspace_context.experience == 'standard' and not app_config.workspace_context.demo and 'billing.purchase' in app_config.workspace_context.capabilities %}
     <form id="teams-capacity-form" class="teams-form" data-capability="billing.purchase" data-live-only="true"><div class="teams-grid">
-      <label>Workspace experience<select name="experience"><option value="standard">Normal · $99/month</option><option value="teams">Teams · $249/month</option></select></label>
-      <label>Total operator capacity<input type="number" name="operators" min="1" max="1000" step="1" value="3" required></label>
       <label>Additional servers · $19/month each<input type="number" name="extra_servers" min="0" max="1000" step="1" value="0" required></label>
       <label>Additional workloads · $9/month each<input type="number" name="extra_workloads" min="0" max="1000" step="1" value="0" required></label>
       <label id="teams-protected-option" hidden>Additional protected capacity<select name="protected_workloads" disabled><option value="false">Four included · no extra charge</option><option value="true">Four more · $39/month</option></select></label>
-      <p id="teams-protected-billing-note" class="teams-muted">Normal and Teams each include four protected workloads. Your server must support KVM.</p>
-      </div><p class="teams-muted">Both plans include two servers and five workloads. A quote is not a purchase. Invitations never increase your bill. Downgrading to Normal requires resolving all other memberships and invitations first.</p><button type="submit" class="teams-button">Review price and timing</button></form>
+      <p id="teams-protected-billing-note" class="teams-muted">Normal includes four protected workloads. Your server must support KVM.</p>
+      </div><p class="teams-muted">Normal includes two servers and five workloads. Reviewing a quote does not change your subscription.</p><button type="submit" class="teams-button">Review price and timing</button></form>
     <div id="teams-quote" class="teams-notice" hidden><p id="teams-quote-copy"></p><div id="teams-quote-consent" class="teams-list" hidden></div><div class="teams-actions"><button id="teams-quote-confirm" class="teams-button primary">Approve this change with a passkey</button><button id="teams-quote-cancel" class="teams-button">Cancel quote</button></div></div>
+    {% endif %}
   </section>
           </div>

@@ -104,7 +104,7 @@
         const personal = new Set(['/client/account/security','/client/account/passkey-enrollment',
           '/client/account/recovery/code','/client/account/recovery/email',
           '/client/account/recovery/contact','/client/account/recovery/contact-approve',
-          '/client/account/workspaces','/client/account/invitations/accept']);
+          '/client/account/workspaces']);
         if (url.origin !== root.location.origin || !(url.pathname.startsWith("/client/api/") || personal.has(url.pathname)))
           throw new Error("Passkey approval is restricted to this workspace API.");
         // Freeze the Request before hashing. In particular FormData must retain

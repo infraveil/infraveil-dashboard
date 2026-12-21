@@ -837,8 +837,8 @@
             // change workspace access, identity mode or an outstanding denial.
             (l &&
               (APP_STATE.demo_mode
-                ? (l.innerText = APP_CONFIG.workspace_context?.synthetic?(APP_CONFIG.workspace_context?.experience==="teams"?"Teams sample":"Normal sample"):"Connected evaluation")
-                : (l.innerText = APP_CONFIG.workspace_context?.experience === "teams" ? "Teams" : APP_CONFIG.workspace_context?.experience === "standard" ? "Normal" : e.client.plan || "Professional")),
+                ? (l.innerText = APP_CONFIG.workspace_context?.synthetic?"Normal sample":"Connected evaluation")
+                : (l.innerText = APP_CONFIG.workspace_context?.experience === "teams" ? "Existing workspace" : APP_CONFIG.workspace_context?.experience === "standard" ? "Normal" : e.client.plan || "Professional")),
               e.client.plan && (APP_STATE.plan_type = e.client.plan));
             const c = document.getElementById("settings-org");
             if (c) {

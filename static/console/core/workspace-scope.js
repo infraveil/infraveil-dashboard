@@ -1,12 +1,11 @@
-/* One document, one workspace. Only Teams samples can replace their role. */
+/* One document, one workspace. Authority changes require a fresh page. */
 (function (root) {
   'use strict';
   const initial = root.APP_CONFIG?.workspace_context || {};
   const id = initial.workspace_id || root.APP_CONFIG?.client_id;
-  let revision = initial.revision, capabilities = new Set(initial.capabilities || []);
-  const preview=initial.demo===true&&initial.synthetic===true&&initial.experience==='teams';
-  let switching=false,reads=preview?new AbortController():null;
-  const allowed = capability => !switching&&capabilities.has(capability);
+  const revision = initial.revision, capabilities = new Set(initial.capabilities || []);
+  const allowed = capability => !stale && capabilities.has(capability);
+  const existingAccess = !initial.demo && initial.experience === 'teams';
   let stale = false, checking = false, pausedAtDeadline = false;
   const demo=Boolean(initial.demo||initial.synthetic);
   // Mirror route_policy.py on controls rendered by legacy inline handlers,
@@ -23,21 +22,13 @@
   };
   const deniedControls=()=>Object.entries(requirements).filter(([cap])=>!allowed(cap)).flatMap(([,names])=>names)
     .map(name=>'[onclick*="'+name+'("]').join(',');
-  let denied=deniedControls();
-  const restricted=new WeakMap();
+  const denied=deniedControls();
   const missingCapability=node=>!allowed(node.dataset.capability)||node.dataset.liveOnly==='true'&&demo;
   function restrictControl(item){
     if((denied&&item.matches(denied))||(item.hasAttribute('data-capability')&&missingCapability(item))){
-      if(preview&&!restricted.has(item))restricted.set(item,{hidden:item.hidden,disabled:item.disabled});
       item.hidden=true;
       if('disabled' in item)item.disabled=true;
       item.dataset.roleDenied='true';
-    }else if(restricted.has(item)){
-      const previous=restricted.get(item);
-      restricted.delete(item);
-      delete item.dataset.roleDenied;
-      item.hidden=previous.hidden;
-      if('disabled' in item)item.disabled=previous.disabled;
     }
   }
   function restrict(node){
@@ -59,15 +50,13 @@
     integrations:'integrations.manage','export-data':'exports.read',support:'support.manage',security:'security.manage',
     pipelines:'security.manage','pipeline-logs':'security.manage',editor:'source.read',remediation:'mcp.self',
     rollout:'fleet.manage',updates:'release.manage','protected-workloads':'protected.read'};
-  function canView(view) { return !stale&&!pausedAtDeadline&&allowed(viewCaps[view] || 'workspace.read') && (view!=='protected-workloads'||root.APP_CONFIG?.protected_workloads?.available===true); }
+  function canView(view) { return (view!=='teams'||existingAccess)&&!stale&&!pausedAtDeadline&&allowed(viewCaps[view] || 'workspace.read') && (view!=='protected-workloads'||root.APP_CONFIG?.protected_workloads?.available===true); }
   function applyVisibility() {
     for (const node of document.querySelectorAll('[onclick*="switchView("]')) {
       const view = /switchView\(['"]([^'"]+)/.exec(node.getAttribute('onclick') || '')?.[1];
       if (view) node.hidden = !canView(view);
     }
     for (const node of document.querySelectorAll('[data-capability]')) node.hidden = missingCapability(node);
-    const badge = document.getElementById('workspace-team-badge');
-    if (badge) badge.hidden = initial.experience !== 'teams';
   }
   function showRecovery(message,temporary=false) {
     const banner=document.getElementById('workspace-scope-alert');
@@ -98,14 +87,14 @@
     banner.scrollIntoView?.({block:'nearest'});
     banner.focus?.({preventScroll:true});
   }
-  function invalidate(message,changedRole=false) {
+  function invalidate(message,refresh=false) {
     if (stale) return;
     stale = true;
     root.dispatchEvent(new CustomEvent('infraveil:workspace-stale'));
     document.getElementById('demo-retry-access')?.remove();
     if(demo)document.documentElement.setAttribute('data-demo-ended','');
     showRecovery(message);
-    if(changedRole){
+    if(refresh){
       const reload=document.createElement('button');
       reload.type='button';reload.id='reload-preview-role';reload.className='teams-button';
       reload.textContent='Refresh this demo';
@@ -168,7 +157,7 @@
     }
   }
   function display(){
-    if(stale||switching||pausedAtDeadline||!demo||!Number.isFinite(deadline)||deadline<=0)return;
+    if(stale||pausedAtDeadline||!demo||!Number.isFinite(deadline)||deadline<=0)return;
     const badge=document.getElementById("ns-demo-time"),until=new Date(deadline),seconds=remaining();
     const end=until.toLocaleTimeString([], {hour:'numeric',minute:'2-digit',timeZoneName:'short'});
     if(badge){
@@ -203,102 +192,29 @@
     const timer=root.setInterval(()=>{if(stale)root.clearInterval(timer);else if(!document.hidden)display();},1000);
   }
   const baseFetch=root.fetch.bind(root);
-  async function switchPreviewRole(role){
-    if(!preview||stale||switching||pausedAtDeadline||root.ivDashboardAccess?.paused||
-       !['owner','admin','operator','viewer','billing'].includes(role)||!revision)
-      throw new Error('A Teams sample with current access is required to change roles.');
-    const previous=revision;
-    switching=true;
-    reads.abort();
-    root.dispatchEvent(new CustomEvent('infraveil:preview-role-changing'));
-    const controller=new AbortController();
-    const timeout=root.setTimeout(()=>controller.abort(),12000);
-    // Use the same CSRF transport, but do not queue behind reads we just
-    // cancelled. Never resend a role change with an uncertain outcome.
-    async function checked(path,expected,options={}){
-      const response=await baseFetch('/client/api/'+path,{...options,cache:'no-store',credentials:'same-origin',
-        redirect:'error',signal:controller.signal,headers:{'Accept':'application/json','Content-Type':'application/json',
-          'X-Infraveil-Workspace-ID':id,'X-Infraveil-Workspace-Revision':expected}});
-      if(response.headers.get('X-Infraveil-Demo-Expired')==='1')invalidate(demoMessage(true));
-      else if(response.status===401||response.headers.get('X-Infraveil-Workspace-Error')==='workspace_forbidden')
-        invalidate(demoMessage());
-      if(stale||response.status!==200||response.headers.has('X-Infraveil-Workspace-Error')||
-         response.headers.get('X-Infraveil-Workspace-ID')!==id||
-         response.headers.get('X-Infraveil-Workspace-Revision')!==expected)throw new Error();
-      return response.json();
-    }
-    try{
-      const changed=await checked('teams/demo',previous,{method:'POST',body:JSON.stringify({role})});
-      if(changed.success!==true||changed.workspace_id!==id||changed.role!==role||changed.synthetic!==true||
-          !/^[0-9a-f]{64}$/.test(changed.revision)||changed.revision===previous)throw new Error();
-      // The action result alone is not authority. Reopen the same sample under
-      // its committed revision and require the matching account projection.
-      const account=await checked('account-info',changed.revision);
-      const next=account.workspace_context;
-      if(stale||controller.signal.aborted||root.ivDashboardAccess?.paused||account.workspace_locked!==false||
-          account.payment_required===true||typeof account.payment_status!=='string'||
-          !account.billing||typeof account.billing!=='object'||Array.isArray(account.billing)||
-          !next||next.workspace_id!==id||next.actor_id!==initial.actor_id||next.role!==role||
-          next.revision!==changed.revision||next.demo!==true||next.synthetic!==true||next.experience!=='teams'||
-          !next.display_name||!Number.isSafeInteger(next.operator_capacity)||next.operator_capacity<1||
-          ![next.assigned_operators,next.reserved_operators,next.available_operators].every(n=>Number.isSafeInteger(n)&&n>=0)||
-          !Array.isArray(next.capabilities)||!next.capabilities.includes('workspace.summary')||
-          !Number.isFinite(next.demo_server_time)||!Number.isFinite(next.preview_expires_at)||
-          next.preview_expires_at<=next.demo_server_time)throw new Error();
-      revision=next.revision;
-      capabilities=new Set(next.capabilities);
-      deadline=next.preview_expires_at*1000;
-      skew=next.demo_server_time*1000-Date.now();
-      reads=new AbortController();
-      switching=false;
-      denied=deniedControls();
-      publish(next);
-      for(const config of [root.APP_CONFIG,root.APP_STATE]){
-        if(!config)continue;
-        config.workspace_context=root.ivWorkspace.context;
-        config.runtime_changelog=allowed('release.manage')&&Array.isArray(account.runtime_changelog)?account.runtime_changelog:[];
-      }
-      document.getElementById('app-config-json')?.remove();
-      document.querySelectorAll('[onclick],[data-capability]').forEach(restrictControl);
-      applyVisibility();
-      display();
-      root.dispatchEvent(new CustomEvent('infraveil:preview-role-changed',{detail:{account}}));
-      return next;
-    }catch{
-      invalidate('Could not verify the new preview role. Refresh the demo to load its current permissions.',true);
-      throw new DOMException('Preview access could not be verified.','AbortError');
-    }finally{root.clearTimeout(timeout);}
-  }
   root.fetch = async (input, init = {}) => {
     const url=new URL(typeof input==='string' ? input : input.url, root.location.href);
     const scoped=url.origin===root.location.origin && (url.pathname.startsWith('/client/api/') ||
       url.pathname.startsWith('/client/auth/webauthn/action-'));
     if (!scoped) return baseFetch(input,init);
-    if (stale||switching) throw new DOMException('Workspace access changed. Refresh or choose another workspace.','AbortError');
-    const requested=revision;
+    if (stale) throw new DOMException('Workspace access changed. Refresh or choose another workspace.','AbortError');
     const read=['GET','HEAD'].includes(String(init.method||input?.method||'GET').toUpperCase());
     if(pausedAtDeadline&&!read)throw new DOMException('Check demo access before continuing.','AbortError');
     const headers=new Headers(init.headers || input?.headers || {});
     if (headers.has('X-Infraveil-Workspace-ID') && headers.get('X-Infraveil-Workspace-ID')!==id)
       throw new Error('A different workspace requires a new page.');
-    if(preview&&headers.has('X-Infraveil-Workspace-Revision')&&headers.get('X-Infraveil-Workspace-Revision')!==revision)
-      throw new DOMException('Previous preview request discarded','AbortError');
+    if(revision&&headers.has('X-Infraveil-Workspace-Revision')&&headers.get('X-Infraveil-Workspace-Revision')!==revision)
+      throw new DOMException('Previous workspace request discarded','AbortError');
     headers.set('X-Infraveil-Workspace-ID',id);
     if(revision) headers.set('X-Infraveil-Workspace-Revision',revision);
-    if(read&&preview){
-      const prior=init.signal||input?.signal;
-      if(!prior||AbortSignal.any)init={...init,signal:prior?AbortSignal.any([prior,reads.signal]):reads.signal};
-    }
     const response=await baseFetch(input,{...init,headers});
-    if(switching||requested!==revision)throw new DOMException('Previous preview response discarded','AbortError');
     if(stale&&read)throw new DOMException('Stale workspace response discarded','AbortError');
     const returned=response.headers.get('X-Infraveil-Workspace-ID');
     const returnedRevision=response.headers.get('X-Infraveil-Workspace-Revision');
     const failure=response.headers.get('X-Infraveil-Workspace-Error');
     if ((returned && returned!==id) || ['workspace_context_changed','workspace_forbidden','workspace_selection_required'].includes(failure)) {
-      const roleChanged=initial.synthetic&&failure==='workspace_context_changed'&&
-        (!returned||returned===id)&&remaining()>0;
-      if(roleChanged)invalidate('This preview role is no longer available in this tab. Refresh the demo to load the current role.',true);
+      if(initial.synthetic&&failure==='workspace_context_changed'&&(!returned||returned===id)&&remaining()>0)
+        invalidate('This preview is no longer available in this tab. Refresh to verify your current role.',true);
       else invalidate(demo ? demoMessage(failure==='workspace_forbidden'&&response.headers.get('X-Infraveil-Demo-Expired')==='1') :
         'Workspace access changed. Refresh this workspace or choose another.');
       throw new DOMException('Stale workspace response discarded','AbortError');
@@ -325,11 +241,12 @@
     root.ivWorkspace=Object.freeze({id,revision,context,
       allowed:cap=>published===revision&&allowed(cap),
       canView:view=>published===revision&&canView(view),applyVisibility,refreshDeadline:display,
-      ...(preview?{switchPreviewRole:role=>published===revision?switchPreviewRole(role):
-        Promise.reject(new DOMException('Previous preview role discarded','AbortError'))}:{}),
-      get checkingAccess(){return (switching||pausedAtDeadline)&&!stale;},
-      get stale(){return stale||published!==revision;},defaultView:()=>allowed('workspace.read') ? 'overview' : 'teams'});
+      get checkingAccess(){return pausedAtDeadline&&!stale;},
+      get stale(){return stale||published!==revision;},defaultView:()=>allowed('workspace.read') ? 'overview' : allowed('billing.read') ? 'billing' : 'auth-settings'});
   }
   publish(initial);
+  // A restored document from the retired chooser cannot adopt owner access.
+  if(demo && (initial.experience && initial.experience!=='standard' || initial.role && initial.role!=='owner'))
+    invalidate('This sample is no longer available. Choose a current evaluation.');
   document.addEventListener('DOMContentLoaded',applyVisibility);
 })(window);

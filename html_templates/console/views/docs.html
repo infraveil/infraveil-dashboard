@@ -10,15 +10,15 @@
                 {% if 'workspace.read' in app_config.workspace_context.capabilities %}Check service startup, follow a request and read the reports from your servers.{% else %}Find your plan, usage and invoice details.{% endif %}
               </p>
             </div>
-            {% set preview_roles = app_config.workspace_context.synthetic and app_config.workspace_context.experience == 'teams' %}
-            {% if 'workspace.read' not in app_config.workspace_context.capabilities or preview_roles %}
+
+            {% if 'workspace.read' not in app_config.workspace_context.capabilities %}
             <div class="iv-pane" id="docs-billing-help" {% if 'workspace.read' in app_config.workspace_context.capabilities %}hidden{% endif %}>
               <h3>Billing and invoices</h3>
               <p>Open <button class="underline" onclick="switchView('billing')">Billing &amp; usage</button> to review the plan. Ask a workspace owner or admin to open a support ticket if a charge needs investigation.</p>
               <p>This role cannot inspect workloads or server logs.</p>
             </div>
             {% endif %}
-            {% if 'workspace.read' in app_config.workspace_context.capabilities or preview_roles %}
+            {% if 'workspace.read' in app_config.workspace_context.capabilities %}
             <div class="acrylic-panel p-8 rounded-2xl space-y-6">
               <div class="doc-section">
                 <h3>1. Running Long-Lived Services</h3>
@@ -82,7 +82,7 @@ timeout_seconds = int(os.environ.get("TIMEOUT_SECONDS", "30"))</pre>
                   for responses observed by the managed gateway.</p>
                 <p>If no rows appear, check the selected workload, time window and filters. A quiet stream alone cannot confirm recovery.</p>
               </div>
-              {% if 'security.manage' in app_config.workspace_context.capabilities or preview_roles %}
+              {% if 'security.manage' in app_config.workspace_context.capabilities %}
               <hr style="border-color: var(--table-border)" />
               <div class="doc-section" data-guide-access="manage">
                 <h3>4. Security pipelines</h3>
@@ -122,7 +122,7 @@ timeout_seconds = int(os.environ.get("TIMEOUT_SECONDS", "30"))</pre>
                   <button type="button" class="underline" onclick="switchView('pipeline-logs')">Gateway → Analytics</button>.</p>
               </div>
               {% endif %}
-              {% if 'security.manage' not in app_config.workspace_context.capabilities or preview_roles %}
+              {% if 'security.manage' not in app_config.workspace_context.capabilities %}
               <hr style="border-color: var(--table-border)" />
               <div class="doc-section" data-guide-access="observe">
                 <h3>4. Gateway policies</h3>
