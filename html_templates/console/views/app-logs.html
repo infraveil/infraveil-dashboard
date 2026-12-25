@@ -3,9 +3,11 @@
             class="view-section hidden operator-log-page flex flex-col w-full px-6 xl:px-8"
           ><div id="desk-log-filter" class="desk-mode-note" hidden><span id="desk-log-range"></span><button type="button" class="btn-secondary" id="desk-log-all">Show all times</button></div>
             <div class="ns-log-tools">
-              <div class="ns-log-filters">
-                <button id="app-log-workload-controls" type="button" class="desk-link" hidden>Runtime controls</button>
+              <div class="ns-output-scope">
                 <strong id="app-log-target"></strong>
+                <button id="app-log-workload-controls" type="button" class="desk-link" hidden>Runtime controls</button>
+              </div>
+              <div class="ns-log-filters">
                 <div class="flex flex-wrap items-center gap-3">
                   <select
                     aria-label="Service" id="app-log-service-filter"

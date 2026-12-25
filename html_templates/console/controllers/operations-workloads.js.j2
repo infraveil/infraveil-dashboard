@@ -756,13 +756,14 @@
             currentAgent = connected && heartbeatAge !== null && !stale,
             freshRuntime = currentAgent && runtimeAge !== null && !staleRuntime && !timingUnverified && hasPayload,
             currentApp = freshRuntime && !differentRelease && !missingRelease,
-            awaitingHttp = currentApp && !unhealthy && !agent.operator_stopped && !!agent.payload_hash &&
-              runtime.payload_detached_ok===true && (runtime.manifest?.gateway_enabled===false || runtime.gateway_alive===true) &&
-              services.some(waitingService) && services.every(service=>waitingService(service) ||
-                (service?.alive===true && service.healthy===true)) &&
+            complete = services.length > 0 && !(runtime.manifest?.service_count > services.length) &&
               (!Array.isArray(runtime.manifest?.services) || runtime.manifest.services.every(item=>
                 item?.name && (Array.isArray(rows) ? rows.some(service=>service?.name===item.name) : Object.hasOwn(rows,item.name)))),
-            healthyServices = freshRuntime && !unhealthy && services.length > 0 && services.every((service) => service?.alive === true && service?.healthy === true),
+            awaitingHttp = currentApp && complete && !unhealthy && !agent.operator_stopped && !!agent.payload_hash &&
+              runtime.payload_detached_ok===true && (runtime.manifest?.gateway_enabled===false || runtime.gateway_alive===true) &&
+              services.some(waitingService) && services.every(service=>waitingService(service) ||
+                (service?.alive===true && service.healthy===true)),
+            healthyServices = freshRuntime && complete && !unhealthy && services.every((service) => service?.alive === true && service?.healthy === true),
             healthy = currentApp && !rejectedHealth && reportedHealthy && healthyServices,
             starting = hasPayload && runtimeAge !== null && !staleRuntime && !timingUnverified && (runtime.payload_mode === "starting" || services.some((service) => service?.status === "starting")),
             unavailableHost = !!host && String(host.status || "").toLowerCase() !== "online",
@@ -770,6 +771,7 @@
             explanation = paused ? "The launcher could not verify startup or restore a previous copy. Check agent logs and the server’s required programs. "+
               (window.ivWorkspace?.allowed?.("workloads.control") ? "Correct the cause, then choose Restart workload." : "Ask a workspace operator to correct the cause and restart the workload.")
               : awaitingHttp ? "The process is running. The agent allows time for startup before its first HTTP check. Application health is still unknown."
+              : currentApp && !complete && !unhealthy && services.length ? "Waiting for the agent to report every process in this workload."
               : healthyServices && differentRelease
               ? "The reported services are healthy on a different package. "+(canInspectRelease ? "Check Releases to compare it with the assigned release." : "Ask a workspace owner to compare the assigned release.")
               : healthyServices && missingRelease ? "The services reported healthy, but the agent did not identify the package. "+(canInspectRelease ? "Check Releases before retrying." : "Ask a workspace owner to check the assigned release.")
@@ -785,8 +787,8 @@
           else if (!hasPayload) label = "Agent connected · no app attached";
           else if (!runtimeAt) label = "Agent connected · awaiting app health report";
           else if (staleRuntime || timingUnverified) label = "App health unconfirmed";
-          else if (runtime.recovery?.phase === "blocked") label = "Recovery stopped · action required";
-          else if (["retrying","repairing"].includes(runtime.recovery?.phase)) label = "Runtime recovering";
+          else if (freshRuntime && runtime.recovery?.phase === "blocked") label = "Recovery stopped · action required";
+          else if (freshRuntime && ["retrying","repairing"].includes(runtime.recovery?.phase)) label = "Runtime recovering";
           else if (healthy) label = "App reported healthy";
           else if (unhealthy) label = "App reported unhealthy";
           else if (awaitingHttp) label = "Awaiting first HTTP check";
@@ -795,10 +797,14 @@
           else if (healthyServices && missingRelease) label = "Assigned release unconfirmed";
           else label = "App health unconfirmed";
           const healthDetail = stale || !connected || staleRuntime ? "Current app health is not confirmed by a fresh report." : !hasPayload ? "No current app payload is attached." : healthy ? "Every reported app service is alive and healthy; this is reported evidence, not an external uptime probe." : "Agent heartbeat alone does not confirm that an app service is running or healthy.";
-          const recoveryDetail = runtime.recovery?.cause ? ` ${runtime.recovery.cause} · Attempts ${runtime.recovery.attempts ?? "unknown"}/${runtime.recovery.limit ?? "unknown"}. ${runtime.recovery.next_action || "Inspect Agent logs."}` : "";
-          const running = currentApp && services.length > 0 && services.every(service => service?.alive === true);
+          const recovery = freshRuntime && !healthy && runtime.recovery?.cause ? runtime.recovery : null;
+          const recoveryDetail = recovery ? [recovery.cause,
+            Number.isSafeInteger(recovery.attempts) ? "Attempts " + recovery.attempts +
+              (Number.isSafeInteger(recovery.limit) ? " of " + recovery.limit : "") : "",
+            recovery.next_action || "Inspect Agent logs."].filter(Boolean).join(" · ") : "";
+          const running = currentApp && complete && services.every(service => service?.alive === true);
           const reports = running && healthy ? 3 : running ? 2 : currentAgent ? 1 : 0;
-          return { label, reports, color: healthy ? "emerald" : unhealthy || stale || !connected ? "red" : "amber", connected, healthy, stale, staleRuntime, explanation, ageText, detail: `${healthDetail} ${explanation} ${ageText}${recoveryDetail}` };
+          return { label, reports, color: healthy ? "emerald" : unhealthy || stale || !connected ? "red" : "amber", connected, healthy, stale, staleRuntime, explanation, ageText, recoveryDetail, detail: [healthDetail,explanation,ageText,recoveryDetail].filter(Boolean).join(" ") };
         }
         window.ivWorkloadRuntimeEvidence = workloadRuntimeEvidence;
         function formatDashboardReportTime(value) {
@@ -819,6 +825,49 @@
             gateway?'Gateway '+gateway:''].filter(Boolean).join(' \u00b7 ');
         }
         window.ivWorkloadReportedPorts=workloadReportedPorts;
+        function runtimeLanguage(value) {
+          const raw=String(value||"").trim(), key=raw.toLowerCase();
+          if (["", "-", "polyglot", "process", "external-process", "generic", "unknown", "external"].includes(key)) return "";
+          return ["node","nodejs","node.js"].includes(key) ? "Node.js" : key==="python" ? "Python" : raw;
+        }
+        function workloadRuntimeLabel(agent) {
+          const runtime=agent.runtime_status||{};
+          const names=new Map();
+          for(const service of Array.isArray(runtime.manifest?.services)?runtime.manifest.services:[])
+            if(service?.name)names.set(service.name,runtimeLanguage(service.runtime));
+          for(const [key,service] of Object.entries(runtime.services||{})){
+            const language=runtimeLanguage(service?.runtime);
+            if(language)names.set(Array.isArray(runtime.services)?service.name:key,language);
+          }
+          const reported=[...new Set([...names.values()].filter(Boolean))];
+          if(reported.length)return reported.join(" · ");
+          if(window.APP_CONFIG?.demo_mode && /^starter-api(?:-\d+)?$/.test(agent.starter_service_name||agent.name))return "Node.js starter";
+          return runtimeLanguage(agent.runtime_profile)||"Runtime not reported";
+        }
+        window.ivWorkloadRuntimeLabel=workloadRuntimeLabel;
+        // An assigned listener can differ from the manifest preference. Show the
+        // host's observation without inventing a public origin or a local URL.
+        function gatewayRouteReport(agent, runtime, now=workloadInventoryTime()) {
+          const data=runtime||agent?.runtime_status||agent?.runtime_summary||{};
+          const manifest=data.manifest||{};
+          const port=value=>Number.isInteger(value)&&value>0&&value<=65535?value:null;
+          const assigned=port(data.port_allocation?.ports?.gateway?.assigned)||port(data.gateway_port);
+          const listener=assigned||port(manifest.gateway_listen);
+          const age=workloadReportAge(agent?.runtime_status_at||agent?.runtime_heartbeat_at,now);
+          const different=agent?.payload_hash&&data.payload_hash&&agent.payload_hash!==data.payload_hash;
+          const stale=age===null||age>=70||agent?.operator_stopped||agent?.status!=="online"||different;
+          const enabled=manifest.gateway_enabled!==false;
+          const state=!enabled?"Gateway disabled":!listener?"Gateway port unreported":
+            (stale?"Last reported · ":data.gateway_alive===false?"Not listening · ":data.gateway_alive!==true?"Listener unconfirmed · ":"")+
+            "Gateway port "+listener;
+          const routes=Array.isArray(manifest.routes)?manifest.routes.filter(r=>r&&typeof r.path==="string"&&r.path.trim()):[];
+          const servicePort=key=>{
+            const row=data.services?.[key], spec=Array.isArray(manifest.services)?manifest.services.find(x=>x?.name===key):null;
+            return port(row?.port)||port(spec?.port);
+          };
+          return {listener:enabled?listener:null,state,routes,servicePort,stale:!!stale,enabled};
+        }
+        window.ivGatewayRouteReport=gatewayRouteReport;
         function renderInfo(e) {
           if (e.client) {
             const t = e.client.business_name || "Admin",
@@ -914,7 +963,7 @@
                 retryAt: e.download_retry_at, lastDownload: e.last_download_receipt?.command_id,
                 payload_hash: e.payload_hash || "",
                 evidence: evidence.detail,
-                ports:workloadReportedPorts(e), reports: evidence.reports, profile:e.runtime_profile, cpu:e.reported_usage?.cpu, memory:e.reported_usage?.memory,
+                ports:workloadReportedPorts(e), reports: evidence.reports, profile:workloadRuntimeLabel(e), cpu:e.reported_usage?.cpu, memory:e.reported_usage?.memory,
               })),
             );
             e.agents.forEach((e) => {
@@ -964,7 +1013,7 @@
             !evidence.stale && !evidence.staleRuntime && evidence.connected && !evidence.healthy && e.runtime_status?.recovery?.cause);
           const state=evidence.reports===3?"Healthy":evidence.label==="App reported unhealthy"?"Unhealthy":evidence.label.startsWith("Recovery stopped")?"Recovery stopped":evidence.label;
           const ports=[evidence.stale||evidence.staleRuntime?"Last reported":"",workloadReportedPorts(e)].filter(Boolean).join(" \u00b7 ");
-          const kind=window.APP_CONFIG?.demo_mode && /^starter-api(?:-\d+)?$/.test(e.name) ? "Node.js starter" : e.runtime_profile || o;
+          const kind=workloadRuntimeLabel(e);
           const icon=/worker|queue/i.test(kind)?"cpu":/web|front/i.test(kind)?"globe":/gateway/i.test(kind)?"network":"box";
           const steps=['Awaiting current agent report','Agent connected','Application processes running','Application health confirmed'];
           return `<tr data-workload-row="${id}" data-host-id="${escapeHtml(e.launcher_host_id||"")}" data-label="${name}" data-kind="${escapeHtml(o)}">
@@ -978,7 +1027,12 @@
                 <span class="ns-startup" data-stage="${evidence.reports}" role="img" aria-label="${steps[evidence.reports]}"><i></i><i></i><i></i></span>
                 <small>${escapeHtml(lastReport)}</small>
               </summary>
-              <div class="ns-observation-body" popover="manual"><strong>${n}</strong><p>Each step needs a fresh report. Agent connection, running processes and application health are checked in order.</p><p>${escapeHtml(evidence.explanation)}</p><p>${escapeHtml(evidence.ageText)}</p></div>
+              <div class="ns-observation-body" popover="manual">
+                <strong>${name} · ${escapeHtml(hostLabel)}</strong>
+                <p>${n}</p><p>${escapeHtml(evidence.recoveryDetail || evidence.explanation)}</p>
+                <p>Each step needs a fresh report. Agent connection, running processes and application health are checked in order.</p>
+                <p>${escapeHtml(evidence.ageText)}</p>
+              </div>
             </details></td>
             <td data-col="Actions"><details class="desk-row-menu"><summary aria-label="Actions for ${name}"><i data-lucide="ellipsis"></i></summary>
               <div class="ns-action-sheet" popover="manual">
@@ -1055,6 +1109,7 @@
           return clearLogView("network", "/client/api/network_logs/clear", "Clear workspace gateway history?",
             "Clear gateway requests and their analytics for all workloads in this workspace? Your search and workload filter do not limit this action.",
             {}, () => {
+              window.ivGatewayVisit?.cleared();
               _networkLogs = []; _pipelineLogs = [];
               expandedNetworkIds.clear(); expandedPipelineLogIds.clear(); clearedNetworkIds.clear();
               document.getElementById("network-feed").replaceChildren();

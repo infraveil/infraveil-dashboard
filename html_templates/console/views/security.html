@@ -37,7 +37,7 @@
                 </fieldset>
                 <span id="policy-editor-status" class="iv-caption" role="status">Loading the selected policy…</span>
                 <button id="policy-editor-retry" type="button" class="iv-button" hidden onclick="fetchSecuritySettings()">Retry policy load</button>
-                  <details id="policy-target-picker"><summary>Change target<span class="sr-only" id="policy-current-target"></span></summary>
+                  <details id="policy-target-picker" hidden><summary>Change target<span class="sr-only" id="policy-current-target"></span></summary>
                     <button type="button" id="policy-target-all" class="iv-button">Entire workspace</button>
                     <label for="policy-target-search">Find a workload</label><input id="policy-target-search" class="ink-input" type="search" autocomplete="off">
                     <p id="policy-target-status" role="status"></p><div id="policy-target-results"></div>
@@ -47,7 +47,7 @@
     </div>
     <div id="policy-target-warning" role="status" hidden>
       <span id="policy-target-description"></span>
-      <button type="button" class="iv-button" id="policy-follow" hidden>Use focused workload</button>
+      <button type="button" class="iv-button" id="policy-follow" hidden>Use current focus</button>
     </div>
   </section>
   <div class="policy-return" hidden>
@@ -368,17 +368,17 @@
                         class="text-[10px] uppercase tracking-widest font-bold"
                         style="color: var(--text-subtle)"
                       >
-                        Rate Limiting Engine
+                        Rate limiting
                       </div>
                       <div
                         class="text-[10px] mt-1"
                         style="color: var(--text-subtle)"
                       >
-                        Throttle inbound requests per source IP
+                        Set a request budget for each client IP on this gateway.
                       </div>
                     </div>
                     <label class="toggle-switch"
-                      ><input type="checkbox" id="sec-rl-enabled" /><span
+                      ><input type="checkbox" id="sec-rl-enabled" aria-label="Enable rate limiting" /><span
                         class="toggle-track"
                       ></span
                     ></label>
@@ -445,22 +445,22 @@
                       Max requests allowed in a single burst before throttling.
                     </p>
                   </div>
-                  <div
-                    class="pt-2 border-t"
-                    style="border-color: var(--table-border)"
-                  >
-                    <div
-                      class="text-[10px] uppercase tracking-widest font-bold mb-3"
-                      style="color: var(--text-subtle)"
-                    >
-                      Advanced Filters
-                    </div>
+                  <label class="policy-field" for="sec-rl-enforcement">When the budget runs out
+                    <select id="sec-rl-enforcement" class="ink-input w-full rounded-lg px-3 py-2 text-sm">
+                      <option value="enforce">Enforce</option>
+                      <option value="observe">Observe only</option>
+                      <option value="disabled">Disabled</option>
+                    </select>
+                  </label>
+                  <p id="sec-rate-summary" class="iv-caption" role="status"></p>
+                  <details id="sec-rate-advanced" class="policy-disclosure">
+                    <summary>Advanced filters</summary>
                     <div class="space-y-4">
                       <div>
                         <label
                           class="block text-[10px] uppercase font-bold tracking-widest mb-2"
                           style="color: var(--text-subtle)"
-                          >Max Body Size (bytes)</label
+                          for="sec-max-body-bytes">Maximum request body (bytes)</label
                         >
                         <input
                           type="number"
@@ -475,44 +475,33 @@
                         <label
                           class="block text-[10px] uppercase font-bold tracking-widest mb-2"
                           style="color: var(--text-subtle)"
-                          >Blocked Methods</label
+                          for="sec-blocked-methods">Blocked methods</label
                         >
                         <input
-                          id="sec-blocked-methods"
+                          id="sec-blocked-methods" aria-describedby="sec-methods-help"
                           value="TRACE, TRACK, CONNECT"
                           class="ink-input w-full rounded-lg px-3 py-2.5 text-sm font-mono-cli"
                           placeholder="TRACE, TRACK, CONNECT"
                         />
-                      </div>
-                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)">Enforcement Mode</label>
-                          <select id="sec-rl-enforcement" class="ink-input w-full rounded-lg px-3 py-2 text-sm font-bold">
-                            <option value="enforce">Enforce</option>
-                            <option value="observe">Observe only</option>
-                            <option value="disabled">Disabled</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)">Burst Multiplier</label>
-                          <input id="sec-rl-burst-multiplier" type="number" min="1" max="10" step="0.1" value="1" class="ink-input w-full rounded-lg px-3 py-2.5 text-sm font-mono-cli" />
-                        </div>
+                        <p id="sec-methods-help" class="iv-caption">Use this to reject HTTP methods your app does not accept. This rule also applies when rate limiting is off.</p>
                       </div>
                       <div>
-                        <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)">Exempt Paths</label>
-                        <textarea id="sec-rl-exempt-paths" rows="2" class="ink-input w-full rounded-lg px-3 py-2.5 text-xs font-mono-cli" placeholder="/healthz&#10;/readyz"></textarea>
+                        <label for="sec-rl-burst-multiplier" class="policy-field">Burst multiplier
+                          <input id="sec-rl-burst-multiplier" type="number" min="0.1" max="100" step="any" value="1" class="ink-input w-full rounded-lg px-3 py-2 text-sm" />
+                        </label>
                       </div>
                       <div>
-                        <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)">Whitelisted Paths</label>
-                        <textarea id="sec-rl-whitelisted-paths" rows="2" class="ink-input w-full rounded-lg px-3 py-2.5 text-xs font-mono-cli" placeholder="/public/*"></textarea>
+                        <label for="sec-rl-exempt-paths" class="policy-field">Paths excluded from rate limiting
+                          <textarea id="sec-rl-exempt-paths" rows="3" class="ink-input w-full rounded-lg px-3 py-2.5 text-xs font-mono-cli" aria-describedby="sec-rl-paths-help"></textarea>
+                        </label>
+                        <p class="iv-caption" id="sec-rl-paths-help">One path per line. For example, /healthz. Delete a line to include that path again. These exceptions apply only to the base rate limit.</p>
                       </div>
                       <div>
-                        <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)">Bypass IPs / CIDRs</label>
+                        <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)" for="sec-rl-bypass-ips">Client IPs or networks excluded from rate limiting</label>
                         <textarea id="sec-rl-bypass-ips" rows="2" class="ink-input w-full rounded-lg px-3 py-2.5 text-xs font-mono-cli" placeholder="127.0.0.1&#10;10.0.0.0/8"></textarea>
-                          <p id="sec-rate-summary" class="iv-caption"></p>
                       </div>
                     </div>
-                  </div>
+                  </details>
                 </div>
                 <div class="acrylic-panel p-6 rounded-2xl space-y-6">
                   <div
@@ -665,17 +654,24 @@
                 <div class="p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-4" style="border-color: var(--table-border)">
                   <div>
                     <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Web Application Firewall</div>
-                    <div class="text-xs mt-1" style="color: var(--text-muted)">Managed request inspection plus workspace-specific rules. Raw request bodies are never retained.</div>
+                    <div class="text-xs mt-1" style="color: var(--text-muted)">Choose how the gateway handles a request that matches a firewall rule.</div>
                   </div>
                   <div class="flex items-center gap-3">
-                    <span id="sec-waf-revision" class="text-[10px] font-mono-cli" style="color: var(--text-subtle)">not compiled</span>
-                    <label class="toggle-switch"><input type="checkbox" id="sec-waf-enabled" /><span class="toggle-track"></span></label>
+                    <label class="toggle-switch"><input type="checkbox" id="sec-waf-enabled" aria-label="Enable web application firewall" /><span class="toggle-track"></span></label>
                   </div>
+                </div>
+                <div class="policy-adoption">
+                  <p class="iv-caption" role="status" id="sec-waf-behavior"></p>
+                  <p class="iv-caption" id="waf-rollout" role="status">Waiting for a fresh gateway report.</p>
+                  <details class="policy-disclosure"><summary>Policy details</summary>
+                    <div>Saved firewall revision</div>
+                    <code id="sec-waf-revision">Unavailable</code>
+                  </details>
                 </div>
                 <div class="p-5 space-y-5">
                   <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <div>
-                      <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)">Mode</label>
+                      <label class="block text-[10px] uppercase font-bold tracking-widest mb-2" style="color: var(--text-subtle)" for="sec-waf-mode">Firewall mode</label>
                       <select id="sec-waf-mode" class="ink-input w-full rounded-lg px-3 py-2.5 text-sm font-bold">
                         <option value="off">Off</option>
                         <option value="simulate">Simulate</option>
@@ -719,7 +715,6 @@
                   </div>
                   <section class="protection-composer waf-editor" aria-labelledby="waf-path-heading">
                     <h3 id="waf-path-heading">Custom firewall rules</h3>
-                    <p class="iv-caption" id="waf-rollout" role="status"></p>
                     <label>Find a configured rule<input id="waf-rule-search" type="search" autocomplete="off"></label>
                     <ul id="waf-rule-list" aria-label="Custom firewall rules"></ul>
                     <button type="button" id="waf-more-rules" class="iv-button" hidden>Show more rules</button>
@@ -1019,13 +1014,12 @@
                         class="text-[10px] mt-1"
                         style="color: var(--text-subtle)"
                       >
-                        Decoy endpoints that look valuable to attackers. Anyone
-                        who touches one is snooping — you get alerted and can
-                        auto-respond. Use the switch to turn this on.
+                        Record requests to decoy paths and choose a response.
+                        A match alone cannot tell you why a client visited the path.
                       </div>
                     </div>
                     <label class="toggle-switch"
-                      ><input type="checkbox" id="sec-hp-enabled" /><span
+                      ><input type="checkbox" id="sec-hp-enabled" aria-label="Enable honeypot traps" /><span
                         class="toggle-track"
                       ></span
                     ></label>
@@ -1130,7 +1124,7 @@
                         ><span
                           class="text-xs group-hover:text-white transition-colors"
                           style="color: var(--text-muted)"
-                          >Log & Profile (always on)</span
+                          >Record matching requests (always on)</span
                         ></label
                       >
                       <label
@@ -1257,44 +1251,29 @@
                     Config
                   </button>
                 </fieldset>
-                <div class="space-y-6">
-                  <div class="acrylic-panel p-6 rounded-2xl">
-                    <div
-                      class="text-[10px] uppercase tracking-widest font-bold mb-4"
-                      style="color: var(--text-subtle)"
-                    >
-                      Captured Attacker Profiles
-                    </div>
-                    <div
-                      id="sec-hp-captures"
-                      class="space-y-3 max-h-64 overflow-y-auto custom-scroll"
-                    >
-                      <div
-                        class="text-xs text-center py-6"
-                        style="color: var(--text-subtle)"
-                      >
-                        No captures yet. Enable honeypot to start profiling
-                        threats.
-                      </div>
-                    </div>
+                <section id="trap-activity" class="acrylic-panel" aria-labelledby="trap-title">
+                  <h3 id="trap-title">Trap activity</h3>
+                  <div class="trap-tools">
+                    <label for="trap-window" class="policy-field">Time range
+                      <select id="trap-window" class="ink-input">
+                        <option value="300">Last 5 minutes</option>
+                        <option value="3600" selected>Last hour</option>
+                        <option value="86400">Last 24 hours</option>
+                        <option value="604800">Last 7 days</option>
+                      </select>
+                    </label>
+                    <button type="button" id="trap-refresh" class="iv-button">Refresh</button>
                   </div>
-                  <div class="acrylic-panel p-6 rounded-2xl">
-                    <div
-                      class="text-[10px] uppercase tracking-widest font-bold mb-3"
-                      style="color: var(--text-subtle)"
-                    >
-                      Trap Hit Statistics
-                    </div>
-                    <div id="sec-hp-stats" class="space-y-2">
-                      <div
-                        class="text-xs text-center py-4"
-                        style="color: var(--text-subtle)"
-                      >
-                        No data
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                  <p id="trap-coverage" class="iv-caption" role="status">Waiting for activity.</p>
+                  <p class="iv-caption">Counts include saved trap hits only. Later blocks count separately in the event log. Older hits can fall out of retention.</p>
+                  <div id="sec-hp-stats"></div>
+                  <nav class="trap-tools" id="trap-pages" aria-label="Trap results" hidden>
+                    <button type="button" class="iv-button" id="trap-prev">Previous</button>
+                    <span id="trap-page"></span>
+                    <button type="button" class="iv-button" id="trap-next">Next</button>
+                  </nav>
+                  <div id="sec-hp-captures" hidden></div>
+                </section>
               </div>
             </div>
             <div id="sec-panel-events" class="sec-panel hidden space-y-6">

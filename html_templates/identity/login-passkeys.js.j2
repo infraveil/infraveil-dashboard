@@ -105,9 +105,10 @@ document.getElementById('btn-demo-login').addEventListener('click', async event 
 
 document.getElementById('btn-verify-email').addEventListener('click', async event => {
   const button = event.currentTarget;
+  const repeat = document.getElementById('btn-repeat-email'), cancel = document.getElementById('btn-cancel-email');
   const code = document.getElementById('input-email-code').value.trim();
   if (!code && !loginEmailVerified) return showError('Enter the verification code from your email.');
-  button.disabled = true;
+  button.disabled = repeat.disabled = cancel.disabled = true;
   try {
     if (activeLoginEmailRequest || loginEmailVerified) {
       if (!loginEmailVerified) {
@@ -117,6 +118,7 @@ document.getElementById('btn-verify-email').addEventListener('click', async even
           throw new Error(verified?.error || 'The sign-in code could not be verified.');
         activeLoginEmailRequest = '';
         loginEmailVerified = true;
+        repeat.classList?.add('hidden');
         document.getElementById('input-email-code').value = '';
       }
       const result = await passkeys.login(currentUsername);
@@ -129,13 +131,14 @@ document.getElementById('btn-verify-email').addEventListener('click', async even
     if (result?.status !== 'setup_passkey') throw new Error(result?.error || 'Contact verification could not be completed.');
     currentUsername = result.username;
     currentSignupToken = '';
+    document.getElementById('input-email-code').value = '';
     sessionStorage.removeItem(pendingSignupStorageKey);
     if (result.recovery_saved) {
       selectEnrollmentMethod('passkey');
       switchStep('step-windows-hello', 75);
     } else showInitialRecoveryCode(result.recovery_code);
   } catch (error) { showError(error.message); }
-  finally { button.disabled = false; }
+  finally { button.disabled = repeat.disabled = cancel.disabled = false; }
 });
 
 document.getElementById('btn-enable-hello').addEventListener('click', async () => {
@@ -169,27 +172,31 @@ apiCall('/client/auth/recovery-code/reissue', {}).then(result => {
 {% endif %}
 
 let activeRecoveryId = '';
-document.getElementById('btn-recovery-start').addEventListener('click', async event => {
-  const button = event.currentTarget;
+const recoveryStart = document.getElementById('btn-recovery-start');
+const recoveryRepeat = document.getElementById('btn-recovery-repeat');
+const recoveryVerify = document.getElementById('btn-recovery-verify-email');
+async function requestRecoveryEmail() {
   const username = document.getElementById('recovery-username').value.trim();
   if (!username) return showError('Enter the account username.');
-  button.disabled = true;
+  recoveryStart.disabled = recoveryRepeat.disabled = recoveryVerify.disabled = true;
   try {
     const result = await apiCall('/client/auth/recovery/start', { username });
     if (result?.status !== 'check_email' || !/^[0-9a-f]{32}$/.test(result.recovery_id || ''))
       throw new Error(result?.error || 'Try again later.');
     activeRecoveryId = result.recovery_id;
+    document.getElementById('recovery-email-code').value = '';
     document.getElementById('recovery-reference').textContent = activeRecoveryId.slice(0, 8);
     switchStep('step-recovery-email', 38);
   } catch (error) { showError(error.message); }
-  finally { button.disabled = false; }
-});
+  finally { recoveryStart.disabled = recoveryRepeat.disabled = recoveryVerify.disabled = false; }
+}
+recoveryStart.addEventListener('click', requestRecoveryEmail);
+recoveryRepeat.addEventListener('click', requestRecoveryEmail);
 
-document.getElementById('btn-recovery-verify-email').addEventListener('click', async event => {
-  const button = event.currentTarget;
+recoveryVerify.addEventListener('click', async () => {
   const code = document.getElementById('recovery-email-code').value.trim();
   if (!activeRecoveryId || !code) return showError('Enter the email verification code.');
-  button.disabled = true;
+  recoveryRepeat.disabled = recoveryVerify.disabled = true;
   try {
     const result = await apiCall('/client/auth/recovery/verify-email', { recovery_id: activeRecoveryId, code });
     if (result?.status !== 'need_second_proof') throw new Error(result?.error || 'The email check could not be completed.');
@@ -200,7 +207,7 @@ document.getElementById('btn-recovery-verify-email').addEventListener('click', a
     document.getElementById('btn-recovery-back-code').hidden = !result.code_available;
     switchStep('step-recovery-factor', 55);
   } catch (error) { showError(error.message); }
-  finally { button.disabled = false; }
+  finally { recoveryRepeat.disabled = recoveryVerify.disabled = false; }
 });
 
 document.getElementById('btn-recovery-use-code').addEventListener('click', async event => {

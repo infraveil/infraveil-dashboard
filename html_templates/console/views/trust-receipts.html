@@ -12,9 +12,10 @@
             <div class="ns-head"><h3>Recent actions</h3></div>
             <div id="trust-receipt-list" class="ns-scroll ns-history" role="region" aria-label="Action receipts" tabindex="0"><div class="ns-empty">Waiting for action receipts.</div></div>
             <details class="ns-identity-archive"><summary id="ns-identity-heading">Identity reports and audit exports</summary>
+          <p class="iv-caption">These downloads include all workloads and servers, even with one workload in focus. The audit covers the current snapshot and up to 40 recent actions. The proof packet adds operations and release details. Use Export this receipt on a row for a single action.</p>
           <div id="trust-export-actions" class="ns-tools">
-            <button type="button" onclick="exportAuditEvidence(this)" class="ns-small"><i data-lucide="download"></i>Export audit</button>
-            <button type="button" onclick="exportProofPacket(this)" class="ns-small">Proof packet</button>
+            <button type="button" onclick="exportAuditEvidence(this)" class="ns-small"><i data-lucide="download"></i>Export workspace audit</button>
+            <button type="button" onclick="exportProofPacket(this)" class="ns-small">Workspace proof packet</button>
           </div>
           <p role="status" data-report-status></p>
           <div id="trust-receipts-summary" class="ns-strip"></div>

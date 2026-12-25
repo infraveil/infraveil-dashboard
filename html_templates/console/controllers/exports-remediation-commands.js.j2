@@ -188,8 +188,8 @@
           if(!window.ivWorkspace?.allowed('fleet.manage')||window.ivWorkspace.stale||window.ivWorkspace.context?.synthetic)return;
           const n = fleetSelectionState.currentLauncherHostId;
           const host=(window.__launcherHosts||[]).find(item=>launcherHostIdentity(item)===n);
-          if(!n||!host)return showToast('Select a server in Servers before running Doctor.','error');
-          if(!await ivConfirm('Request a new diagnostic on '+(host.name||n)+'?',{title:'Run Doctor',confirmText:'Request diagnostic'}))return;
+          if(!n||!host)return showToast('Select a server in Servers before running diagnostics.','error');
+          if(!await ivConfirm('Request a new diagnostic on '+(host.name||n)+'?',{title:'Run server diagnostics',confirmText:'Request diagnostic'}))return;
           if (lockRequiresBilling())
             return showToast("Activate billing before running launcher doctor.", "error");
           const e = async (e = "") => {
@@ -197,22 +197,23 @@
               const t = { "Content-Type": "application/json" };
               APP_STATE.demo_mode || (t["X-Infraveil-Approval"] = e);
               if(window.ivWorkspace.stale||n!==fleetSelectionState.currentLauncherHostId)throw new Error('Selected server changed. Review the target again.');
-              const o = await fetch("/client/api/launcher/command", {
-                  method: "POST",
-                  headers: t,
-                  body: JSON.stringify({ command: "doctor", launcher_host_id: n }),
-                }),
-                r = await o.json();
-              if (!o.ok) throw new Error(r.error || "Doctor command failed.");
-              showToast("Launcher doctor queued. Check Agent logs and Audit export after the next sync.", "success");
+              const response = await fetch("/client/api/launcher/command", {
+                method: "POST",
+                headers: t,
+                body: JSON.stringify({ command: "doctor", launcher_host_id: n }),
+              });
+              const result = await response.json().catch(()=>null);
+              if (!response.ok) throw new Error(result?.error || "The server diagnostic request failed.");
+              launcherResult(result,"doctor",response.ok);
+              showToast("Server diagnostic requested. Check Recent operations after the next sync.", "info");
               updateDashboardData();
             } catch (e) {
-              showToast(e.message || "Could not run launcher doctor.", "error");
+              showToast(e.message || "Could not request server diagnostics.", "error");
             }
           };
-          APP_STATE.demo_mode
+          return APP_STATE.demo_mode
             ? e("")
-            : showActionPrompt("Run Launcher Doctor", async (t) => e(t));
+            : showActionPrompt("Run server diagnostics", async (t) => e(t));
         }
 {% include "identity/delete-account.js.j2" %}
         async function fetchRemediationSettings() {
@@ -752,7 +753,16 @@ function launcherReview(command, count) {
               item.append(server);
             }
             const details = document.createElement("details"), summary = document.createElement("summary");
-            summary.textContent = "Show ID"; details.append(summary,identity); item.append(details);
+            const hostId = kind === "workload" && (applicationOnly && applicationHost ? applicationHost.id : record?.launcher_host_id);
+            summary.textContent = hostId ? "Show workload and server IDs" : "Show ID";
+            details.append(summary,identity);
+            if (hostId) {
+              const serverId = document.createElement("span");
+              serverId.className = "block font-mono-cli text-sm";
+              serverId.textContent = "Server ID " + hostId;
+              details.append(serverId);
+            }
+            item.append(details);
             return item;
           }));
           const confirm = dialog.querySelector("#fleet-action-continue");

@@ -13,121 +13,8 @@
         function getStageMeta(e) {
           return SECURITY_STAGE_LIBRARY.find((t) => t.id === e) || null;
         }
-        function getStagePurposeText(e, t) {
-          return (
-            {
-              observe_request:
-                "Starts request tracking so the rest of the builder has real traffic to work with.",
-              tag_route:
-                "Groups raw URLs into cleaner page families like home, settings, or api.",
-              count_dimension:
-                "Counts the fields you care about so they show up as useful breakdowns later.",
-              capture_payload_shape:
-                "Records whether a request had a body, what kind of body it was, and roughly how big it was.",
-              session_fingerprint:
-                "Creates a stable visitor signature from request behavior and headers.",
-              detect_pattern:
-                "Matches suspicious paths, payloads, headers, or user-agents against detector rules.",
-              risk_score:
-                "Turns request traits into a score you can react to later.",
-              geo_gate:
-                "Applies country or region logic inside the programmable request flow.",
-              rate_shape:
-                "Looks for bursty or unusual request timing patterns.",
-              enrich_request:
-                "Adds your own labels like route_group, tenant, campaign, or feature area.",
-              emit_dashboard_signal:
-                "Pushes a named signal into the live dashboard so you can see custom telemetry.",
-              branch_by_condition:
-                "Splits the flow so different requests follow different logic.",
-              log_event:
-                "Writes a visible event without changing the request outcome.",
-              call_tool:
-                "Sends the request context to one of your connected tools or webhooks.",
-              block_request:
-                "Stops the request and returns the response you define.",
-              tarpit_request:
-                "Intentionally slows suspicious traffic instead of blocking immediately.",
-              serve_deception:
-                "Returns a fake but believable response for scanners or trap hits.",
-              invoke_module: "Hands control to one of your custom modules.",
-            }[e.stage || e.id || ""] ||
-            ("telemetry" === t
-              ? "Captures or enriches request data before action is taken."
-              : "Applies a response, handoff, or enforcement step after inspection.")
-          );
-        }
-        function getStageExampleText(e) {
-          return (
-            {
-              observe_request:
-                "Example: enable this when you want any request to show up in the live builder views.",
-              tag_route:
-                "Example: map /, /settings, and /api/* into cleaner route families for charts.",
-              count_dimension:
-                "Example: count path, method, country, route_group, tenant, or feature_flag.",
-              capture_payload_shape:
-                "Example: see which endpoints receive JSON bodies versus empty GETs.",
-              session_fingerprint:
-                "Example: track repeat visitor behavior without relying on login state.",
-              detect_pattern:
-                "Example: catch /.env, /wp-login.php, sqlmap user-agents, or injected payload markers.",
-              risk_score:
-                "Example: add points for scanner paths, hostile payloads, or repeated probe behavior.",
-              geo_gate:
-                "Example: keep country-based rules in the same flow as the rest of your logic.",
-              rate_shape:
-                "Example: distinguish slow normal browsing from bursty scripted requests.",
-              enrich_request:
-                "Example: attach route_group=Settings or tenant=Acme for later logging.",
-              emit_dashboard_signal:
-                "Example: emit top_routes, signup_attempts, or billing_api_hits as named signals.",
-              branch_by_condition:
-                "Example: send admin traffic down one branch and public traffic down another.",
-              log_event:
-                "Example: create a reviewable event whenever a suspicious request is seen.",
-              call_tool:
-                "Example: post suspicious request data to your SIEM, webhook, or classifier.",
-              block_request:
-                "Example: return 403 Forbidden when the request score passes a threshold.",
-              tarpit_request:
-                "Example: delay scanners by 5 seconds while letting normal users through.",
-              serve_deception:
-                "Example: return a fake phpMyAdmin login page to trap scanners.",
-              invoke_module:
-                "Example: run your own house scoring or custom telemetry module.",
-            }[e.stage || e.id || ""] || ""
-          );
-        }
-        function getStageConfigHint(e) {
-          return (
-            {
-              observe_request: "{}",
-              tag_route:
-                '{\n  "map": {\n    "/": "home",\n    "/settings": "settings",\n    "/api": "api"\n  }\n}',
-              count_dimension:
-                '{\n  "dimensions": ["path", "method", "country", "route_group"]\n}',
-              capture_payload_shape: "{}",
-              session_fingerprint: "{}",
-              detect_pattern: "{}",
-              risk_score:
-                '{\n  "weights": {\n    "path": 30,\n    "payload": 25,\n    "user-agent": 25\n  }\n}',
-              geo_gate: '{\n  "mode": "blocklist"\n}',
-              rate_shape: '{\n  "window_seconds": 60,\n  "risk_threshold": 20,\n  "score": 15\n}',
-              enrich_request:
-                '{\n  "set": {\n    "route_group": "settings"\n  }\n}',
-              emit_dashboard_signal:
-                '{\n  "name": "top_routes",\n  "dimension": "path"\n}',
-              branch_by_condition: '{\n  "min_risk": 30\n}',
-              log_event: '{\n  "message": "Interesting request observed"\n}',
-              call_tool: '{\n  "tool": "my-webhook"\n}',
-              block_request:
-                '{\n  "threshold": 30,\n  "status": 403,\n  "body": "Forbidden"\n}',
-              tarpit_request: '{\n  "threshold": 20,\n  "delay_seconds": 5\n}',
-              serve_deception: '{\n  "threshold": 30,\n  "status": 200,\n  "payload": {"status": "ok"}\n}',
-              invoke_module: '{\n  "module": "traffic-analyst"\n}',
-            }[e] || "{}"
-          );
+        function getStagePurposeText(stage) {
+          return getStageMeta(stage.stage||stage.id)?.description || "Review the saved settings for this step.";
         }
         function getStageDependencies(e) {
           return (
@@ -210,7 +97,7 @@
             "count_dimension" !== e.stage ||
               (Array.isArray(r.dimensions) && r.dimensions.length) ||
               a.push(
-                'Count Dimension is most useful when you set a dimensions array like ["path","method"].',
+                'Leave this empty to use the fields chosen for the pipeline.',
               ),
             "emit_dashboard_signal" !== e.stage ||
               r.name ||
@@ -225,7 +112,7 @@
             "invoke_module" !== e.stage ||
               !Object.hasOwn(r, "module") ||
               a.push(
-                "Invoke Module uses the current stack’s modules. Remove the individual module setting.",
+                "This step runs the custom rules for the current pipeline.",
               ),
             { parsed: r, errors: [], warnings: a }
           );
@@ -293,643 +180,65 @@
             ),
           );
         }
-        function applySimpleAction(e) {
-          if(window.ivGatewayStageEditor?.preset)return window.ivGatewayStageEditor.preset(e);
-          window.ivPipelineDraftDirty = true;
-          let t = "Builder updated";
-          ("watch-pages" === e
-            ? (ensureStage("telemetry", "observe_request"),
-              ensureStage("telemetry", "tag_route", {
-                map: {
-                  "/": "home",
-                  "/api": "api",
-                  "/settings": "settings",
-                  "/login": "auth",
-                },
-              }),
-              ensureStage("telemetry", "count_dimension", {
-                dimensions: ["path", "method", "route_group"],
-              }),
-              addTelemetryDimensions(["path", "method", "route_group"]),
-              (t = "Page flow tracking added"))
-            : "watch-payloads" === e
-              ? (ensureStage("telemetry", "observe_request"),
-                ensureStage("telemetry", "capture_payload_shape", {
-                  capture_body_presence: !0,
-                  capture_content_type: !0,
-                  capture_size_band: !0,
-                  store_raw_body: !1,
-                }),
-                ensureStage("telemetry", "emit_dashboard_signal", {
-                  name: "payload_shapes",
-                  dimension: "content_type",
-                  window_seconds: 300,
-                }),
-                addTelemetryDimensions([
-                  "path",
-                  "method",
-                  "content_type",
-                  "payload_size_band",
-                ]),
-                (t = "Payload shape tracking added"))
-              : "watch-countries" === e
-                ? (ensureStage("telemetry", "observe_request"),
-                  ensureStage("telemetry", "count_dimension", {
-                    dimensions: ["country", "path", "method"],
-                  }),
-                  ensureStage("telemetry", "geo_gate", {
-                    mode: "observe",
-                    allow_unknown_country: !0,
-                    watchlist: [],
-                    blocklist: [],
-                  }),
-                  ensureStage("telemetry", "emit_dashboard_signal", {
-                    name: "country_mix",
-                    dimension: "country",
-                    window_seconds: 300,
-                  }),
-                  addTelemetryDimensions(["country", "path", "method"]),
-                  (t = "Country breakdown added"))
-                : "watch-fingerprint" === e
-                  ? (ensureStage("telemetry", "observe_request"),
-                    ensureStage("telemetry", "session_fingerprint", {
-                      fields: [
-                        "ip",
-                        "user_agent",
-                        "accept_language",
-                        "path_cadence",
-                      ],
-                      hash_output: !0,
-                    }),
-                    ensureStage("telemetry", "count_dimension", {
-                      dimensions: ["fingerprint", "path", "user_agent"],
-                    }),
-                    ensureStage("telemetry", "emit_dashboard_signal", {
-                      name: "fingerprint_activity",
-                      dimension: "fingerprint",
-                      window_seconds: 300,
-                    }),
-                    addTelemetryDimensions([
-                      "ip",
-                      "user_agent",
-                      "fingerprint",
-                      "path",
-                    ]),
-                    (t = "Fingerprint tracking added"))
-                  : "respond-log" === e
-                    ? (ensureStage("telemetry", "observe_request"),
-                      ensureStage("telemetry", "count_dimension", {
-                        dimensions: ["path", "method", "status"],
-                      }),
-                      ensureStage("response", "log_event", {
-                        message: "Interesting request observed",
-                        include: [
-                          "path",
-                          "method",
-                          "status",
-                          "risk_score",
-                          "matched_patterns",
-                        ],
-                      }),
-                      addTelemetryDimensions(["path", "method", "status"]),
-                      (t = "Structured logging added"))
-                    : "respond-score" === e
-                      ? (ensureStage("telemetry", "observe_request"),
-                        ensureStage("telemetry", "detect_pattern", {
-                          paths: [
-                            "/.env",
-                            "/wp-login.php",
-                            "/phpmyadmin/",
-                            "/.git/config",
-                          ],
-                          user_agents: [
-                            "sqlmap",
-                            "nikto",
-                            "masscan",
-                            "nmap",
-                            "acunetix",
-                          ],
-                          payloads: [
-                            "UNION SELECT",
-                            "<script",
-                            "../",
-                            "${jndi:",
-                          ],
-                        }),
-                        ensureStage("response", "risk_score", {
-                          weights: { path: 15, payload: 20, "user-agent": 20 },
-                          suspicious_threshold: 25,
-                          hostile_threshold: 60,
-                        }),
-                        ensureStage("telemetry", "emit_dashboard_signal", {
-                          name: "risk_score_mix",
-                          dimension: "risk_score",
-                          window_seconds: 300,
-                        }),
-                        addTelemetryDimensions([
-                          "path",
-                          "method",
-                          "risk_score",
-                          "matched_patterns",
-                        ]),
-                        (t = "Risk scoring added"))
-                      : "respond-block-scanners" === e
-                        ? (ensureStage("telemetry", "observe_request"),
-                          ensureStage("telemetry", "detect_pattern", {
-                            paths: [
-                              "/.env",
-                              "/wp-login.php",
-                              "/phpmyadmin/",
-                              "/.git/config",
-                              "/server-status",
-                              "/actuator/env",
-                            ],
-                            user_agents: [
-                              "sqlmap",
-                              "nikto",
-                              "masscan",
-                              "nmap",
-                              "acunetix",
-                              "dirbuster",
-                              "gobuster",
-                            ],
-                            payloads: [
-                              "UNION SELECT",
-                              "<script",
-                              "../",
-                              "${jndi:",
-                              "or 1=1",
-                            ],
-                          }),
-                          ensureStage("telemetry", "rate_shape", {
-                            burst_threshold: 25,
-                            sustained_threshold: 80,
-                            window_seconds: 60,
-                            group_by: "ip",
-                          }),
-                          ensureStage("telemetry", "emit_dashboard_signal", {
-                            name: "blocked_scanners",
-                            dimension: "matched_patterns",
-                            window_seconds: 300,
-                          }),
-                          ensureStage("response", "risk_score", {
-                            weights: {
-                              path: 30,
-                              payload: 35,
-                              "user-agent": 35,
-                              burst: 20,
-                            },
-                            suspicious_threshold: 30,
-                            hostile_threshold: 70,
-                          }),
-                          ensureStage("response", "log_event", {
-                            message: "Scanner request blocked",
-                            include: [
-                              "path",
-                              "method",
-                              "ip",
-                              "user_agent",
-                              "risk_score",
-                              "matched_patterns",
-                            ],
-                          }),
-                          ensureStage("response", "block_request", {
-                            threshold: 30,
-                            status: 403,
-                            body: "Forbidden",
-                            reason: "scanner_signature",
-                          }),
-                          addTelemetryDimensions([
-                            "path",
-                            "method",
-                            "ip",
-                            "user_agent",
-                            "risk_score",
-                            "matched_patterns",
-                          ]),
-                          (t = "Scanner blocking added"))
-                        : "respond-slow" === e
-                          ? (ensureStage("telemetry", "observe_request"),
-                            ensureStage("telemetry", "detect_pattern", {
-                              paths: [
-                                "/.env",
-                                "/wp-login.php",
-                                "/phpmyadmin/",
-                                "/.git/config",
-                              ],
-                              user_agents: [
-                                "sqlmap",
-                                "nikto",
-                                "masscan",
-                                "nmap",
-                              ],
-                            }),
-                            ensureStage("telemetry", "rate_shape", {
-                              burst_threshold: 30,
-                              window_seconds: 60,
-                              group_by: "ip",
-                            }),
-                            ensureStage("response", "risk_score", {
-                              weights: {
-                                path: 20,
-                                payload: 20,
-                                "user-agent": 20,
-                                burst: 25,
-                              },
-                              suspicious_threshold: 20,
-                            }),
-                            ensureStage("response", "tarpit_request", {
-                              threshold: 20,
-                              delay_seconds: 5,
-                              max_delay_seconds: 12,
-                            }),
-                            addTelemetryDimensions([
-                              "path",
-                              "method",
-                              "ip",
-                              "risk_score",
-                              "request_rate",
-                            ]),
-                            (t = "Suspicious traffic slowdown added"))
-                          : "preset-observability" === e
-                            ? (ensureStage("telemetry", "observe_request"),
-                              ensureStage("telemetry", "tag_route", {
-                                map: {
-                                  "/": "home",
-                                  "/api": "api",
-                                  "/settings": "settings",
-                                  "/login": "auth",
-                                  "/admin": "admin",
-                                },
-                              }),
-                              ensureStage("telemetry", "count_dimension", {
-                                dimensions: [
-                                  "path",
-                                  "method",
-                                  "country",
-                                  "route_group",
-                                ],
-                              }),
-                              ensureStage(
-                                "telemetry",
-                                "capture_payload_shape",
-                                {
-                                  capture_body_presence: !0,
-                                  capture_content_type: !0,
-                                  capture_size_band: !0,
-                                  store_raw_body: !1,
-                                },
-                              ),
-                              ensureStage(
-                                "telemetry",
-                                "emit_dashboard_signal",
-                                {
-                                  name: "top_routes",
-                                  dimension: "path",
-                                  window_seconds: 300,
-                                },
-                              ),
-                              (_telemetryDimensions = [
-                                "path",
-                                "method",
-                                "country",
-                                "ip",
-                                "user_agent",
-                                "route_group",
-                              ]),
-                              (t = "Full visibility preset applied"))
-                            : "preset-anti-scan" === e &&
-                              (ensureStage("telemetry", "observe_request"),
-                              ensureStage("telemetry", "count_dimension", {
-                                dimensions: [
-                                  "path",
-                                  "method",
-                                  "ip",
-                                  "user_agent",
-                                  "matched_patterns",
-                                ],
-                              }),
-                              ensureStage("telemetry", "detect_pattern", {
-                                paths: [
-                                  "/.env",
-                                  "/wp-login.php",
-                                  "/phpmyadmin/",
-                                  "/.git/config",
-                                  "/server-status",
-                                  "/actuator/env",
-                                  "/vendor/phpunit",
-                                ],
-                                user_agents: [
-                                  "sqlmap",
-                                  "nikto",
-                                  "masscan",
-                                  "nmap",
-                                  "acunetix",
-                                  "dirbuster",
-                                  "gobuster",
-                                  "zgrab",
-                                ],
-                                payloads: [
-                                  "UNION SELECT",
-                                  "<script",
-                                  "../",
-                                  "${jndi:",
-                                  "or 1=1",
-                                  "etc/passwd",
-                                ],
-                                label: "scanner_probe",
-                              }),
-                              ensureStage("telemetry", "rate_shape", {
-                                burst_threshold: 25,
-                                sustained_threshold: 80,
-                                window_seconds: 60,
-                                group_by: "ip",
-                              }),
-                              ensureStage(
-                                "telemetry",
-                                "emit_dashboard_signal",
-                                {
-                                  name: "scanner_pressure",
-                                  dimension: "matched_patterns",
-                                  window_seconds: 300,
-                                },
-                              ),
-                              ensureStage("response", "risk_score", {
-                                weights: {
-                                  path: 30,
-                                  payload: 35,
-                                  "user-agent": 35,
-                                  burst: 20,
-                                },
-                                suspicious_threshold: 30,
-                                hostile_threshold: 70,
-                              }),
-                              ensureStage("response", "log_event", {
-                                message: "Scanner-like request detected",
-                                include: [
-                                  "path",
-                                  "method",
-                                  "ip",
-                                  "user_agent",
-                                  "risk_score",
-                                  "matched_patterns",
-                                ],
-                              }),
-                              ensureStage("response", "block_request", {
-                                threshold: 30,
-                                status: 403,
-                                body: "Forbidden",
-                                reason: "scanner_signature",
-                              }),
-                              (_telemetryDimensions = [
-                                "path",
-                                "method",
-                                "ip",
-                                "user_agent",
-                                "matched_patterns",
-                                "risk_score",
-                                "request_rate",
-                              ]),
-                              (t = "Anti-scanner preset applied")),
-            renderPipelineBuilder(),
-            showToast(
-              `${t}. Review the guided settings and targets, then save.`,
-              "info",
-            ));
+        function renderStageFields(listKey,idx,stage) {
+          return "<div>"+escapeHtml(stage.name||stage.stage||"Step "+(idx+1))+"</div>";
         }
-        function addPipelineStage(e, t) {
-          window.ivPipelineDraftDirty = true;
-          const n = createPipelineStage(t);
-          ("telemetry" === e
-            ? _telemetryPipeline.push(n)
-            : _responsePipeline.push(n),
-            renderPipelineBuilder());
+        function setStageField(stage,config) {
+          stage.config_json=JSON.stringify(config);
         }
-        function movePipelineStage(e, t, n) {
-          window.ivPipelineDraftDirty = true;
-          const o = "telemetry" === e ? _telemetryPipeline : _responsePipeline,
-            r = t + n;
-          if (r < 0 || r >= o.length) return;
-          const s = o[t];
-          ((o[t] = o[r]), (o[r] = s), renderPipelineBuilder());
-        }
-        function removePipelineStage(e, t) {
-          window.ivPipelineDraftDirty = true;
-          (("telemetry" === e ? _telemetryPipeline : _responsePipeline).splice(
-            t,
-            1,
-          ),
-            renderPipelineBuilder());
-        }
-        function addCustomDefenseModule() {
-          window.ivPipelineDraftDirty = true;
-          (_customDefenseModules.push({
-            id: "module-" + Math.random().toString(36).slice(2, 10),
-            name: "",
-            category: "custom",
-            trigger: "",
-            schema_json: "{}",
-            ui_contract_json: "{}",
-            notes: "",
-          }),
-            renderPipelineBuilder());
-        }
-        function removeCustomDefenseModule(e) {
-          window.ivPipelineDraftDirty = true;
-          (_customDefenseModules.splice(e, 1), renderPipelineBuilder());
-        }
-        function addLearningTool() {
-          window.ivPipelineDraftDirty = true;
-          ((_learningEngine.custom_tools = Array.isArray(
-            _learningEngine.custom_tools,
-          )
-            ? _learningEngine.custom_tools
-            : []),
-            _learningEngine.custom_tools.push({
-              id: "tool-" + Math.random().toString(36).slice(2, 10),
-              name: "",
-              kind: "analysis",
-              purpose: "",
-              input_contract_json: "{}",
-              output_contract_json: "{}",
-              notes: "",
-            }),
-            renderPipelineBuilder());
-        }
-        function removeLearningTool(e) {
-          (_learningEngine.custom_tools.splice(e, 1), renderPipelineBuilder());
-        }
-        function renderStageFields(listKey, idx, stage) {
-          const id = stage.stage || stage.id || "",
-            defs =
-              (typeof STAGE_FIELDS !== "undefined" && STAGE_FIELDS[id]) || null;
-          if (!defs)
-            return `<div class="rounded-lg px-3 py-2.5 border text-xs" style="border-color: var(--table-border); background: var(--input-bg); color: var(--text-muted)">No settings needed — this step works as soon as it's added.</div>`;
-          let cfg = {};
-          try {
-            cfg = JSON.parse(stage.config_json || "{}") || {};
-          } catch (e) {
-            cfg = {};
-          }
-          const esc = (s) => escapeHtml(String(s)),
-            escT = (s) => escapeHtml(String(s)),
-            ctl = (d) => {
-              const v = cfg[d.key],
-                on = `onchange="setStageField('${listKey}',${idx},'${d.key}','${d.type}',this.value)"`;
-              if (d.type === "select")
-                return `<select class="ink-input w-full rounded-lg px-3 py-2 text-sm" ${on}>${(d.options || []).map((o) => `<option value="${o[0]}" ${String(v || "") === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;
-              if (d.type === "keyvalue") {
-                const text =
-                  v && typeof v === "object"
-                    ? Object.entries(v)
-                        .map(([k, val]) => `${k}: ${val}`)
-                        .join("\n")
-                    : "";
-                return `<textarea rows="3" class="ink-input w-full rounded-lg px-3 py-2 text-xs font-mono-cli" placeholder="${esc(d.placeholder || "key: value")}" ${on}>${escT(text)}</textarea>`;
-              }
-              if (d.type === "json") {
-                const text =
-                  v === undefined
-                    ? ""
-                    : typeof v === "string"
-                      ? v
-                      : JSON.stringify(v);
-                return `<textarea rows="3" class="ink-input w-full rounded-lg px-3 py-2 text-xs font-mono-cli" placeholder="${esc(d.placeholder || "")}" ${on}>${escT(text)}</textarea>`;
-              }
-              if (d.type === "csv") {
-                const text = Array.isArray(v) ? v.join(", ") : v || "";
-                return `<input class="ink-input w-full rounded-lg px-3 py-2 text-sm" placeholder="${esc(d.placeholder || "")}" value="${esc(text)}" ${on}>`;
-              }
-              const val = v === undefined || v === null ? "" : String(v);
-              return `<input type="${d.type === "number" ? "number" : "text"}" class="ink-input w-full rounded-lg px-3 py-2 text-sm" placeholder="${esc(d.placeholder || "")}" value="${esc(val)}" ${on}>`;
-            };
-          return `<div class="rounded-lg px-3 py-3 border space-y-3" style="border-color: var(--table-border); background: var(--input-bg)">
-                        <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Settings</div>
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            ${defs.map((d) => `<div${d.type === "keyvalue" || d.type === "json" ? ' class="sm:col-span-2"' : ""}><label class="block text-[10px] uppercase tracking-widest font-bold mb-1" style="color: var(--text-subtle)">${d.label}</label>${ctl(d)}${d.help ? `<div class="text-[10px] mt-1 leading-snug" style="color: var(--text-subtle)">${d.help}</div>` : ""}</div>`).join("")}
-                        </div>
-                    </div>`;
-        }
-        function setStageField(listKey, idx, key, type, raw) {
-          const arr =
-            "telemetry" === listKey ? _telemetryPipeline : _responsePipeline;
-          const st = arr && arr[idx];
-          if (!st) return;
-          let cfg = {};
-          try {
-            cfg = JSON.parse(st.config_json || "{}") || {};
-          } catch (e) {
-            cfg = {};
-          }
-          let v;
-          if (type === "number") {
-            v = raw === "" ? undefined : Number(raw);
-            if (Number.isNaN(v)) v = undefined;
-          } else if (type === "csv") {
-            v = String(raw)
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean);
-          } else if (type === "keyvalue") {
-            v = {};
-            String(raw)
-              .split("\n")
-              .forEach((line) => {
-                const parts = line.split(/[:=]/);
-                if (parts.length >= 2) {
-                  const k = parts[0].trim(),
-                    val = parts.slice(1).join(":").trim();
-                  if (k) {
-                    const num = Number(val);
-                    v[k] = val !== "" && !Number.isNaN(num) ? num : val;
-                  }
-                }
-              });
-          } else if (type === "json") {
-            const t = String(raw).trim();
-            if (!t) v = undefined;
-            else {
-              try {
-                v = JSON.parse(t);
-              } catch (e) {
-                return;
-              }
-            }
-          } else {
-            v = raw;
-          }
-          const empty =
-            v === undefined ||
-            v === "" ||
-            (Array.isArray(v) && !v.length) ||
-            (v &&
-              typeof v === "object" &&
-              !Array.isArray(v) &&
-              !Object.keys(v).length);
-          if (empty) delete cfg[key];
-          else cfg[key] = v;
-          st.config_json = JSON.stringify(cfg, null, 2);
-        }
-// Local draft presentation only. The existing policy validator and exact-target
-// approval still own saving. Never reconstruct a malformed or unfamiliar value.
 const starGatewayDrafts=new WeakMap();
 const starGatewayRanges={score:[0,1000],threshold:[0,1000000],min_risk:[0,1000000],status:[100,599],window_seconds:[1,86400],risk_threshold:[1,1000000],delay_seconds:[0,300]};
-function starGatewayTransferDrafts(source,target){
-  for(const [index,stage] of (source||[]).entries()){
-    const draft=starGatewayDrafts.get(stage);
-    if(draft&&target?.[index])starGatewayDrafts.set(target[index],draft);
-  }
+function starGatewayDraft(item){
+  if(!starGatewayDrafts.has(item))starGatewayDrafts.set(item,{fields:new Map()});
+  return starGatewayDrafts.get(item);
 }
-function starGatewayDraft(stage){
-  let draft=starGatewayDrafts.get(stage);
-  if(!draft){draft={fields:new Map(),advanced:null};starGatewayDrafts.set(stage,draft);}
-  return draft;
-}
-function starGatewayDraftError(stage){
-  const draft=starGatewayDrafts.get(stage);
-  if(draft?.advanced!==null && draft?.advanced!==undefined)return 'Apply or cancel the advanced settings draft before saving.';
-  return draft && [...draft.fields.values()].find(value=>value.error)?.error || '';
+function starGatewayDraftError(item){
+  return [...(starGatewayDrafts.get(item)?.fields.values()||[])].find(field=>field.error)?.error||"";
 }
 function starGatewayAllowed(){
-  return !window.ivWorkspace?.stale && !window.ivWorkspace?.checkingAccess && !window.ivDashboardAccess?.paused && window.ivWorkspace?.allowed('security.manage');
+  return !window.ivWorkspace?.stale&&!window.ivWorkspace?.checkingAccess&&!window.ivDashboardAccess?.paused&&
+    !window.APP_STATE?.workspace_locked&&!window.APP_STATE?.payment_required&&window.ivWorkspace?.allowed("security.manage");
 }
 function starGatewayReviewFeedback(errors){
-  const root=document.getElementById('view-pipelines');let status=document.getElementById('gateway-review-status');
-  if(!status){status=document.createElement('p');status.id='gateway-review-status';status.className='star-invalid';status.setAttribute('role','status');status.tabIndex=-1;document.getElementById('pipeline-actions')?.after(status);}
-  status.textContent=errors.length?'Review could not start. '+errors[0]:'';status.hidden=!errors.length;
+  const root=document.getElementById("view-pipelines"),status=document.getElementById("gateway-review-status");
+  if(!status)return false;
+  status.textContent=errors.length?"Review could not start. "+errors[0]:"";status.hidden=!errors.length;
   if(!errors.length)return false;
-  const field=root.querySelector('[aria-invalid="true"]:enabled')||status;
-  field.focus({preventScroll:true});field.scrollIntoView({block:'center',behavior:'instant'});return true;
+  const field=[...root.querySelectorAll('[aria-invalid="true"]:enabled')].find(node=>node.getClientRects().length)||status;
+  field.focus({preventScroll:true});field.scrollIntoView({block:"center",behavior:"instant"});return true;
 }
 function starGatewayConfig(stage){
-  try{const value=JSON.parse(stage.config_json||'{}');return value && typeof value==='object'&&!Array.isArray(value)?value:null;}catch{return null;}
+  try{const cfg=JSON.parse(stage.config_json||"{}");return cfg&&typeof cfg==="object"&&!Array.isArray(cfg)?cfg:null;}catch{return null;}
 }
 function starGatewayDefinitions(stage){
-  const id=stage.stage||stage.id;
-  const defs=(STAGE_FIELDS[id]||[]).map(d=>({...d}));
-  const extra={detect_pattern:[{key:'headers',label:'Suspicious header patterns',type:'csv',help:'Header patterns use the existing detector matching rules.'}],
-    block_request:[{key:'content_type',label:'Response content type',type:'text',placeholder:'text/plain'}],
-    serve_deception:[{key:'content_type',label:'Response content type',type:'text',placeholder:'application/json'}]};
-  defs.push(...(extra[id]||[]));
-  return defs;
+  const key=stage.stage||stage.id;
+  const defs=STAGE_FIELDS[key]||[];
+  if(key!=="call_tool")return defs;
+  const cfg=starGatewayConfig(stage);
+  if(!cfg||!Object.hasOwn(cfg,"name"))return defs;
+  const alias={...defs[0],key:"name",label:Object.hasOwn(cfg,"tool")?"Fallback tool":"Connected tool"};
+  return Object.hasOwn(cfg,"tool")?[...defs,alias]:[alias,defs[1]];
 }
 function starGatewayKnownConfigError(stage,cfg=starGatewayConfig(stage)){
-  if(!cfg)return '';
-  for(const field of starGatewayDefinitions(stage)){
+  if(!cfg)return "";
+  const defs=starGatewayDefinitions(stage);
+  for(const field of defs){
     if(!Object.hasOwn(cfg,field.key))continue;
-    const value=cfg[field.key],bounds=starGatewayRanges[field.key],name=field.label;
-    if(field.type==='number'&&(typeof value!=='number'||!Number.isInteger(value)||!Number.isFinite(value)))return name+' must be a whole number.';
-    if(field.type==='number'&&bounds&&(value<bounds[0]||value>bounds[1]))return name+' must be from '+bounds[0]+' to '+bounds[1]+'.';
-    if(field.type==='csv'&&(!Array.isArray(value)||value.some(item=>typeof item!=='string')))return name+' must be a list of text values.';
-    if(['text','select'].includes(field.type)&&typeof value!=='string')return name+' must be text.';
-    if(field.type==='select'&&!field.options.some(option=>option[0]===value))return 'Choose a supported '+name.toLowerCase()+'.';
-    if(field.type==='keyvalue'){
-      if(!value||typeof value!=='object'||Array.isArray(value))return name+' must contain named properties.';
-      if(['weights','country_weights'].includes(field.key)&&Object.values(value).some(v=>!Number.isInteger(v)||v< -1000||v>1000))return name+' values must be whole numbers from -1000 to 1000.';
-      if(stage.stage==='tag_route'&&Object.values(value).some(v=>typeof v!=='string'))return name+' values must be text.';
+    const value=cfg[field.key],range=starGatewayRanges[field.key],label=field.label;
+    if(field.type==="number"&&(!Number.isInteger(value)||value<range[0]||value>range[1]))return label+" must be a whole number from "+range[0]+" to "+range[1]+".";
+    if(field.type==="csv"&&(!Array.isArray(value)||value.length>field.limit||value.some(v=>typeof v!=="string"||v.length>field.length)))return label+" must contain up to "+field.limit+" text entries of at most "+field.length+" characters.";
+    if(["text","select","paragraph"].includes(field.type)&&typeof value!=="string")return label+" must be text.";
+    if(field.max&&[...value].length>field.max)return label+" is longer than "+field.max+" characters.";
+    if(field.type==="select"&&!field.options.some(option=>option[0]===value))return "Choose a supported "+label.toLowerCase()+".";
+    if(["labels","weights","group"].includes(field.type)){
+      if(!value||typeof value!=="object"||Array.isArray(value))return label+" must contain named values.";
+      const entries=Object.entries(value);
+      if(field.type==="weights"&&(entries.length>250||entries.some(([k,v])=>k.length>120||!Number.isInteger(v)||v< -1000||v>1000)))return "Use up to 250 named weights from −1000 to 1000.";
+      if(field.type==="labels"&&(entries.length>500||entries.some(([k,v])=>k.length>500||typeof v!=="string"||v.length>240)))return "Use up to 500 paths, each up to 500 characters, with labels up to 240 characters.";
     }
   }
-  return '';
+  if(Object.keys(cfg).some(k=>!defs.some(d=>d.key===k)))return "This step includes a field the gateway cannot accept. Review its additional fields.";
+  return "";
 }
 function starGatewayPreset(id){
   if(!starGatewayAllowed())return;
@@ -976,196 +285,687 @@ function starGatewayPreset(id){
     starGatewayDrafts.delete(stage);
   }
   addTelemetryDimensions(preset.dimensions||[]);window.ivPipelineDraftDirty=true;
-  renderPipelineBuilder();showToast('Preset added to this draft. Review guided settings and targets before saving.','info');
-}
-function starGatewayList(elementId,stages,phase){
-  const root=document.getElementById(elementId);if(!root)return;
-  const active=document.activeElement,focus= root.contains(active)?active?.dataset?.gatewayFocus:null;
-  const scroll=root.closest('#dashboard-page-scroll')?.scrollTop;
-  const el=(tag,text,className)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(className)n.className=className;return n;};
-  const button=(text,action,token)=>{const b=el('button',text,'btn-secondary');b.type='button';b.onclick=()=>{if(starGatewayAllowed())action();};if(token)b.dataset.gatewayFocus=token;return b;};
-  const items=stages.map((stage,index)=>{
-    const prefix=phase+'-'+index,draft=starGatewayDraft(stage),cfg=starGatewayConfig(stage);
-    const card=el('section',undefined,'star-gateway-stage');card.dataset.gatewayStage=prefix;
-    const heading=el('header'),title=el('div'),h=el('h3',(phase==='telemetry'?'Capture':'Response')+' '+(index+1)+' · '+(stage.name||stage.stage||'Custom stage'));
-    title.append(h,el('p',getStagePurposeText(stage,phase)));heading.append(title);
-    const tools=el('div',undefined,'star-gateway-actions'),enable=el('label',undefined,'star-gateway-enable'),check=el('input');
-    check.type='checkbox';check.className='infraveil-check';check.checked=stage.enabled!==false;check.dataset.gatewayFocus=prefix+'-enabled';
-    check.onchange=()=>{if(!starGatewayAllowed()){check.checked=stage.enabled!==false;return;}stage.enabled=check.checked;window.ivPipelineDraftDirty=true;};
-    enable.append(check,el('span','Enabled'));tools.append(enable);
-    for(const [label,offset] of [['Earlier',-1],['Later',1]]){
-      const b=button(label,()=>{const other=index+offset;if(other<0||other>=stages.length)return;[stages[index],stages[other]]=[stages[other],stages[index]];window.ivPipelineDraftDirty=true;starGatewayList(elementId,stages,phase);root.querySelector('[data-gateway-focus="'+phase+'-'+other+'-'+label+'"]')?.focus();},prefix+'-'+label);
-      b.disabled=index+offset<0||index+offset>=stages.length;tools.append(b);
-    }
-    tools.append(button('Remove stage',()=>{stages.splice(index,1);window.ivPipelineDraftDirty=true;starGatewayList(elementId,stages,phase);root.querySelector('button')?.focus();},prefix+'-remove'));
-    heading.append(tools);card.append(heading);
-    const validation=validateStageConfigShape(stage,phase),warnings=[...(validation.warnings||[]),...getPipelineStageWarnings(stage,phase,index,stages)];
-    const feedback=el('div',undefined,'star-gateway-feedback');feedback.setAttribute('role','status');
-    for(const message of validation.errors||[])feedback.append(el('p',message,'star-invalid'));
-    for(const message of warnings)feedback.append(el('p',message));
-    card.append(feedback);
-    const fields=el('fieldset',undefined,'star-gateway-fields');fields.disabled=!cfg||draft.advanced!==null;
-    fields.append(el('legend','Guided settings'));
-    const defs=starGatewayDefinitions(stage),known=new Set(defs.map(d=>d.key));
-    if(!cfg)fields.append(el('p','These saved settings need repair in Advanced settings. The original text is preserved.'));
-    else if(!defs.length)fields.append(el('p',STAGE_FIELDS[stage.stage]||['observe_request','capture_payload_shape','session_fingerprint','invoke_module'].includes(stage.stage)?'This stage uses the stack and workspace settings. No individual settings are required.':'This stage has no guided schema. Its full configuration is preserved in Advanced settings.'));
-    const update=(key,value,typed,error='')=>{
-      if(!starGatewayAllowed())return;
-      draft.fields.set(key,{raw:typed,error});window.ivPipelineDraftDirty=true;
-      if(!error){const current=starGatewayConfig(stage);if(!current)return;if(value===undefined)delete current[key];else Object.defineProperty(current,key,{value,writable:true,enumerable:true,configurable:true});stage.config_json=JSON.stringify(current,null,2);if(draft.advanced===null)raw.value=stage.config_json;}
-      const note=fields.querySelector('[data-error-for="'+key+'"]');if(note)note.textContent=error;
-      fields.querySelector('[data-field="'+key+'"]')?.setAttribute('aria-invalid',String(!!error));
-    };
-    for(const definition of defs){
-      const key=definition.key,group=el('div',undefined,'star-gateway-field'),id='gateway-'+prefix+'-'+key;
-      const label=el('label',definition.label);label.htmlFor=id;group.append(label);
-      const value=cfg?.[key],saved=draft.fields.get(key),hint=el('small',definition.help||'Leave empty to use the existing stage default.');hint.id=id+'-hint';
-      let input;
-      if(definition.type==='keyvalue'||definition.type==='json'){
-        const table=el('div',undefined,'star-gateway-properties');table.id=id;table.setAttribute('role','group');table.setAttribute('aria-label',definition.label);
-        const object=value && typeof value==='object'&&!Array.isArray(value);
-        if(value!==undefined&&!object){table.append(el('p','This value has a custom JSON type. Edit it in Advanced settings; guided controls will preserve it.'));}
-        else {
-          const numeric=['weights','country_weights'].includes(key),strings=stage.stage==='tag_route'&&key==='map';
-          const kinds=numeric?['number']:strings?['string']:['string','number','boolean','null','json'];
-          const entries=Object.entries(object?value:{}).map(([key,value])=>({key,value,raw:typeof value==='string'?value:JSON.stringify(value),type:value===null?'null':Array.isArray(value)||typeof value==='object'?'json':typeof value}));
-          const commit=()=>{
-            const result=Object.create(null);let error='';
-            for(const entry of entries){
-              if(!entry.key.trim()){error='Give each property a name, or remove the empty row.';break;}
-              if(Object.hasOwn(result,entry.key)){error='Property names must be unique.';break;}
-              let v=entry.raw;
-              try{if(entry.type==='number'){if(!v.trim()||!Number.isFinite(Number(v)))throw Error();v=Number(v);if(numeric&&(!Number.isInteger(v)||v< -1000||v>1000))throw Error();}else if(entry.type==='boolean'){if(!['true','false'].includes(v))throw Error();v=v==='true';}else if(entry.type==='null')v=null;else if(entry.type==='json')v=JSON.parse(v);}
-              catch{error='Enter a valid '+entry.type+' value for '+entry.key+'.';break;}
-              result[entry.key]=v;
-            }
-            update(key,entries.length?result:undefined,entries,error);
-          };
-          const draw=()=>{
-            table.replaceChildren();
-            for(const [n,entry] of entries.entries()){
-              const row=el('div',undefined,'star-gateway-property'),name=el('input'),type=el('select'),val=el('input');
-              name.value=entry.key;name.setAttribute('aria-label',definition.label+' property '+(n+1)+' name');
-              name.dataset.gatewayFocus=prefix+'-'+key+'-'+n+'-key';
-              for(const kind of new Set([...kinds,entry.type]))type.append(new Option(kind==='json'?'JSON value':kind,kind,false,entry.type===kind));
-              type.setAttribute('aria-label','Value type for property '+(n+1));type.dataset.gatewayFocus=prefix+'-'+key+'-'+n+'-type';
-              val.value=entry.raw;val.disabled=entry.type==='null';val.setAttribute('aria-label',definition.label+' property '+(n+1)+' value');val.dataset.gatewayFocus=prefix+'-'+key+'-'+n+'-value';
-              name.oninput=()=>{entry.key=name.value;commit();};val.oninput=()=>{entry.raw=val.value;commit();};
-              type.onchange=()=>{entry.type=type.value;val.disabled=entry.type==='null';commit();};
-              row.append(name,type,val,button('Remove property',()=>{entries.splice(n,1);commit();draw();table.querySelector('button')?.focus();},prefix+'-'+key+'-'+n+'-remove'));table.append(row);
-            }
-            table.append(button('Add property',()=>{entries.push({key:'',raw:numeric?'0':'',type:kinds[0]});commit();draw();table.querySelectorAll('input')[2*(entries.length-1)]?.focus();},prefix+'-'+key+'-add'));
-          };
-          if(saved?.error&&Array.isArray(saved.raw))entries.splice(0,entries.length,...saved.raw);
-          draw();
-        }
-        input=table;group.classList.add('star-gateway-wide');
-      }else{
-        input=definition.type==='select'?el('select'):el(definition.type==='csv'?'textarea':'input');
-        if(definition.type==='select'){
-          const choices=[['','Use default'],...(definition.options||[])];
-          if(value!==undefined&&!choices.some(c=>c[0]===String(value)))choices.push([String(value),'Saved value: '+value]);
-          for(const [v,text] of choices)input.append(new Option(text,v,false,String(value??'')===v));
-        }else if(definition.type==='csv'){input.rows=3;input.value=saved?.raw??(Array.isArray(value)?value.join('\n'):value??'');hint.textContent=(definition.help||'')+' Enter one item per line. Commas are kept inside each item.';}
-        else{input.type='text';if(definition.type==='number')input.inputMode='decimal';input.value=saved?.raw??value??'';}
-        input.id=id;input.dataset.field=key;input.dataset.gatewayFocus=prefix+'-'+key;input.placeholder=definition.type==='csv'?(definition.placeholder||'').split(',').map(s=>s.trim()).join('\n'):definition.placeholder||'';
-        input.setAttribute('aria-describedby',id+'-hint '+id+'-error');input.setAttribute('aria-invalid',String(!!saved?.error));
-        const change=()=>{const raw=input.value;let v=raw,error='';if(raw==='')v=undefined;else if(definition.type==='number'){v=Number(raw);const bounds=starGatewayRanges[key];if(!Number.isFinite(v)||!Number.isInteger(v))error=definition.label+' must be a whole number.';else if(bounds&&(v<bounds[0]||v>bounds[1]))error=definition.label+' must be from '+bounds[0]+' to '+bounds[1]+'.';}else if(definition.type==='csv')v=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);update(key,v,raw,error);};
-        input.addEventListener(definition.type==='select'?'change':'input',change);
-      }
-      const error=el('small',saved?.error||'','star-invalid');error.id=id+'-error';error.dataset.errorFor=key;error.setAttribute('role','status');
-      group.append(input,hint,error);fields.append(group);
-    }
-    card.append(fields);
-    const unknown=cfg?Object.keys(cfg).filter(key=>!known.has(key)):[];
-    const advanced=el('details',undefined,'star-gateway-advanced');advanced.open=draft.advanced!==null||!cfg;
-    advanced.append(el('summary','Advanced settings'+(unknown.length?' · '+unknown.length+' additional '+(unknown.length===1?'field':'fields'):'')));
-    advanced.append(el('p','All saved fields are preserved. JSON changes stay local until applied here, then reviewed and saved with the stack.'));
-    const raw=el('textarea');raw.rows=7;raw.value=draft.advanced??stage.config_json??'{}';raw.setAttribute('aria-label','Advanced settings for '+(stage.name||stage.stage));raw.dataset.gatewayFocus=prefix+'-advanced';
-    const rawError=el('p','','star-invalid');rawError.setAttribute('role','status');rawError.id='gateway-'+prefix+'-raw-error';raw.setAttribute('aria-describedby',rawError.id);raw.setAttribute('aria-invalid',String(draft.advanced!==null||!cfg));
-    raw.oninput=()=>{if(!starGatewayAllowed())return;draft.advanced=raw.value;fields.disabled=true;window.ivPipelineDraftDirty=true;raw.setAttribute('aria-invalid','true');rawError.textContent='Apply or cancel this advanced draft before saving.';};
-    const actions=el('div',undefined,'star-gateway-actions');
-    actions.append(button('Apply to guided settings',()=>{
-      let next;try{next=JSON.parse(raw.value);}catch{rawError.textContent='Enter valid JSON. Your draft has been kept.';return;}
-      if(!next||typeof next!=='object'||Array.isArray(next)){rawError.textContent='Use one JSON object for this stage.';return;}
-      const issue=starGatewayKnownConfigError(stage,next);if(issue){rawError.textContent=issue;return;}
-      stage.config_json=JSON.stringify(next,null,2);draft.advanced=null;draft.fields.clear();window.ivPipelineDraftDirty=true;starGatewayList(elementId,stages,phase);root.querySelector('[data-gateway-stage="'+prefix+'"] summary')?.focus();
-    },prefix+'-apply'),button('Cancel JSON changes',()=>{draft.advanced=null;raw.value=stage.config_json||'{}';starGatewayList(elementId,stages,phase);root.querySelector('[data-gateway-stage="'+prefix+'"] summary')?.focus();},prefix+'-cancel'));
-    advanced.append(raw,rawError,actions);card.append(advanced);
-    const access=el('fieldset',undefined,'star-gateway-access');access.disabled=!starGatewayAllowed();access.append(...card.childNodes);card.append(access);return card;
-  });
-  const add=el('fieldset',undefined,'star-gateway-add');add.disabled=!starGatewayAllowed();
-  const pick=el('select'),pickId='gateway-'+phase+'-add';pick.id=pickId;pick.dataset.gatewayFocus=phase+'-choose';
-  const pickLabel=el('label','Add a '+(phase==='telemetry'?'capture':'response')+' stage');pickLabel.htmlFor=pickId;
-  for(const stage of SECURITY_STAGE_LIBRARY)pick.append(new Option(stage.title||stage.id,stage.id));
-  add.append(pickLabel,pick,button('Add selected stage',()=>{
-    if(stages.length>=64){showToast('Each phase supports up to 64 stages. Remove a stage before adding another.','error');return;}
-    stages.push(createPipelineStage(pick.value));window.ivPipelineDraftDirty=true;starGatewayList(elementId,stages,phase);
-    const target=root.querySelector('[data-gateway-stage="'+phase+'-'+(stages.length-1)+'"] h3');if(target){target.tabIndex=-1;target.focus();}
-  },phase+'-add'));
-  root.classList.add('star-gateway-list');root.replaceChildren(add,...items);
-  if(!items.length)root.append(el('p','No stages in this phase. Add a stage or choose a quick action to start.','iv-caption'));
-  if(focus)root.querySelector('[data-gateway-focus="'+focus+'"]')?.focus({preventScroll:true});
-  if(scroll!==undefined)root.closest('#dashboard-page-scroll').scrollTop=scroll;
+  renderPipelineBuilder(true);showToast('Steps added to this draft. Check settings and targets before saving.','info');
 }
 
-// Shared controller entry points can also run with the legacy renderer. The
-// guided adapter is installed synchronously with its complete draft owner.
+// Pipeline drafts are isolated from the saved policy and from the Browse filter.
+// All fields bind to real contract keys. No example or form edit submits a change.
+const pipelineBuilder=(()=>{
+  const by=id=>document.getElementById(id);
+  const el=(tag,text,cls)=>{
+    const node=document.createElement(tag);
+    if(text!==undefined)node.textContent=text;
+    if(cls)node.className=cls;
+    return node;
+  };
+  const title=stage=>stage.name||getStageMeta(stage.stage)?.title||"Step";
+  const laneName=phase=>phase==="telemetry"?"Observation":"Response";
+  const btn=(text,run,label)=>{
+    const node=el("button",text,"btn-secondary");node.type="button";
+    if(label)node.setAttribute("aria-label",label);
+    node.onclick=()=>{if(starGatewayAllowed())run();};
+    return node;
+  };
+  const choice=(options,value,change,label)=>{
+    const select=el("select");
+    for(const [id,caption] of options)select.append(new Option(caption,id,false,id===value));
+    if(label)select.setAttribute("aria-label",label);
+    select.onchange=()=>{if(starGatewayAllowed())change(select.value);};
+    return select;
+  };
+  const caption=(label,input,help)=>{
+    const box=el("label",label,"pb-field");box.append(input);
+    if(help)box.append(el("small",help));
+    return box;
+  };
+  const input=(value,change,placeholder="")=>{
+    const node=el("input");node.type="text";node.autocomplete="off";node.placeholder=placeholder;
+    node.value=value??"";
+    node.oninput=()=>{if(starGatewayAllowed())change(node.value);};
+    return node;
+  };
+  const status=(name,checked,apply)=>{
+    const control=el("input");control.type="checkbox";control.className="infraveil-check";control.checked=checked;
+    const label=el("label",undefined,"pb-enable");
+    const text=el("span",checked?"Enabled":"Disabled");
+    control.setAttribute("aria-label","Enable "+name);
+    control.onchange=()=>{
+      if(!starGatewayAllowed()){control.checked=checked;return;}
+      checked=control.checked;text.textContent=checked?"Enabled":"Disabled";apply(checked);
+    };
+    label.append(control,text);return label;
+  };
+  function change(){
+    window.ivPipelineDraftDirty=true;
+    by("pb-practice").hidden=true;
+    showPipelineTargets();
+    example();
+    const note=by("gateway-review-status");
+    if(note)note.hidden=true;
+  }
+  const issue=(message)=>starGatewayReviewFeedback([message]);
+  const validObject=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
+  const put=(obj,key,value)=>{
+    const next={...obj};
+    if(value===undefined)delete next[key];
+    else Object.defineProperty(next,key,{value,enumerable:true,configurable:true,writable:true});
+    return next;
+  };
+  const opened=new WeakSet();
+  function disclosure(item,summary,fill){
+    const details=el("details",undefined,"pb-step");
+    details.append(summary);
+    let ready=false;
+    const mount=()=>{
+      if(!details.open||ready)return;
+      ready=true;fill(details);
+    };
+    details.open=opened.has(item);
+    details.addEventListener("toggle",()=>{
+      if(details.open){opened.add(item);mount();}else opened.delete(item);
+    });
+    mount();
+    return details;
+  }
+  function move(list,index,delta,number=false){
+    const other=index+delta;
+    if(other<0||other>=list.length)return;
+    [list[index],list[other]]=[list[other],list[index]];
+    if(number || list.some(x=>Object.hasOwn(x,"order")))list.forEach((x,i)=>x.order=i+1);
+    change();
+  }
+  function focus(control){
+    if(!control)return;
+    control.focus({preventScroll:true});
+    control.scrollIntoView({block:"nearest",behavior:"instant"});
+  }
+  function reorderBar(list,index,onMove,noun,name){
+    const row=el("div",undefined,"pb-actions");
+    for(const [direction,delta] of [["Earlier",-1],["Later",1]]){
+      const b=btn(direction,()=>onMove(delta),"Move "+noun+" "+name+" "+direction.toLowerCase());
+      b.disabled=index+delta<0||index+delta>=list.length;row.append(b);
+    }
+    return row;
+  }
+
+  function renderChoiceLabel(stack,index){
+    return (index+1)+". "+(stack.name||"Unnamed pipeline")+" · "+(stack.enabled===false?"Disabled":"Enabled");
+  }
+  function activate(id){
+    _activePipelineStackId=id;
+    window.ivPipelineEditorRequested=false;
+    loadActivePipelineStackIntoEditor();
+    renderPipelineBuilder(true);
+    focus(by("pb-stack"));
+  }
+  async function removePipeline(id){
+    const stack=getActivePipelineStack();
+    if(!stack||stack.id!==id||!starGatewayAllowed())return;
+    const last=_pipelineStacks.length===1;
+    const message="Remove "+stack.name+" and its steps from this draft? "+
+      (last?"An empty disabled pipeline will take its place. ":"")+"Saved settings stay in effect until you review and approve.";
+    if(!await ivConfirm(message,{title:"Remove pipeline?",confirmText:"Remove from draft",danger:true}))return;
+    if(!starGatewayAllowed()||getActivePipelineStack()!==stack)return;
+    const old=_pipelineStacks.indexOf(stack);
+    _pipelineStacks.splice(old,1);
+    if(last){
+      const empty=normalizePipelineStack({...DEFAULT_PIPELINE_STACK,name:"Empty pipeline",enabled:false});
+      _pipelineStacks.push(empty);
+    }
+    window.ivPipelineDraftDirty=true;
+    activate(_pipelineStacks[Math.min(old,_pipelineStacks.length-1)].id);
+  }
+  function manager(){
+    const root=by("pipeline-stack-manager"),stack=getActivePipelineStack(),pick=by("pb-stack");
+    if(!root||!stack||!pick)return;
+    const pos=_pipelineStacks.indexOf(stack);
+    const editable=starGatewayAllowed();
+    const label=()=>{pick.options[pos].textContent=renderChoiceLabel(stack,pos);};
+    pick.replaceChildren(..._pipelineStacks.map((s,i)=>new Option(renderChoiceLabel(s,i),s.id,false,s===stack)));
+    pick.disabled=!editable;
+    by("pb-new").disabled=!editable||_pipelineStacks.length>=32;
+    const box=el("fieldset",undefined,"pb-box pb-manager");
+    box.disabled=!editable;
+    const name=input(stack.name,value=>{
+      stack.name=value;
+      name.setAttribute("aria-invalid",String(!value.trim()));
+      label();change();
+    });
+    name.id="pb-name";name.maxLength=120;
+    const on=status("pipeline",stack.enabled!==false,checked=>{stack.enabled=checked;label();change();});
+    on.firstChild.dataset.starStackEnable="";
+    const order=reorderBar(_pipelineStacks,pos,delta=>{
+      move(_pipelineStacks,pos,delta,true);manager();focus(by("pb-stack"));
+    },"pipeline",stack.name);
+    order.prepend(el("span","Runs "+(pos+1)+" of "+_pipelineStacks.length,"pb-order"));
+    order.append(btn("Remove pipeline",()=>removePipeline(stack.id)));
+    const identity=el("div",undefined,"pb-identity");
+    identity.append(caption("Pipeline name",name),on,order);
+    const scope=el("details",undefined,"pb-target");
+    const display=el("summary");
+    const describe=()=>{
+      const field=stack.target_mode==="agents"?"target_agent_ids":"target_launcher_host_ids";
+      const count=stack[field].length;
+      const noun=stack.target_mode==="agents"?"workload":"server";
+      display.textContent="Where should it run?  "+(stack.target_mode==="all"?"Entire workspace":
+        count?count+" "+noun+(count===1?"":"s")+" selected":"Choose "+noun+"s");
+    };
+    const options=[["agents","Selected workloads"],["launcher_hosts","Selected servers"],["all","Entire workspace"]];
+    const picker=choice(options,stack.target_mode,mode=>{
+      stack.target_mode=mode;
+      describe();change();mount();
+    },"Run on");
+    picker.id="pb-target-mode";
+    const note=el("p"),area=el("div",undefined,"pipeline-target-browser");
+    area.dataset.pipelineTargets="";
+    let mountedMode="";
+    const mount=()=>{
+      if(!scope.open||mountedMode===stack.target_mode)return;
+      mountedMode=stack.target_mode;
+      window.ivProtectionInventory?.unmount(area);
+      area.replaceChildren();
+      const all=stack.target_mode==="all",apps=stack.target_mode==="agents";
+      note.textContent=all?"This also covers new workloads in the workspace.":
+        apps?"Only selected workloads receive these steps.":"This follows the selected servers, including workloads assigned later.";
+      area.hidden=all;
+      if(all)return;
+      const key=apps?"target_agent_ids":"target_launcher_host_ids";
+      const commit=ids=>{
+        if(!starGatewayAllowed()||getActivePipelineStack()!==stack||!area.isConnected)return;
+        if(ids.length>(apps?10000:2000))return issue("Narrow the target selection.");
+        stack[key]=ids;describe();change();
+      };
+      window.ivProtectionInventory?.mount(area,{key:stack.id+"."+key,kind:apps?"agents":"hosts",
+        selected:()=>stack[key],
+        pick:id=>{const ids=new Set(stack[key]);if(ids.has(id))ids.delete(id);else ids.add(id);commit([...ids]);},
+        addMany:ids=>commit([...new Set([...stack[key],...ids])]),
+        bulkPending:busy=>{area.setAttribute("aria-busy",String(busy));showPipelineTargets();}});
+    };
+    describe();
+    scope.append(display,caption("Run on",picker),note,area);
+    scope.addEventListener("toggle",mount);
+    box.append(identity,scope);
+    const old=root.querySelector("[data-pipeline-targets]");
+    if(old)window.ivProtectionInventory?.unmount(old);
+    root.replaceChildren(box);
+    scope.open=stack.target_mode==="agents"&&!stack.target_agent_ids.length||
+      stack.target_mode==="launcher_hosts"&&!stack.target_launcher_host_ids.length;
+    mount();
+  }
+  // Typed values keep arrays, nested records, booleans, zero and null distinct.
+  // Draft rows with a duplicate or unfinished name never replace valid settings.
+  const types=[["string","Text"],["number","Number"],["boolean","Yes or no"],["null","Empty value"],["object","Group"],["array","List"]];
+  function structured(value){
+    const type=value===null?"null":Array.isArray(value)?"array":typeof value;
+    const group=type==="object"||type==="array";
+    return {type,value:group?undefined:value,items:group?
+      Object.entries(value).map(([key,item])=>({key,item:structured(item)})):[]};
+  }
+  function readValue(node,mode){
+    if(node.type==="object"||node.type==="array"){
+      const list=node.type==="array",out=list?[]:Object.create(null);
+      for(const entry of node.items){
+        const v=readValue(entry.item);
+        if(mode==="weights"&&(!Number.isInteger(v)||v< -1000||v>1000))
+          throw Error("Enter whole numbers from −1000 to 1000.");
+        if(mode==="labels"&&typeof v!=="string")throw Error("Use text for route labels.");
+        if(list){out.push(v);continue;}
+        if(!entry.key.trim()&&entry.newKey)throw Error("Enter a field name or remove the empty row.");
+        if(Object.hasOwn(out,entry.key))throw Error("Each name must be unique.");
+        out[entry.key]=v;
+      }
+      return out;
+    }
+    if(node.type==="number"){
+      const n=Number(node.value);
+      if(!String(node.value).trim()||!Number.isFinite(n))throw Error("Enter a number.");
+      return n;
+    }
+    return node.value;
+  }
+  function editValue(parent,state,label,changed,mode="",nested=false){
+    const box=el("div",undefined,"pb-value");
+    function paint(){
+      box.replaceChildren();
+      const collection=state.type==="object"||state.type==="array";
+      const list=state.type==="array";
+      const choose=!mode||mode==="payload";
+      if(choose){
+        const kinds=nested?types:[["undefined","Use default"],...types];
+        box.append(choice(kinds,state.type,type=>{
+          Object.assign(state,structured(({string:"",number:0,boolean:false,null:null,object:{},array:[]})[type]));
+          paint();changed();focus(box.querySelector("select"));
+        },label+" type"));
+      }
+      if(!collection){
+        if(state.type==="boolean"){
+          box.append(choice([["true","Yes"],["false","No"]],String(state.value),v=>{
+            state.value=v==="true";changed();
+          },label+" value"));
+        }else if(["string","number"].includes(state.type)){
+          const value=state.type==="number"?el("input"):el("textarea");
+          if(value.tagName==="TEXTAREA")value.rows=1;
+          else value.inputMode="decimal";
+          value.value=String(state.value);
+          value.setAttribute("aria-label",label+" value");
+          value.oninput=()=>{if(starGatewayAllowed()){state.value=value.value;changed();}};
+          box.append(value);
+        }
+        return;
+      }
+      const rows=el("div",undefined,"pb-properties");
+      box.append(rows);
+      state.items.forEach((entry,i)=>{
+        const description=label+" "+(list?"item ":"field ")+(i+1);
+        const row=el("div",undefined,"pb-property");
+        const bar=el("div",undefined,"pb-actions");
+        if(list)bar.append(el("b","Item "+(i+1)));
+        else{
+          const name=input(entry.key,v=>{entry.key=v;entry.newKey=true;changed();},mode==="labels"?"/orders":"Field name");
+          name.setAttribute("aria-label",description+" name");bar.append(name);
+        }
+        bar.append(btn("Remove",()=>{
+          state.items.splice(i,1);paint();changed();focus(box.lastElementChild);
+        },"Remove "+description));
+        row.append(bar);
+        if(mode==="weights"||mode==="labels"){
+          const value=input(entry.item.value,v=>{entry.item.value=v;changed();},mode==="labels"?"Label":"Points");
+          if(mode==="weights")value.inputMode="numeric";
+          value.setAttribute("aria-label",description+" value");row.append(value);
+        }else{
+          const group=entry.item.type==="array"||entry.item.type==="object";
+          if(group){
+            const fold=el("details",undefined,"pb-nested");
+            fold.append(el("summary",(entry.key&&!list?entry.key+" · ":"")+(entry.item.type==="array"?"List":"Group")));
+            let mounted=false;
+            fold.ontoggle=()=>{if(fold.open&&!mounted){mounted=true;editValue(fold,entry.item,description,changed,"",true);}};
+            row.append(fold);
+          }else editValue(row,entry.item,description,changed,"",true);
+        }
+        rows.append(row);
+      });
+      const add=list?"Add item":"Add field";
+      box.append(btn(add,()=>{
+        state.items.push({key:"",newKey:true,item:structured(mode==="weights"?0:"")});
+        paint();changed();
+        const next=box.querySelector(":scope > .pb-properties")?.lastElementChild;
+        focus(next?.querySelector("input,textarea,select"));
+      },add+" to "+label));
+    }
+    parent.append(box);paint();
+  }
+
+  function fields(container,holder,token,defs,read,commit,after){
+    const draft=starGatewayDraft(holder);
+    const box=el("div",undefined,"pb-grid");
+    const current=read();
+    for(const def of defs){
+      const {key,label,type}=def;
+      // The DOM index changes when a step moves. Its unfinished input belongs
+      // to the item itself, including while a different pipeline is selected.
+      const id=token+"-"+key,binding=token.replace(/-\d+(?=-|$)/g,"")+"-"+key;
+      const value=current[key],saved=draft.fields.get(binding);
+      const group=el("div",undefined,"pb-field");
+      const error=el("small",saved?.error||"","star-invalid");
+      error.setAttribute("role","status");error.id=id+"-error";
+      const help=el("small",def.help||"");
+      help.id=id+"-hint";
+      function set(next,raw,problem=""){
+        if(!starGatewayAllowed()||!group.isConnected)return;
+        if(problem)draft.fields.set(binding,{raw,error:label+" · "+problem});
+        else{
+          draft.fields.delete(binding);
+          commit(put(read(),key,next));
+        }
+        error.textContent=problem;
+        const node=group.querySelector('[data-field]');
+        if(node)node.setAttribute("aria-invalid",String(!!problem));
+        change();after?.(key,next);
+      }
+      if(["keyvalue","payload","group","weights","labels"].includes(type)){
+        const mode=type==="keyvalue"?"group":type;
+        const model=saved?.raw||structured(value===undefined&&mode!=="payload"?{}:value);
+        const wrapper=el("div",undefined,"pb-structured");
+        wrapper.setAttribute("role","group");wrapper.setAttribute("aria-label",label);wrapper.dataset.field=key;
+        wrapper.setAttribute("aria-describedby",help.id+" "+error.id);
+        wrapper.setAttribute("aria-invalid",String(!!saved?.error));
+        group.classList.add("pb-wide");
+        group.append(el("strong",label),help,wrapper,error);
+        editValue(wrapper,model,label,()=>{
+          try{set(readValue(model,mode),model);}
+          catch(e){set(undefined,model,e.message);}
+        },mode);
+      }else{
+        const long=["csv","lines","paragraph"].includes(type);
+        const field=type==="select"?el("select"):long?el("textarea"):el("input");
+        if(type==="select"){
+          const options=[["","Use default"],...def.options];
+          if(value!==undefined&&!options.some(([v])=>v===value))options.push([value,value]);
+          for(const [v,text] of options)field.append(new Option(text,v,false,v===(value??"")));
+        }else{
+          field.value=saved?.raw??(Array.isArray(value)?value.join("\n"):value??"");
+          if(def.placeholder)field.placeholder=def.placeholder;
+          if(long)field.rows=type==="paragraph"?3:2;
+          if(type==="number"||type==="decimal")field.inputMode=type==="number"?"numeric":"decimal";
+          if(def.max)field.maxLength=def.max;
+          if(def.list)field.setAttribute("list",def.list);
+          field.autocomplete="off";
+        }
+        field.id=id;field.dataset.field=key;
+        field.setAttribute("aria-invalid",String(!!saved?.error));
+        field.setAttribute("aria-describedby",help.id+" "+error.id);
+        const caption=el("label",label);caption.htmlFor=id;
+        if(type==="csv"||type==="lines")help.textContent=(def.help?def.help+" ":"")+"One entry per line.";
+        const enter=()=>{
+          const raw=field.value;
+          let v=raw,problem="";
+          if(!raw)v=undefined;
+          else if(type==="number"||type==="decimal"){
+            v=Number(raw);
+            const limits=def.range||starGatewayRanges[key];
+            if(!raw.trim()||!Number.isFinite(v)||(type==="number"&&!Number.isInteger(v)))problem="Enter "+(type==="number"?"a whole number.":"a number.");
+            else if(limits&&(v<limits[0]||v>limits[1]))problem="Enter a value from "+limits[0]+" to "+limits[1]+".";
+          }else if(type==="csv"||type==="lines"){
+            v=raw.split(/\r?\n/).filter(line=>line!=="");
+            if(def.limit&&v.length>def.limit)problem="Use up to "+def.limit+" entries.";
+            if(def.length&&v.some(item=>item.length>def.length))problem="Each entry can contain up to "+def.length+" characters.";
+          }
+          set(v,raw,problem);
+        };
+        field.addEventListener(type==="select"?"change":"input",enter);
+        group.append(caption,field,help,error);
+      }
+      box.append(group);
+    }
+    container.append(box);
+  }
+  function describe(stage,phase){
+    if(stage.enabled===false)return "Disabled";
+    const cfg=starGatewayConfig(stage);
+    if(!cfg)return "Settings unavailable";
+    const threshold=cfg.threshold||1;
+    const kinds={
+      block_request:()=> "At "+threshold+" points or more, return HTTP "+(cfg.status||403),
+      tarpit_request:()=> "At "+threshold+" points or more, wait "+(cfg.delay_seconds||5)+" seconds",
+      serve_deception:()=> "At "+threshold+" points or more, return HTTP "+(cfg.status||200),
+      branch_by_condition:()=> "Continue this group at "+(cfg.min_risk||0)+" points or more",
+      detect_pattern:()=> "Add "+(cfg.score||25)+" points on the first match",
+      rate_shape:()=> "After "+(cfg.risk_threshold||20)+" requests in "+(cfg.window_seconds||60)+" seconds, add "+(cfg.score||15)+" points",
+      log_event:()=>cfg.message||"Record this request in the pipeline log",
+      call_tool:()=>cfg.tool||cfg.name||"Choose a connected tool",
+      invoke_module:()=>_customDefenseModules.length+" custom rules in order",
+      tag_route:()=>Object.keys(cfg.map||{}).length+" route labels",
+      count_dimension:()=>Array.isArray(cfg.dimensions)&&cfg.dimensions.length?cfg.dimensions.join(", "):"Count the fields recorded above",
+      emit_dashboard_signal:()=>(cfg.name||"pipeline_signal")+" by "+(cfg.dimension||"path")
+    };
+    if(phase==="telemetry"&&["block_request","tarpit_request","serve_deception","log_event","geo_gate"].includes(stage.stage))
+      return "This step takes effect only under responses.";
+    return kinds[stage.stage]?.()||getStagePurposeText(stage,phase);
+  }
+  function example(){
+    const spot=by("pb-outcome"),number=by("pb-example-score"),stack=getActivePipelineStack();
+    if(!spot||!number||!stack)return;
+    const score=Number(number.value);
+    if(!number.value||!number.validity.valid||!Number.isInteger(score)){
+      spot.textContent="Enter a score from 0 to 1,000,000.";return;
+    }
+    const result=el("strong"),actions=[];
+    let wait=0,finish="",limited=false;
+    for(const [index,step] of _responsePipeline.entries()){
+      if(step.enabled===false)continue;
+      const cfg=starGatewayConfig(step);
+      if(!cfg||starGatewayDraftError(step)){spot.textContent="Finish the highlighted settings to see an example.";return;}
+      const name="Step "+(index+1);
+      if(step.stage==="branch_by_condition"&&score<(cfg.min_risk||0)){
+        actions.push(name+" stops this group below "+cfg.min_risk+" points.");break;
+      }
+      if(step.stage==="log_event")actions.push(name+" records an event.");
+      if(step.stage==="call_tool"&&(cfg.name||cfg.tool))actions.push(name+" requests a tool call.");
+      if(["detect_pattern","risk_score","geo_gate","rate_shape","invoke_module"].includes(step.stage))limited=true;
+      if(score<(cfg.threshold||1))continue;
+      if(step.stage==="tarpit_request")wait=Math.max(wait,cfg.delay_seconds||5);
+      if(step.stage==="block_request"||step.stage==="serve_deception"){
+        const deny=step.stage==="block_request";
+        finish=name+(deny?" blocks with HTTP ":" returns an alternate HTTP ")+(cfg.status||(deny?403:200))+".";
+        break;
+      }
+    }
+    result.textContent="GET /orders · "+score+" points · "+(finish||"No final response from these steps.");
+    if(wait&&!finish)actions.push("Delay of up to "+wait+" seconds.");
+    if(!finish)actions.push("The application’s HTTP status is unknown.");
+    if(limited)actions.push("Assumes no extra matches, country restrictions or score changes.");
+    const detail=actions.join(" ");
+    if(spot.firstElementChild?.textContent!==result.textContent||spot.lastElementChild?.textContent!==detail)
+      spot.replaceChildren(result,el("p",detail));
+  }
+  function stageList(id,steps,phase){
+    const root=by(id);
+    if(!root)return;
+    const lane=laneName(phase);
+    const redraw=(item)=>{
+      stageList(id,steps,phase);change();
+      const place=steps.indexOf(item);
+      focus(place<0?root.querySelector("select"):root.querySelector('[data-gateway-stage="'+phase+'-'+place+'"] > summary'));
+    };
+    const items=steps.map((stage,index)=>{
+      const prefix=phase+"-"+index,meta=getStageMeta(stage.stage);
+      const summary=el("summary");
+      const heading=el("span",undefined,"pb-step-name"),name=el("strong",title(stage)),detail=el("small");
+      heading.append(name,detail);
+      summary.append(el("span",String(index+1),"pb-number"),heading);
+      const warnings=el("div",undefined,"pb-hints");
+      warnings.setAttribute("role","status");
+      const update=()=>{
+        detail.textContent=describe(stage,phase);
+        name.textContent=title(stage);
+        const config=validateStageConfigShape(stage,phase);
+        const messages=[...(config.errors||[]),...(config.warnings||[]),...getPipelineStageWarnings(stage,phase,index,steps)];
+        warnings.replaceChildren(...messages.map(problem=>el("p",problem)));
+        summary.classList.toggle("pb-needs-review",!!config.errors.length);
+      };
+      const card=disclosure(stage,summary,body=>{
+        const controls=el("fieldset",undefined,"pb-step-body");
+        controls.disabled=!starGatewayAllowed();
+        const actions=reorderBar(steps,index,delta=>{move(steps,index,delta);redraw(stage);},"step",index+1);
+        const enabled=status(title(stage),stage.enabled!==false,v=>{stage.enabled=v;change();update();});
+        enabled.firstChild.dataset.gatewayFocus=prefix+"-enabled";
+        actions.prepend(enabled);
+        actions.append(btn("Remove step",()=>{
+          steps.splice(index,1);
+          if(steps.some(s=>Object.hasOwn(s,"order")))steps.forEach((s,i)=>s.order=i+1);
+          redraw(steps[index]||steps[index-1]);
+        },"Remove "+lane.toLowerCase()+" step "+(index+1)));
+        controls.append(actions,el("p",getStagePurposeText(stage,phase)),warnings);
+        const field=input(stage.name,value=>{stage.name=value;update();change();},meta?.title);
+        field.maxLength=120;
+        controls.append(caption("Step name",field));
+        const cfg=starGatewayConfig(stage);
+        const defs=starGatewayDefinitions(stage);
+        if(cfg){
+          const save=next=>setStageField(stage,next);
+          fields(controls,stage,"gateway-"+prefix,defs,()=>starGatewayConfig(stage),save,update);
+          const extra=Object.keys(cfg).filter(k=>!defs.some(d=>d.key===k));
+          if(extra.length){
+            const rest=()=>Object.fromEntries(Object.entries(starGatewayConfig(stage)).filter(([k])=>!defs.some(d=>d.key===k)));
+            controls.append(el("p","Additional saved fields are kept with this step. Remove unsupported fields before saving."));
+            fields(controls,stage,"extra-"+prefix,[{key:"settings",label:"Additional fields",type:"group"}],
+              ()=>({settings:rest()}),next=>{
+                const cfg=starGatewayConfig(stage);for(const key of Object.keys(rest()))delete cfg[key];
+                save({...cfg,...next.settings});
+              },update);
+          }
+        }else controls.append(el("p","These settings could not be read. Discard the import or replace this step."));
+        if(stage.stage==="invoke_module")controls.append(btn("Edit custom rules",()=>by("pipeline-tab-modules").click()));
+        if(stage.stage==="call_tool")controls.append(btn("Manage connected tools",()=>by("pipeline-tab-tools").click()));
+        body.append(controls);
+      });
+      card.dataset.gatewayStage=prefix;
+      card.classList.add("star-gateway-stage");
+      update();
+      return card;
+    });
+    const add=el("div",undefined,"pb-add");
+    const onlyResponse=["geo_gate","log_event","block_request","tarpit_request","serve_deception"];
+    const options=SECURITY_STAGE_LIBRARY.filter(s=>phase==="response"||!onlyResponse.includes(s.id));
+    const select=choice(options.map(s=>[s.id,s.title]),phase==="telemetry"?"observe_request":"log_event",()=>{},"Choose "+lane.toLowerCase()+" step");
+    select.id="gateway-"+phase+"-add";select.dataset.pipelineLocal="";select.disabled=!starGatewayAllowed();
+    const create=btn("Add step",()=>{
+      if(steps.length>=64)return issue("Each group supports up to 64 steps.");
+      const stage=createPipelineStage(select.value);
+      if(steps.some(s=>Object.hasOwn(s,"order")))stage.order=steps.length+1;
+      steps.push(stage);opened.add(stage);redraw(stage);
+    },"Add "+lane.toLowerCase()+" step");
+    create.disabled=!starGatewayAllowed();
+    add.append(select,create);
+    root.classList.add("pb-items");
+    root.replaceChildren(...items,add);
+  }
+  // The runtime reads object-valued contracts first. Older exports use
+  // serialized fields. Keep the original representation unless that field changes.
+  function contract(item,key){
+    if(validObject(item[key]))return item[key];
+    const raw=item[key+"_json"];
+    if(!raw)return {};
+    try{
+      const value=JSON.parse(raw);return validObject(value)?value:null;
+    }catch{return null;}
+  }
+  function saveContract(item,key,value){
+    if(Object.hasOwn(item,key)||!Object.hasOwn(item,key+"_json"))item[key]=value;
+    if(Object.hasOwn(item,key+"_json"))item[key+"_json"]=JSON.stringify(value);
+  }
+  function moreFields(parent,item,token,name,defs,read,save){
+    const extra=el("details",undefined,"pb-nested");
+    extra.append(el("summary",name));
+    const names=defs.map(d=>d.key);
+    const extras=()=>Object.fromEntries(Object.entries(read()).filter(([key])=>!names.includes(key)));
+    fields(extra,item,token,[{key:"values",type:"group",label:name}],()=>({values:extras()}),next=>{
+      const kept=Object.entries(read()).filter(([key])=>names.includes(key));
+      save({...Object.fromEntries(kept),...next.values});
+    });
+    parent.append(extra);
+  }
+  function customFields(body,item,index,tool,update){
+    const token=tool?"pb-tool-":"pb-rule-",key=tool?"input_contract":"schema",other=tool?"output_contract":"ui_contract";
+    const direct=[
+      {key:"name",label:tool?"Tool name":"Rule name",type:"text"},
+      tool?{key:"kind",label:"Tool type",type:"text",placeholder:"analysis"}:{key:"category",label:"Category",type:"text"},
+      tool?{key:"purpose",label:"Purpose",type:"text"}:
+        {key:"trigger",label:"What text triggers this rule?",type:"text",help:"Looks in the path, browser name, method and body preview. Leave blank to use the conditions below."},
+      {key:"notes",label:"Notes",type:"paragraph"}
+    ];
+    fields(body,item,token+index,direct,()=>item,values=>{
+      for(const def of direct)if(Object.hasOwn(values,def.key))item[def.key]=values[def.key];else delete item[def.key];
+      update();
+    });
+    const read=()=>contract(item,key),save=value=>saveContract(item,key,value);
+    if(!read()||!contract(item,other)){
+      body.append(el("p","Some saved fields could not be read. Keep the original file and correct the source before saving."));
+      return;
+    }
+    const actions=[["annotate","Add fields"],["score","Add points"],["block","Block the request"],
+      ["tarpit","Delay the request"],["deceive","Return an alternate response"]];
+    const defs=tool?[
+      {key:"endpoint",label:"Service address",type:"text",placeholder:"https://service.example/events",help:"Use a public HTTPS endpoint. Leave blank to record the call without sending it."},
+      {key:"method",label:"Method",type:"select",options:[["POST","POST"],["GET","GET"]],help:"Defaults to POST."},
+      {key:"timeout_seconds",label:"Timeout in seconds",type:"decimal",range:[0.5,10],placeholder:"2"},
+      {key:"headers",label:"Request headers",type:"group"}
+    ]:[
+      {key:"methods",label:"Which request methods?",type:"lines",placeholder:"GET"},
+      {key:"path_contains",label:"Path contains any of",type:"lines",placeholder:"/orders"},
+      {key:"headers",label:"Header names and values to match",type:"group"},
+      {key:"action",label:"When the conditions match",type:"select",options:actions,help:"Defaults to adding fields. Blocking, delaying and alternate responses require the response group."}
+    ];
+    const effects=[
+      {key:"set",label:"Fields to add",type:"group",use:["annotate"]},
+      {key:"score",label:"Points to add",type:"number",placeholder:"10",use:["score"]},
+      {key:"status",label:"HTTP status",type:"number",use:["block","deceive"]},
+      {key:"content_type",label:"Content type",type:"text",use:["block","deceive"]},
+      {key:"body",label:"Response body",type:"paragraph",placeholder:"Forbidden",use:["block"]},
+      {key:"payload",label:"Response content",type:"payload",use:["deceive"]},
+      {key:"delay_seconds",label:"Delay in seconds",type:"number",placeholder:"5",use:["tarpit"]}
+    ];
+    body.append(el("h4",tool?"What should the gateway send?":"Which requests should match?"),
+      el("p",tool?"A call can include the request path, method, source, browser and recorded fields. No call is made from this editor.":
+        "All supplied conditions must match. With no conditions, every request reaching this rule matches."));
+    const group=el("div");
+    function responses(){
+      if(tool)return;
+      const action=String(read().action||"annotate").toLowerCase();
+      group.replaceChildren();
+      fields(group,item,token+index+"-action",effects.filter(d=>d.use.includes(action)),read,save);
+    }
+    fields(body,item,token+index+"-settings",defs,read,save,changed=>{
+      if(changed==="action")responses();
+      update();
+    });
+    body.append(group);responses();
+    moreFields(body,item,token+index+"-extra",tool?"Additional input fields":"Additional rule fields",tool?defs:defs.concat(effects),read,save);
+    const others=el("details",undefined,"pb-nested"),label=tool?"Output description":"Display settings";
+    others.append(el("summary",label));
+    fields(others,item,token+index+"-other",[{key:other,type:"group",label}],
+      ()=>({[other]:contract(item,other)}),next=>saveContract(item,other,next[other]));
+    body.append(others);
+    if(tool&&item.api_key_configured)body.append(el("p","A saved credential is configured. This editor keeps it unchanged."));
+  }
+  function related(tool){
+    const root=by(tool?"sec-learning-tools":"sec-custom-modules");
+    if(!root)return;
+    const items=tool?_learningEngine.custom_tools||[]:_customDefenseModules;
+    const noun=tool?"tool":"rule";
+    const draw=(index)=>{
+      related(tool);change();
+      if(!tool)stageList("sec-response-pipeline",_responsePipeline,"response");
+      focus(root.querySelectorAll(":scope > details > summary")[index]||root.parentElement.querySelector("button"));
+    };
+    const entries=items.map((item,index)=>{
+      const summary=el("summary"),name=el("strong");
+      summary.append(el("span",String(index+1),"pb-number"),name);
+      const update=()=>{
+        name.textContent=item.name||("New "+noun);
+        if(tool)toolOptions();
+      };
+      update();
+      return disclosure(item,summary,detail=>{
+        const body=el("fieldset",undefined,"pb-step-body");
+        body.disabled=!starGatewayAllowed();
+        const bar=reorderBar(items,index,delta=>{move(items,index,delta);draw(index+delta);},noun,index+1);
+        bar.append(btn("Remove "+noun,()=>{items.splice(index,1);draw(Math.min(index,items.length-1));}));
+        body.append(bar);
+        customFields(body,item,index,tool,update);detail.append(body);
+      });
+    });
+    root.replaceChildren(...entries);
+    if(tool)toolOptions();
+    if(!entries.length)root.append(el("p",tool?"No connected tools. Add a tool to define a destination.":"No custom rules in this pipeline."));
+  }
+  function toolOptions(){
+    const names=by("pb-tool-list");
+    if(names)names.replaceChildren(...(_learningEngine.custom_tools||[]).filter(t=>t.name).map(t=>new Option(t.name,t.name)));
+  }
+  function addRelated(tool){
+    if(!starGatewayAllowed()||!getActivePipelineStack())return;
+    const item=tool?{id:"tool-"+crypto.randomUUID(),name:"",kind:"analysis",input_contract:{},output_contract:{}}:
+      {id:"module-"+crypto.randomUUID(),name:"",category:"custom",trigger:"",schema:{},ui_contract:{}};
+    const items=tool?_learningEngine.custom_tools:_customDefenseModules;
+    if(!tool&&items.length>=32)return issue("Each pipeline supports up to 32 rules.");
+    items.push(item);opened.add(item);related(tool);change();
+    focus(by((tool?"pb-tool-":"pb-rule-")+(items.length-1)+"-name"));
+  }
+  return {stageList,manager,removePipeline,example,change,related,addRelated,contract};
+})();
 window.ivGatewayStageEditor=Object.freeze({
   draftError:starGatewayDraftError,knownConfigError:starGatewayKnownConfigError,
-  reviewFeedback:starGatewayReviewFeedback,transferDrafts:starGatewayTransferDrafts,
-  renderList:starGatewayList,preset:starGatewayPreset
+  reviewFeedback:starGatewayReviewFeedback,renderList:pipelineBuilder.stageList,
+  manager:pipelineBuilder.manager,removePipeline:pipelineBuilder.removePipeline,
+  preset:starGatewayPreset,example:pipelineBuilder.example,contract:pipelineBuilder.contract,definitions:starGatewayDefinitions
 });
         function renderPipelineList(e, t, n) {
-          if (window.ivGatewayStageEditor?.renderList) return window.ivGatewayStageEditor.renderList(e,t,n);
-          const o = document.getElementById(e);
-          o &&
-            (t.length
-              ? (o.innerHTML = t
-                  .map(
-                    (e, o) =>
-                      `\n                ${(() => {
-                        const r = validateStageConfigShape(e, n),
-                          s = getPipelineStageWarnings(e, n, o, t),
-                          a = [...(r.warnings || []), ...s],
-                          i =
-                            (r.errors || []).length > 0
-                              ? "rgba(239,68,68,0.35)"
-                              : "var(--table-border)",
-                          l = getStageConfigHint(e.stage || e.id || "");
-                        return `<div class="rounded-xl border p-4 space-y-3" style="border-color: ${i}; background: var(--nav-hover)">\n                    <div class="flex items-start justify-between gap-3">\n                        <div>\n                            <div class="text-[10px] uppercase tracking-widest font-bold text-blue-400">${"telemetry" === n ? "Capture" : "Action"} · Step ${o + 1}</div>\n                            <div class="text-sm mt-1" style="color: var(--text-main)">${escapeHtml(e.name || e.stage || '')}</div>\n                            <div class="text-xs mt-2" style="color: var(--text-muted)">${getStagePurposeText(e, n)}</div>\n                        </div>\n                        <div class="flex items-center gap-2">\n                            <label class="toggle-switch toggle-switch-sm"><input type="checkbox" ${e.enabled ? "checked" : ""} onchange="${"telemetry" === n ? "_telemetryPipeline" : "_responsePipeline"}[${o}].enabled=this.checked"><span class="toggle-track"></span></label>\n                            <button onclick="movePipelineStage('${n}', ${o}, -1)" class="btn-secondary px-2 py-1 rounded text-[9px] font-bold">Earlier</button>\n                            <button onclick="movePipelineStage('${n}', ${o}, 1)" class="btn-secondary px-2 py-1 rounded text-[9px] font-bold">Later</button>\n                            <button onclick="removePipelineStage('${n}', ${o})" class="btn-danger px-2 py-1 rounded text-[9px] font-bold">Remove</button>\n                        </div>\n                    </div>\n                    <div class="rounded-lg px-3 py-3 border" style="border-color: var(--table-border); background: var(--input-bg)">\n                        <div class="text-[10px] uppercase tracking-widest font-bold mb-1" style="color: var(--text-subtle)">What this is good for</div>\n                        <div class="text-xs" style="color: var(--text-muted)">${getStageExampleText(e) || "Use this when you want more control over how requests are captured or handled."}</div>\n                    </div>\n                    ${(r.errors || []).length ? `<div class="rounded-lg px-3 py-3 border" style="border-color: rgba(239,68,68,0.35); background: rgba(239,68,68,0.08)">\n                        <div class="text-[10px] uppercase tracking-widest font-bold mb-1 text-red-300">Needs Fixing</div>\n                        <div class="space-y-1">${r.errors.map((e) => `<div class="text-xs text-red-200">${escapeHtml(e)}</div>`).join("")}</div>\n                    </div>` : ""}\n                    ${a.length ? `<div class="rounded-lg px-3 py-3 border" style="border-color: rgba(245,158,11,0.25); background: rgba(245,158,11,0.08)">\n                        <div class="text-[10px] uppercase tracking-widest font-bold mb-1 text-amber-300">Heads Up</div>\n                        <div class="space-y-1">${a.map((e) => `<div class="text-xs text-amber-100">${escapeHtml(e)}</div>`).join("")}</div>\n                    </div>` : ""}\n                    ${renderStageFields(n, o, e)}\n                    <details class="rounded-lg border" style="border-color: var(--table-border); background: var(--input-bg)">\n                        <summary class="cursor-pointer px-3 py-2.5 text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Advanced: edit as raw JSON</summary>\n                        <div class="px-3 pb-3 pt-1 space-y-2">\n                            <div class="text-xs" style="color: var(--text-muted)">Optional. The Settings above already write this for you — only touch this if you want to hand-edit.</div>\n                            <div class="text-xs" style="color: var(--text-subtle)">Starter shape for this step:</div>\n                            <pre class="rounded-lg px-3 py-2 text-[11px] overflow-x-auto" style="background: rgba(255,255,255,0.03); color: var(--text-subtle)">${l.replace(/</g, "&lt;")}</pre>\n                            <textarea class="ink-input w-full rounded-lg px-3 py-3 text-xs font-mono-cli" rows="4" onchange="${"telemetry" === n ? "_telemetryPipeline" : "_responsePipeline"}[${o}].config_json=this.value">${escapeHtml(e.config_json || "{}")}</textarea>\n                        </div>\n                    </details>\n                    <div class="text-[10px]" style="color: var(--text-subtle)">${e.enabled ? "Enabled" : "Disabled"} · ${"telemetry" === n ? "Captures request data before actions run" : "Runs after capture to log, score, delay, block, or hand off"}</div>\n                </div>`;
-                      })()}\n            `,
-                  )
-                  .join(""))
-              : (o.innerHTML =
-                  '<div class="rounded-xl border border-dashed px-4 py-6 text-xs text-center" style="border-color: var(--table-border); color: var(--text-subtle)">Nothing configured yet. Start with a quick action on the left, or add one advanced stage if you already know exactly what you want.</div>'));
+          if(window.ivGatewayStageEditor?.renderList)return window.ivGatewayStageEditor.renderList(e,t,n);
+          const list=document.getElementById(e);
+          if(list)list.innerHTML=t.map(stage=>renderStageFields(n,0,stage)).join("");
         }
-        function renderCustomDefenseModules() {
-          const e = document.getElementById("sec-custom-modules");
-          e &&
-            (_customDefenseModules.length
-              ? (e.innerHTML = _customDefenseModules
-                  .map(
-                    (e, t) =>
-                      `\n                <div class="rounded-xl border p-4 space-y-3" style="border-color: var(--table-border); background: var(--nav-hover)">\n                    <div class="flex items-center justify-between gap-3">\n                        <div class="text-sm" style="color: var(--text-main)">Module ${t + 1}</div>\n                        <button onclick="removeCustomDefenseModule(${t})" class="btn-danger px-2 py-1 rounded text-[9px] font-bold">Remove</button>\n                    </div>\n                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">\n                        <input class="ink-input rounded-lg px-3 py-2.5 text-sm" placeholder="Module name" value="${(e.name || "").replace(/"/g, "&quot;")}" onchange="_customDefenseModules[${t}].name=this.value">\n                        <input class="ink-input rounded-lg px-3 py-2.5 text-sm" placeholder="Category / trigger family" value="${(e.category || "").replace(/"/g, "&quot;")}" onchange="_customDefenseModules[${t}].category=this.value">\n                    </div>\n                    <input class="ink-input w-full rounded-lg px-3 py-2.5 text-sm font-mono-cli" placeholder="Trigger expression / intent" value="${(e.trigger || "").replace(/"/g, "&quot;")}" onchange="_customDefenseModules[${t}].trigger=this.value">\n                    <textarea class="ink-input w-full rounded-lg px-3 py-3 text-xs font-mono-cli" rows="4" placeholder="Schema JSON" onchange="_customDefenseModules[${t}].schema_json=this.value">${escapeHtml(e.schema_json || "{}")}</textarea>\n                    <textarea class="ink-input w-full rounded-lg px-3 py-3 text-xs font-mono-cli" rows="4" placeholder="Dashboard/UI contract JSON" onchange="_customDefenseModules[${t}].ui_contract_json=this.value">${escapeHtml(e.ui_contract_json || "{}")}</textarea>\n                    <textarea class="ink-input w-full rounded-lg px-3 py-3 text-xs" rows="3" placeholder="Notes / runtime behavior" onchange="_customDefenseModules[${t}].notes=this.value">${escapeHtml(e.notes || "")}</textarea>\n                </div>\n            `,
-                  )
-                  .join(""))
-              : (e.innerHTML =
-                  '<div class="rounded-xl border border-dashed px-4 py-6 text-xs text-center" style="border-color: var(--table-border); color: var(--text-subtle)">No custom modules yet. Add one to define your own middleware behavior, schema, and dashboard contract.</div>'));
-        }
-        function renderLearningTools() {
-          const e = document.getElementById("sec-learning-tools");
-          if (!e) return;
-          const t = Array.isArray(_learningEngine.custom_tools)
-            ? _learningEngine.custom_tools
-            : [];
-          t.length
-            ? (e.innerHTML = t
-                .map(
-                  (e, t) =>
-                    `\n                <div class="rounded-xl border p-4 space-y-3" style="border-color: var(--table-border); background: var(--nav-hover)">\n                    <div class="flex items-center justify-between gap-3">\n                        <div class="text-sm" style="color: var(--text-main)">Tool ${t + 1}</div>\n                        <button onclick="removeLearningTool(${t})" class="btn-danger px-2 py-1 rounded text-[9px] font-bold">Remove</button>\n                    </div>\n                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">\n                        <input class="ink-input rounded-lg px-3 py-2.5 text-sm" placeholder="Tool name" value="${(e.name || "").replace(/"/g, "&quot;")}" onchange="_learningEngine.custom_tools[${t}].name=this.value">\n                        <input class="ink-input rounded-lg px-3 py-2.5 text-sm" placeholder="Tool kind" value="${(e.kind || "").replace(/"/g, "&quot;")}" onchange="_learningEngine.custom_tools[${t}].kind=this.value">\n                    </div>\n                    <input class="ink-input w-full rounded-lg px-3 py-2.5 text-sm" placeholder="Purpose / what this tool does" value="${(e.purpose || "").replace(/"/g, "&quot;")}" onchange="_learningEngine.custom_tools[${t}].purpose=this.value">\n                    <textarea class="ink-input w-full rounded-lg px-3 py-3 text-xs font-mono-cli" rows="4" placeholder='Input contract JSON, e.g. {"endpoint":"https://ops.internal/tool","method":"POST"}' onchange="_learningEngine.custom_tools[${t}].input_contract_json=this.value">${escapeHtml(e.input_contract_json || "{}")}</textarea>\n                                    <div class="text-[10px]" style="color: var(--text-subtle)">${e.api_key_configured ? "Encrypted API key saved. Leave the field blank to keep it." : "No encrypted API key saved for this tool yet."}</div>\n                    <textarea class="ink-input w-full rounded-lg px-3 py-3 text-xs font-mono-cli" rows="4" placeholder="Output contract JSON" onchange="_learningEngine.custom_tools[${t}].output_contract_json=this.value">${escapeHtml(e.output_contract_json || "{}")}</textarea>\n                    <textarea class="ink-input w-full rounded-lg px-3 py-3 text-xs" rows="3" placeholder="Notes / safety / usage constraints" onchange="_learningEngine.custom_tools[${t}].notes=this.value">${escapeHtml(e.notes || "")}</textarea>\n                </div>\n            `,
-                )
-                .join(""))
-            : (e.innerHTML =
-                '<div class="rounded-xl border border-dashed px-4 py-6 text-xs text-center" style="border-color: var(--table-border); color: var(--text-subtle)">No custom analysis tools registered yet. Connect a tool to send it selected observations for analysis.</div>');
-        }
+        function renderCustomDefenseModules() { pipelineBuilder.related(false); }
+        function renderLearningTools() { pipelineBuilder.related(true); }
+        function addCustomDefenseModule() { pipelineBuilder.addRelated(false); }
+        function addLearningTool() { pipelineBuilder.addRelated(true); }

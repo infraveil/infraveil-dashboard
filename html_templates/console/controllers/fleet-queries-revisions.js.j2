@@ -169,7 +169,7 @@
           if (scope.kind === "agent" && ["deployments","launcher","catalog","process-supervisor","capacity-audit"].includes(view)) {
             params.set("resolve_agent_host","1");
           }
-          if (["deployments","process-supervisor","catalog"].includes(view)) {
+          if (["deployments","process-supervisor","catalog","gateway-routes"].includes(view)) {
             params.set("include_host_names","1");
           }
           return `${API.fleetResources}?${params.toString()}`;
@@ -536,7 +536,10 @@ if (document.body?.classList?.contains("iv-signed")) {
           if (state.loading) {
             if (getCurrentViewId() === view && ["cache-queue", "process-supervisor", "gateway-routes"].includes(view) && !fleetSurfacePayload(view)) renderRuntimeSurfacePending(view);
             options.force && (state.refreshQueued = true);
-            return state.promise || true;
+            // The owning request renders and reports the failure exactly once.
+            // A concurrent caller must receive the same unsuccessful result,
+            // not the raw transport rejection from the in-flight task.
+            return state.promise ? state.promise.catch(() => false) : true;
           }
           state.loading = true;
           // An in-flight retry has not replaced the failed snapshot yet.
@@ -938,6 +941,9 @@ if (document.body?.classList?.contains("iv-signed")) {
             }
             const n = await freshFetch(e, options.signal ? {signal:options.signal} : {});
             options.onResponse?.(n);
+            // Replaying the local pause must not discard an in-flight billing
+            // read. A real server denial still invalidates the older response.
+            if (dashboardAccess.locallyPausedReads?.has(n)) return null;
             if ([401, 403, 402, 423].includes(n.status)) {
               if (!t) console.warn(`Access denied to ${e}`);
               if (await dashboardLocalReadDenial(n, String(e).split("?")[0])) return null;

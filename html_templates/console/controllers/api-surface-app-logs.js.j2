@@ -185,16 +185,17 @@ const starLogSummaries = (() => {
     detail.textContent = notes.filter(Boolean).join(" · ");
     if (partial(data)) detail.dataset.partial = "";
     fragment.append(detail);
-    const filters=host.id==='app-log-summary-bar'&&amount?.closest('.ns-log-filters');
+    const prefix=host.id.replace(/-summary-bar$/,"");
+    const filters=host.closest(".ns-log-tools")?.querySelector(".ns-log-filters");
     if(filters){
-      filters.id='app-filters';
+      if (!filters.id) filters.id=prefix==="app-log"?"app-filters":prefix+"-filters";
       const jump=document.createElement('button');
       jump.type='button';jump.className='ns-filter-link';
       jump.setAttribute('aria-controls',filters.id);
       jump.textContent='Filters';
       jump.addEventListener('click',()=>{
         filters.scrollIntoView({block:'nearest',behavior:'instant'});
-        id('app-log-search')?.focus({preventScroll:true});
+        id(prefix+'-search')?.focus({preventScroll:true});
       });
       fragment.append(jump);
     }
@@ -209,7 +210,7 @@ const starLogSummaries = (() => {
       token.textContent=selected.request_id
       heading.append(badge,token)
       const captured=document.createElement('p'),body=document.createElement('pre')
-      captured.textContent=selected.service+' · '+logTime(selected.timestamp)
+      captured.innerHTML=escapeHtml(selected.service)+' · '+logTime(selected.timestamp)
       try{body.textContent=JSON.stringify(JSON.parse(selected.message),null,2)}
       catch{body.textContent=selected.message}
       detail.open=host.querySelector('.ns-selected-output code')?.textContent===selected.request_id&&
@@ -245,9 +246,8 @@ const starLogSummaries = (() => {
         "No workload selected" : "Match totals unavailable"),data);
       return;
     }
-    // The aggregate counts legacy stderr *levels*, not every stderr stream.
-    const legacy = data.facets?.levels?.find(item=>item.key==="stderr")?.count;
-    if (count(legacy) && legacy) metadata.push("Errors include "+fmt(legacy)+" tagged stderr");
+    const unclassified = data.facets?.levels?.find(item=>item.key==="stderr")?.count;
+    if (count(unclassified) && unclassified) metadata.push(fmt(unclassified)+" stderr without a severity");
     const range = !rows.length ? "0" : rows.length===1 ? fmt(offset+1) : fmt(offset+1)+"–"+fmt(offset+rows.length);
     paint(host,[["Matches",totals.matching],["Errors",totals.errors,"error"],["Warnings",totals.warnings,"warn"],
       ["Services",totals.services],...(combined&&totals.groups===rows.length?[]:[["Showing",range]])],metadata,data);
@@ -261,16 +261,17 @@ const starLogSummaries = (() => {
       "No application output matches this view.";
     feed.replaceChildren(note);
   }
-  const groupNote=rows=>fmt(rows.length)+(rows.length===1?" group":" groups")+" · Latest examples";
+  const groupNote=(rows,unit)=>fmt(represented(rows))+" "+unit+" in "+fmt(rows.length)+
+    (rows.length===1?" group · Latest example":" groups · Latest examples");
   function runtime(host, matches, visible) {
     const data = reads.get(_consoleLogs);
     if (!data) { host?.replaceChildren(); return; }
     const notes = [sources(data),"Up to 150 recent lines per workload"];
-    if(visible.length<represented(visible))notes.push(groupNote(visible));
+    if(visible.length<represented(visible))notes.push(groupNote(visible,"lines"));
     paint(host,[["Loaded",_consoleLogs.length],["Matches",matches.length],
       ["Errors",matches.filter(row=>row.isError).length,"error"],
       ["Warnings",matches.filter(row=>row.isWarn).length,"warn"],
-      ["Security",matches.filter(row=>row.isSecurity).length],["Shown",represented(visible)]],notes,data);
+      ["Security",matches.filter(row=>row.isSecurity).length],["Shown",visible.length]],notes,data);
   }
 
   const statusFilter = document.createElement("select"), method = id("internal-network-method-filter");
@@ -319,19 +320,21 @@ const starLogSummaries = (() => {
     const sample = rates.size===1 ? "Some calls sampled 1 in "+fmt([...rates][0]) :
       rates.size>1 ? "Mixed sampling rates" : "Bounded capture";
     const notes = [window.getFleetScopeLabel?.() || "Workspace",sample];
-    if(visible.length<represented(visible))notes.push(groupNote(visible));
+    if(visible.length<represented(visible))notes.push(groupNote(visible,"calls"));
     if (unknownRate) notes.push("Some sample rates unknown");
     if (!count(available) || available<loaded) notes.push("Retained total unavailable");
     paint(host,[["Loaded",count(available) && available>=loaded ? fmt(loaded)+" of "+fmt(available) : loaded],
       ["Matches",matches.length],["4xx",client,"warn"],["5xx",server,"error"],["No status",missing,"warn"],
-      ["Routes",paths.size],["Shown",represented(visible)]],notes,data);
+      ["Routes",paths.size],["Shown",visible.length]],notes,data);
   }
   return {remember,application,emptyApplication,console:runtime,control,accept,describe,grouped,badge,fold,label};
 })();
         function getConsoleSeverityMeta(e) {
           const t = String(e.level || "").toUpperCase(),
             n = String(e.content || ""),
-            dependencyFailure = /\b(?:needs Node\.js|Node\.js (?:is )?(?:missing|not installed)|required service failed to start)\b/i;
+            // Some older supervisors wrapped missing executables in INFO.
+            // Match the diagnostic itself, not an arbitrary mention in prose.
+            dependencyFailure = /^(?:\[INFO\]\s*)?(?:(?:skipping )?service (?:\[[^\]\n]+\]|\S+?)[: ]+\s*)?(?:needs Node\.js|Node\.js (?:is )?(?:missing|not installed)|required service failed to start)\b/i;
           if (n.startsWith("[PROCESS_EVENT]")) {
             try {
               const e = JSON.parse(n.replace(/^\[PROCESS_EVENT\]\s*/, "")),
@@ -339,7 +342,7 @@ const starLogSummaries = (() => {
               if(missing) return {rawLevel:"UNKNOWN",isError:false,isWarn:false,isSecurity:false,isDebug:false,category:"process",malformed:true};
               const t = String(e.level || e.severity || "").toLowerCase(),
                 o = String(e.phase || ""),
-                failure = /^(?:error|fatal|critical)$/.test(t) || (!starLogSummaries && dependencyFailure.test(e.message || "")) ||
+                failure = /^(?:error|fatal|critical)$/.test(t) || dependencyFailure.test(e.message || "") ||
                   /crash|port-busy|health-restart/i.test(o) || (o==="exit" && e.process_exit_code!=null && Number(e.process_exit_code)!==0),
                 warning = !failure && (/^warn(?:ing)?$/.test(t) || /restart|port-reclaim|health/i.test(o));
               return {
@@ -356,8 +359,8 @@ const starLogSummaries = (() => {
             }
           }
           if (/^(?:TRACEBACK|AGENT_ERROR)$/.test(t) || /^\[(?:ERROR|TRACEBACK|AGENT_ERROR)\]/i.test(n) ||
-              (!starLogSummaries && (/^\[RUNTIME_RECOVERY\].*(?:failed|unhealthy|stopped)/i.test(n) ||
-              dependencyFailure.test(n)))) {
+              dependencyFailure.test(n) ||
+              (!starLogSummaries && /^\[RUNTIME_RECOVERY\].*(?:failed|unhealthy|stopped)/i.test(n))) {
             return {rawLevel:"ERROR",isError:true,isWarn:false,isSecurity:false,isDebug:false,category:"error"};
           }
           if (t) {
@@ -523,8 +526,9 @@ const starLogSummaries = (() => {
           for (const id of ["pipeline-log-stats","pipeline-received-counts","pipeline-received-summary","pipeline-coverage-detail",
                             "network-retained-range","pipeline-retained-range"])
             document.getElementById(id)?.replaceChildren();
-          const service = document.getElementById("app-log-service-filter");
-          if (service) service.value = "all";
+          // These service names and counts came from the previous workload.
+          // Do not offer them while the replacement read is pending or unavailable.
+          document.getElementById("app-log-service-filter")?.replaceChildren(new Option("All Services","all",true,true));
           if (appLogsRefreshPromise) appLogsRefreshQueued = true;
         });
         function queryAppLogs(debounce = false) {
@@ -710,7 +714,7 @@ const starLogSummaries = (() => {
                       ? "text-emerald-400"
                       : "text-sky-400",
                 time = logTime(entry.timestamp);
-              return `<div id="${id}" class="operator-log-row" data-app-agent="${escapeHtml(entry.agent_id||"")}" data-app-stream="${escapeHtml(entry.stream||"")}"${starLogSummaries && (entry.isError||entry.level==="stderr")?' data-output-level="error"':""} style="border-color: var(--table-border)">
+              return `<div id="${id}" class="operator-log-row" data-app-agent="${escapeHtml(entry.agent_id||"")}" data-app-stream="${escapeHtml(entry.stream||"")}"${starLogSummaries && entry.isError?' data-output-level="error"':""} style="border-color: var(--table-border)">
                 <div class="grid grid-cols-[9rem_8rem_10rem_5rem_minmax(0,1fr)_2rem] gap-3 px-6 py-3 items-center text-xs min-w-[860px] cursor-pointer" role="button" tabindex="0" aria-expanded="${expanded}" aria-controls="app-log-detail-${id}" onclick="toggleAppLogDetails('${id}')">
                   <span class="font-mono-cli" style="color: var(--text-subtle)">${time}</span>
                   <span class="truncate" title="${escapeHtml(entry.displayName)}" style="color: var(--text-muted)">${escapeHtml(entry.displayName)}</span>
@@ -721,7 +725,7 @@ const starLogSummaries = (() => {
                 </div>
                 <div id="app-log-detail-${id}" class="${expanded ? "" : "hidden"} px-6 py-4 border-t" style="border-color: var(--table-border); background: var(--nav-hover)">${starLogSummaries && entry.occurrences>1 ? `<p class="ns-group-period">${entry.occurrences.toLocaleString()} occurrences · ${escapeHtml(logTime(entry.first_at))} – ${escapeHtml(logTime(entry.timestamp))} · Latest example</p>` : ""}
                   <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    <div><div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Source</div><pre class="operator-code-block">${escapeHtml(JSON.stringify({ workload: entry.displayName, agent_id: entry.agent_id, service: entry.service, runtime: entry.runtime || null }, null, 2))}</pre></div>
+                    <div><div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Source</div><pre class="operator-code-block">${escapeHtml(JSON.stringify({ timestamp: entry.timestamp, workload: entry.displayName, agent_id: entry.agent_id, service: entry.service, runtime: entry.runtime || null }, null, 2))}</pre></div>
                     <div><div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Process</div><pre class="operator-code-block">${escapeHtml(JSON.stringify({ stream: entry.stream, level: entry.level, phase: entry.phase, exit_code: entry.process_exit_code ?? null }, null, 2))}</pre></div>
                     <div><div class="text-[10px] uppercase tracking-widest font-bold mb-2" style="color: var(--text-subtle)">Raw Output <button type="button" class="btn-secondary px-3 py-2" onclick="runtimeCopy(this.parentElement.nextElementSibling.textContent,'Output')">Copy output</button></div><pre class="operator-code-block">${escapeHtml(entry.message || "")}</pre></div>
                   </div>

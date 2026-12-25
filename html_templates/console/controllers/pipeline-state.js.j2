@@ -28,232 +28,77 @@
             telemetry_pipeline: [],
             response_pipeline: [],
             custom_defense_modules: [],
-            learning_engine: {
-              enabled: !1,
-              mode: "recommend",
-              sources: [
-                "network_trace",
-                "security_events",
-                "honeypot_captures",
-              ],
-              allowed_tools: [
-                "suggest_pipeline_stage",
-                "suggest_honeypot_route",
-                "suggest_pattern",
-                "suggest_module",
-                "suggest_geo_rule",
-              ],
-              objectives: [
-                "identify_top_routes",
-                "detect_attack_patterns",
-                "recommend_custom_modules",
-              ],
-              auto_apply_safe_suggestions: !1,
-              notes: "",
-              custom_tools: [],
-            },
           },
-          ANALYSIS_TOOL_OPTIONS = [
-            "suggest_pipeline_stage",
-            "suggest_honeypot_route",
-            "suggest_pattern",
-            "suggest_module",
-            "suggest_geo_rule",
-          ],
-          ANALYSIS_SOURCE_OPTIONS = [
-            "network_trace",
-            "security_events",
-            "honeypot_captures",
-          ],
-          ANALYSIS_OBJECTIVE_OPTIONS = [
-            "identify_top_routes",
-            "detect_attack_patterns",
-            "recommend_custom_modules",
-          ],
           SECURITY_STAGE_LIBRARY = [
-            {
-              id: "observe_request",
-              category: "Monitoring",
-              title: "Observe Request",
-              description:
-                "Capture route, method, query, body, and dimensions for every request.",
-            },
-            {
-              id: "tag_route",
-              category: "Monitoring",
-              title: "Tag Route",
-              description:
-                "Normalize route families like /, /settings, /api/* into labels you can chart later.",
-            },
-            {
-              id: "count_dimension",
-              category: "Monitoring",
-              title: "Count Dimension",
-              description:
-                "Increment counters by path, method, country, user-agent, tenant, or custom key.",
-            },
-            {
-              id: "capture_payload_shape",
-              category: "Monitoring",
-              title: "Capture Body Shape",
-              description:
-                "Record body presence, content type, size bands, and field presence without full raw storage.",
-            },
-            {
-              id: "session_fingerprint",
-              category: "Monitoring",
-              title: "Session Fingerprint",
-              description:
-                "Build a durable behavioral fingerprint from IP, headers, cookies, and cadence.",
-            },
-            {
-              id: "detect_pattern",
-              category: "Detection",
-              title: "Detect Pattern",
-              description:
-                "Match suspicious path, header, payload, or user-agent signatures.",
-            },
-            {
-              id: "risk_score",
-              category: "Detection",
-              title: "Risk Score",
-              description:
-                "Assign or raise risk based on rules, source context, and observed behavior.",
-            },
-            {
-              id: "geo_gate",
-              category: "Detection",
-              title: "Geo Gate",
-              description:
-                "Evaluate geo policy or custom regional heuristics before passing the request through.",
-            },
-            {
-              id: "rate_shape",
-              category: "Detection",
-              title: "Rate Shape",
-              description:
-                "Track bursts, sustained request pressure, and unusual request cadence.",
-            },
-            {
-              id: "enrich_request",
-              category: "Enrichment",
-              title: "Enrich Request",
-              description:
-                "Attach derived metadata like route_group, session_kind, or attack_family.",
-            },
-            {
-              id: "branch_by_condition",
-              category: "Flow",
-              title: "Branch By Condition",
-              description:
-                "Split the pipeline on risk, route, country, tenant, or any custom predicate.",
-            },
-            {
-              id: "emit_dashboard_signal",
-              category: "Observability",
-              title: "Emit Dashboard Signal",
-              description:
-                "Create a dashboard counter, chart series, or list-friendly event from the stage output.",
-            },
-            {
-              id: "log_event",
-              category: "Response",
-              title: "Log Event",
-              description:
-                "Write a structured event for review without changing request behavior.",
-            },
-            {
-              id: "call_tool",
-              category: "Response",
-              title: "Call Tool",
-              description:
-                "Invoke your own named tool contract such as a SIEM exporter, webhook, queue, or classifier.",
-            },
-            {
-              id: "block_request",
-              category: "Response",
-              title: "Block Request",
-              description: "Hard-stop the request with a controlled response.",
-            },
-            {
-              id: "tarpit_request",
-              category: "Response",
-              title: "Tarpit Request",
-              description:
-                "Slow hostile traffic down instead of immediately denying it.",
-            },
-            {
-              id: "serve_deception",
-              category: "Response",
-              title: "Serve Deception",
-              description:
-                "Return a fake but plausible response for traps and scanners.",
-            },
-            {
-              id: "invoke_module",
-              category: "Extensibility",
-              title: "Invoke Module",
-              description:
-                "Hand off control to a custom defense module you define below.",
-            },
-          ],
+            ["observe_request","Record request details","Record the fields chosen for this pipeline, such as the path and method."],
+            ["tag_route","Label routes","Match an exact request path to a label."],
+            ["count_dimension","Count by field","Count matching values for the fields you choose."],
+            ["capture_payload_shape","Describe the body","Record the type, length and shape of the body."],
+            ["session_fingerprint","Group similar requests","Group requests by source, browser, path and method."],
+            ["detect_pattern","Match request patterns","The first match adds points. Leave all lists empty to use workspace patterns. Adding any list replaces the workspace lists for this step."],
+            ["risk_score","Adjust the score","Add or subtract points for a country or a previously matched pattern."],
+            ["geo_gate","Check country","Return HTTP 403 if the country rule denies this request."],
+            ["rate_shape","Count repeat requests","Track requests from the same source to the same path within a time window."],
+            ["enrich_request","Add fields","Attach named values for later steps."],
+            ["branch_by_condition","Continue above a score","Skip the remaining steps in this group if the score is below the minimum."],
+            ["emit_dashboard_signal","Report a field","Record a named signal with the chosen field’s value."],
+            ["log_event","Log an event","Record a message without changing the response."],
+            ["call_tool","Call a tool","Request delivery to a connected tool. The gateway ignores its reply."],
+            ["block_request","Block the request","Stop processing and return a specific status and message."],
+            ["tarpit_request","Delay the request","Delay requests that reach a chosen score."],
+            ["serve_deception","Return an alternate response","Return the chosen content in place of the application response."],
+            ["invoke_module","Run custom rules","Run the custom rules in this pipeline from top to bottom."]
+          ].map(([id,title,description])=>({id,title,description})),
           STAGE_FIELDS = {
-            tag_route: [
-              { key: "map", label: "Route → label", type: "keyvalue", help: "One per line, e.g.  /api/users: users-api" },
+            tag_route:[{key:"map",label:"Exact path and label",type:"labels",help:"Enter the path as the field name and the label as its value."}],
+            count_dimension:[{key:"dimensions",label:"Fields to count",type:"csv",placeholder:"path\nmethod\ncountry",limit:64,length:80}],
+            detect_pattern:[
+              {key:"paths",label:"Request paths",type:"csv",placeholder:"/orders",limit:250,length:1024},
+              {key:"user_agents",label:"Browser or client names",type:"csv",limit:250,length:1024},
+              {key:"payloads",label:"Text in the request body",type:"csv",limit:250,length:1024},
+              {key:"headers",label:"Request headers",type:"csv",limit:250,length:120},
+              {key:"score",label:"Points on a match",type:"number",placeholder:"25",help:"A blank or zero value uses 25 points."}
             ],
-            count_dimension: [
-              { key: "dimensions", label: "Count by", type: "csv", placeholder: "path, method, country", help: "Which fields to tally up." },
+            risk_score:[
+              {key:"weights",label:"Points per match type",type:"weights",help:"Use path, payload, user-agent or header as the name."},
+              {key:"country_weights",label:"Points by country",type:"weights",help:"Use a two-letter country code as the name."}
             ],
-            detect_pattern: [
-              { key: "paths", label: "Suspicious paths", type: "csv", placeholder: "/.env, /wp-login.php, /.git/config", help: "Leave blank to use your global Security Policy list. Fill in to give THIS detector its own path signatures." },
-              { key: "user_agents", label: "Suspicious user-agents", type: "csv", placeholder: "sqlmap, nikto, nmap", help: "Substring match against the request's User-Agent." },
-              { key: "payloads", label: "Suspicious payload strings", type: "csv", placeholder: "UNION SELECT, ../, ${jndi:", help: "Matched against the request body and path." },
-              { key: "score", label: "Risk added on a match", type: "number", placeholder: "25", help: "Points added to the risk score when this detector matches." },
+            geo_gate:[
+              {key:"mode",label:"Country rule",type:"select",options:[["blocklist","Block listed countries"],["allowlist","Allow only listed countries"]]},
+              {key:"countries",label:"Country codes",type:"csv",help:"Use two-letter codes. Leave empty to inherit the workspace list.",limit:250,length:8}
             ],
-            risk_score: [
-              { key: "weights", label: "Points per match type", type: "keyvalue", help: "One per line, e.g.  path: 15\npayload: 20\nuser-agent: 20" },
-              { key: "country_weights", label: "Points per country", type: "keyvalue", help: "Optional. e.g.  CN: 10\nRU: 10" },
+            rate_shape:[
+              {key:"window_seconds",label:"Window in seconds",type:"number",placeholder:"60"},
+              {key:"risk_threshold",label:"Request count to trigger",type:"number",placeholder:"20"},
+              {key:"score",label:"Points per match",type:"number",placeholder:"15",help:"Blank or zero uses 15 points."}
             ],
-            geo_gate: [
-              { key: "mode", label: "Mode", type: "select", options: [["blocklist", "Block these countries"], ["allowlist", "Allow only these countries"]] },
-              { key: "countries", label: "Countries", type: "csv", placeholder: "CN, RU, KP", help: "Two-letter country codes. Leave blank to use your global Geo-Blocking list." },
+            enrich_request:[{key:"set",label:"Fields to add",type:"group"}],
+            branch_by_condition:[{key:"min_risk",label:"Minimum score to continue",type:"number",placeholder:"0"}],
+            emit_dashboard_signal:[
+              {key:"name",label:"Signal name",type:"text",placeholder:"pipeline_signal",max:120},
+              {key:"dimension",label:"Which field supplies its value?",type:"text",placeholder:"path",max:80}
             ],
-            rate_shape: [
-              { key: "window_seconds", label: "Window (seconds)", type: "number", placeholder: "60" },
-              { key: "risk_threshold", label: "Burst size before flagging", type: "number", placeholder: "20" },
-              { key: "score", label: "Risk added when bursting", type: "number", placeholder: "15" },
+            log_event:[{key:"message",label:"Log message",type:"paragraph",max:2000}],
+            call_tool:[
+              {key:"tool",label:"Connected tool",type:"text",list:"pb-tool-list",max:120},
+              {key:"kind",label:"Type",type:"text",placeholder:"analysis",max:80}
             ],
-            enrich_request: [
-              { key: "set", label: "Fields to attach", type: "keyvalue", help: "One per line, e.g.  tier: gold" },
+            block_request:[
+              {key:"threshold",label:"Minimum score to block",type:"number",placeholder:"1",help:"Blank or zero uses 1 point."},
+              {key:"status",label:"HTTP status",type:"number",placeholder:"403"},
+              {key:"body",label:"Response message",type:"paragraph",placeholder:"Forbidden",max:8192},
+              {key:"content_type",label:"Response content type",type:"text",placeholder:"text/plain",max:160}
             ],
-            branch_by_condition: [
-              { key: "min_risk", label: "Only continue if risk ≥", type: "number", placeholder: "0", help: "Steps below this one are skipped when the risk score is lower." },
+            tarpit_request:[
+              {key:"threshold",label:"Minimum score to delay",type:"number",placeholder:"1",help:"Blank or zero uses 1 point."},
+              {key:"delay_seconds",label:"Delay in seconds",type:"number",placeholder:"5",help:"Blank or zero uses 5 seconds."}
             ],
-            emit_dashboard_signal: [
-              { key: "name", label: "Signal name", type: "text", placeholder: "pipeline_signal" },
-              { key: "dimension", label: "Value taken from field", type: "text", placeholder: "path" },
-            ],
-            log_event: [
-              { key: "message", label: "Log message", type: "text", placeholder: "Suspicious request seen" },
-            ],
-            call_tool: [
-              { key: "tool", label: "Tool name", type: "text", placeholder: "siem-exporter", help: "Must match a tool registered under Advanced → Connected Tools." },
-              { key: "kind", label: "Kind", type: "text", placeholder: "analysis" },
-            ],
-            block_request: [
-              { key: "threshold", label: "Block when risk ≥", type: "number", placeholder: "1" },
-              { key: "status", label: "HTTP status to return", type: "number", placeholder: "403" },
-              { key: "body", label: "Response body", type: "text", placeholder: "Forbidden" },
-            ],
-            tarpit_request: [
-              { key: "threshold", label: "Tarpit when risk ≥", type: "number", placeholder: "1" },
-              { key: "delay_seconds", label: "Delay (seconds)", type: "number", placeholder: "5" },
-            ],
-            serve_deception: [
-              { key: "threshold", label: "Serve fake when risk ≥", type: "number", placeholder: "1" },
-              { key: "status", label: "HTTP status", type: "number", placeholder: "200" },
-              { key: "payload", label: "Fake JSON body", type: "json", placeholder: '{"status":"ok","debug":false}' },
-            ],
+            serve_deception:[
+              {key:"threshold",label:"Minimum score for an alternate response",type:"number",placeholder:"1",help:"Blank or zero uses 1 point."},
+              {key:"status",label:"HTTP status",type:"number",placeholder:"200"},
+              {key:"payload",label:"Response content",type:"payload"},
+              {key:"content_type",label:"Response content type",type:"text",placeholder:"application/json",max:160}
+            ]
           },
           SEC_COUNTRIES = [
             { code: "CN", name: "China" },
@@ -291,55 +136,22 @@
           (switchPipelineTab("builder"), renderPipelineBuilder());
         }
         function togglePipelineAdvanced() {
-          const row = document.getElementById("pipeline-advanced-row"),
-            chev = document.getElementById("pipeline-advanced-chevron");
-          if (!row) return;
-          const open = row.classList.toggle("hidden") === false;
-          if (chev) chev.style.transform = open ? "rotate(180deg)" : "";
-          if (!open) {
-            const onAdvanced = ["adaptive", "modules", "tools", "stacks"].some(
-              (k) => {
-                const b = document.getElementById("pipeline-tab-" + k);
-                return b && b.style.color === "var(--text-main)";
-              },
-            );
-            if (onAdvanced) switchPipelineTab("builder");
-          }
-          if (window.lucide) lucide.createIcons();
+          const row=document.getElementById("pipeline-advanced-row");
+          const open=!row.classList.toggle("hidden");
+          document.getElementById("pipeline-advanced-toggle").setAttribute("aria-expanded",String(open));
         }
-        function switchPipelineTab(e) {
-          (document.querySelectorAll(".pipeline-tab").forEach((e) => {
-            ((e.style.color = "var(--text-muted)"),
-              (e.style.background = "transparent"),
-              (e.style.borderBottom = "2px solid transparent"),
-              e.classList.remove("active"),
-              e.setAttribute("aria-selected", "false"));
-          }),
-            document
-              .querySelectorAll(".pipeline-panel")
-              .forEach((e) => {
-                e.classList.add("hidden");
-                e.hidden = !0;
-              }));
-          const t = document.getElementById("pipeline-tab-" + e);
-          t &&
-            ((t.style.color = "var(--text-main)"),
-            (t.style.background = "var(--nav-active-bg)"),
-            (t.style.borderBottom = "2px solid var(--accent)"),
-            t.classList.add("active"),
-            t.setAttribute("aria-selected", "true"));
-          const n = document.getElementById("pipeline-panel-" + e);
-          (n && (n.classList.remove("hidden"), (n.hidden = !1)),
-            lucide.createIcons(),
-            "builder" === e
-              ? renderPipelineBuilder()
-              : "adaptive" === e
-                ? (renderLearningEngine(), renderLearningInsights())
-                : "modules" === e
-                  ? renderCustomDefenseModules()
-                  : "tools" === e
-                    ? renderLearningTools()
-                    : "stacks" === e && renderPipelineStackManager());
+        function switchPipelineTab(key) {
+          if(!["builder","modules","tools"].includes(key))key="builder";
+          for(const button of document.querySelectorAll("#view-pipelines .pipeline-tab")){
+            const current=button.id==="pipeline-tab-"+key;
+            button.classList.toggle("active",current);
+            button.setAttribute("aria-selected",String(current));
+          }
+          for(const panel of document.querySelectorAll("#view-pipelines .pipeline-panel")){
+            panel.hidden=panel.id!=="pipeline-panel-"+key;
+            panel.classList.toggle("hidden",panel.hidden);
+          }
+          if(key==="builder")renderPipelineBuilder();
         }
         function showPipelineBuilder() {
           window.ivPipelineEditorRequested = true;
@@ -387,6 +199,7 @@
           if(nested)document.getElementById("policy-current").textContent=button.querySelector("strong").textContent;
           showPolicySummary();
           lucide.createIcons();
+          window.ivTrapActivity?.setActive(key==="honeypot");
           if(key==="events")refreshSecurityEvents();
           if(key==="overview")refreshSecurityInsights();
         }
@@ -434,6 +247,15 @@
           window.ivPipelineDraftDirty=false;
           window.ivPipelineEditorRequested=false;
           window.ivPipelineEditRevision="";
+          window.ivPipelineBaseline=null;
+          window.ivPipelineSaving=false;
+          for(const field of document.querySelectorAll("#view-pipelines [data-pipeline-edit],#pb-review,#pb-review-end,#pb-new,#pb-discard"))
+            field.disabled=true;
+          document.getElementById("pb-practice-changes")?.replaceChildren();
+          const picker=document.getElementById("pb-stack");
+          if(picker){picker.replaceChildren();picker.disabled=true;}
+          const manager=document.getElementById("pipeline-stack-manager");
+          if(manager)manager._displayedPipeline=null;
           _pipelineStacks=[];_activePipelineStackId=null;
           _telemetryPipeline=[];_responsePipeline=[];_customDefenseModules=[];
           _telemetryDimensions=[];_learningEngine={};
@@ -442,7 +264,7 @@
           window.ivWafEditor?.resetTarget();
           for(const id of ["sec-hp-routes","sec-hp-captures","sec-hp-stats","sec-events-feed","waf-exclusions-list",
                            "waf-known-ids","pipeline-stack-manager","sec-telemetry-pipeline","sec-response-pipeline",
-                           "sec-learning-suggestions","sec-learning-tools","pipeline-save-targets"])
+                           "sec-custom-modules","sec-learning-tools","pb-tool-list","pb-outcome","pipeline-save-targets"])
             document.getElementById(id)?.replaceChildren();
           for(const el of document.querySelectorAll("[data-policy-editor] input,[data-policy-editor] textarea,#view-pipelines input,#view-pipelines textarea")){
             if(el.type==="checkbox"||el.type==="radio")el.checked=el.defaultChecked;
@@ -454,6 +276,12 @@
           for (const section of document.querySelectorAll("[data-policy-editor]")) section.disabled = !ready;
           document.getElementById("policy-editor-status").textContent = message;
           document.getElementById("policy-editor-retry").hidden = !retry;
+          if (!ready) {
+            document.getElementById("sec-waf-revision").textContent = "Unavailable";
+            document.getElementById("sec-waf-behavior").textContent = "Saved firewall settings unavailable.";
+            document.getElementById("sec-rate-summary").textContent = "Saved rate limits unavailable.";
+          }
+          window.ivGatewayRollout?.();
           showPolicySummary();
         }
         function reloadSecurityTarget() {
@@ -512,7 +340,16 @@
               _securityPolicy = null;
               setPolicyEditorAvailability(false, "Could not load the selected policy.", true);
             }
-          }).finally(() => { read.loading = false; });
+          }).finally(() => {
+            read.loading = false;
+            if(current()&&!window.ivPipelineBaseline){
+              const retry=document.getElementById("pb-read-again"),note=document.getElementById("pipeline-save-targets");
+              if(retry&&note){
+                retry.hidden=false;
+                note.textContent="Could not load saved pipelines. Retry before editing.";
+              }
+            }
+          });
           const activity = Promise.all([
             json("/client/api/security/events" + fleetQuery).catch(() => null),
             json("/client/api/security/insights").catch(() => null),
@@ -552,205 +389,89 @@
         }
         function ensurePipelineStateFromPolicy(e, force = false) {
           if (window.ivPipelineDraftDirty && !force) return;
-          window.ivPipelineEditRevision=_securityPolicy?.global_edit_revision||"";
-          const t = normalizePipelineStack(e || {}),
-            n =
-              Array.isArray(e?.pipeline_stacks) && e.pipeline_stacks.length
-                ? e.pipeline_stacks.map((e, t) => ({
-                    ...normalizePipelineStack(e),
-                    id: e.id || `stack-${t + 1}`,
-                    name: e.name || `Stack ${t + 1}`,
-                    enabled: !1 !== e.enabled,
-                    order: Number(e.order || t + 1),
-                    target_mode: ["all", "agents", "launcher_hosts"].includes(
-                      e.target_mode,
-                    )
-                      ? e.target_mode
-                      : "all",
-                    target_agent_ids: Array.isArray(e.target_agent_ids)
-                      ? [...e.target_agent_ids]
-                      : [],
-                    target_launcher_host_ids: Array.isArray(
-                      e.target_launcher_host_ids,
-                    )
-                      ? [...e.target_launcher_host_ids]
-                      : [],
-                  }))
-                : [
-                    {
-                      ...t,
-                      id: t.id || "primary-stack",
-                      name: t.name || "Primary Stack",
-                      enabled: t.enabled !== false,
-                      order: 1,
-                      target_mode: t.target_mode || "all",
-                      target_agent_ids: t.target_agent_ids || [],
-                      target_launcher_host_ids: t.target_launcher_host_ids || [],
-                    },
-                  ];
-          ((_pipelineStacks = n.sort(
-            (e, t) => (e.order || 9999) - (t.order || 9999),
-          )),
-            (_activePipelineStackId = _pipelineStacks.some(
-              (e) => e.id === _activePipelineStackId,
-            )
-              ? _activePipelineStackId
-              : _pipelineStacks[0]?.id || null),
-            loadActivePipelineStackIntoEditor());
-          if (typeof getCurrentViewId === "function" && getCurrentViewId() === "pipelines") renderPipelineBuilder();
+          const revision = _securityPolicy?.global_edit_revision || "";
+          if (!force && revision && revision === window.ivPipelineEditRevision && _pipelineStacks.length) return;
+          // Never replace the draft objects behind focused controls on a poll.
+          // Once a different policy is adopted, its controls must bind to it too.
+          if (!force && !window.ivPipelineSaving && window.ivPipelineBaseline &&
+              typeof shouldPreserveActiveView==="function" && shouldPreserveActiveView("pipelines")) return;
+          const source = e || {};
+          const list = Array.isArray(source.pipeline_stacks) && source.pipeline_stacks.length ? source.pipeline_stacks : [source];
+          _pipelineStacks = list.map((item,index) => normalizePipelineStack(item,index))
+            .sort((a,b) => a.order-b.order);
+          if (!_pipelineStacks.some(item=>item.id===_activePipelineStackId)) _activePipelineStackId=_pipelineStacks[0].id;
+          // Tools and the retained preferences belong to the workspace, not to
+          // whichever pipeline happened to be open when Save was pressed.
+          if (!force || Object.hasOwn(source,"learning_engine")) {
+            const learning=source.learning_engine || {};
+            _learningEngine=JSON.parse(JSON.stringify(learning));
+            if (!Array.isArray(_learningEngine.custom_tools)) _learningEngine.custom_tools=[];
+          }
+          if (!force) {
+            window.ivPipelineEditRevision=revision;
+            window.ivPipelineBaseline=JSON.parse(JSON.stringify({pipeline_stacks:_pipelineStacks,learning_engine:_learningEngine}));
+          }
+          loadActivePipelineStackIntoEditor();
+          if (typeof getCurrentViewId === "function" && getCurrentViewId() === "pipelines") renderPipelineBuilder(true);
         }
         function getActivePipelineStack() {
-          return (
-            _pipelineStacks.find((e) => e.id === _activePipelineStackId) ||
-            _pipelineStacks[0] ||
-            null
-          );
+          return _pipelineStacks.find(item=>item.id===_activePipelineStackId)||_pipelineStacks[0]||null;
         }
         function persistActivePipelineStackFromEditor() {
-          const e = getActivePipelineStack();
-          e &&
-            ((e.telemetry_dimensions = [...(_telemetryDimensions || [])]),
-            (e.telemetry_pipeline = JSON.parse(
-              JSON.stringify(_telemetryPipeline || []),
-            )),
-            (e.response_pipeline = JSON.parse(
-              JSON.stringify(_responsePipeline || []),
-            )),
-            (e.custom_defense_modules = JSON.parse(
-              JSON.stringify(_customDefenseModules || []),
-            )),
-            (e.learning_engine = JSON.parse(JSON.stringify(_learningEngine || {}))));
-          if(e){window.ivGatewayStageEditor?.transferDrafts?.(_telemetryPipeline,e.telemetry_pipeline);window.ivGatewayStageEditor?.transferDrafts?.(_responsePipeline,e.response_pipeline);}
+          const stack=getActivePipelineStack();
+          if (!stack) return;
+          stack.telemetry_dimensions=[..._telemetryDimensions];
+          stack.telemetry_pipeline=_telemetryPipeline;
+          stack.response_pipeline=_responsePipeline;
+          stack.custom_defense_modules=_customDefenseModules;
         }
         function loadActivePipelineStackIntoEditor() {
-          const e = getActivePipelineStack();
-          e &&
-            ((_telemetryPipeline = Array.isArray(e.telemetry_pipeline)
-              ? JSON.parse(JSON.stringify(e.telemetry_pipeline))
-              : []),
-            (_responsePipeline = Array.isArray(e.response_pipeline)
-              ? JSON.parse(JSON.stringify(e.response_pipeline))
-              : []),
-            (_customDefenseModules = Array.isArray(e.custom_defense_modules)
-              ? JSON.parse(JSON.stringify(e.custom_defense_modules))
-              : []),
-            (_telemetryDimensions = Array.isArray(e.telemetry_dimensions)
-              ? [...e.telemetry_dimensions]
-              : ["path", "method", "status", "country", "ip", "user_agent"]),
-            (_learningEngine =
-              e.learning_engine && typeof e.learning_engine === "object"
-                ? JSON.parse(JSON.stringify(e.learning_engine))
-                : _learningEngine && Object.keys(_learningEngine).length
-                ? _learningEngine
-                : {
-                    enabled: !1,
-                    mode: "recommend",
-                    sources: [
-                      "network_trace",
-                      "security_events",
-                      "honeypot_captures",
-                    ],
-                    allowed_tools: [
-                      "suggest_pipeline_stage",
-                      "suggest_honeypot_route",
-                      "suggest_pattern",
-                      "suggest_module",
-                      "suggest_geo_rule",
-                    ],
-                    objectives: [
-                      "identify_top_routes",
-                      "detect_attack_patterns",
-                      "recommend_custom_modules",
-                    ],
-                    auto_apply_safe_suggestions: !1,
-                    notes: "",
-                    custom_tools: [],
-                  }),
-            Array.isArray(_learningEngine.custom_tools) ||
-              (_learningEngine.custom_tools = []));
-          if(e){window.ivGatewayStageEditor?.transferDrafts?.(e.telemetry_pipeline,_telemetryPipeline);window.ivGatewayStageEditor?.transferDrafts?.(e.response_pipeline,_responsePipeline);}
+          // normalizePipelineStack detached all nested settings from the policy.
+          // Keep one set of draft objects so a switch cannot orphan an invalid field.
+          const stack=getActivePipelineStack();
+          if (!stack) return;
+          _telemetryPipeline=stack.telemetry_pipeline;
+          _responsePipeline=stack.response_pipeline;
+          _customDefenseModules=stack.custom_defense_modules;
+          _telemetryDimensions=stack.telemetry_dimensions;
           checkPipelineEmptyState();
         }
-        function normalizePipelineStack(e) {
-          const t =
-              e && "object" == typeof e
-                ? e.stack && "object" == typeof e.stack
-                  ? e.stack
-                  : e.global && "object" == typeof e.global
-                    ? e.global
-                    : e
-                : {},
-            n = JSON.parse(JSON.stringify(DEFAULT_PIPELINE_STACK));
-          const draftStages = (stages) => (stages || []).map((stage) => ({
-            ...stage,
-            config_json: typeof stage.config_json === "string" ? stage.config_json : JSON.stringify(stage.config || {}, null, 2),
+        function normalizePipelineStack(e,index=0) {
+          const stack=JSON.parse(JSON.stringify(e?.stack || e?.global || e || {}));
+          const lane=steps=>(steps||[]).map(step=>({
+            ...step,config_json:step.config!=null ? JSON.stringify(step.config) :
+              typeof step.config_json==="string" ? step.config_json : "{}"
           }));
           return {
-            id: t.id || n.id,
-            name: t.name || n.name,
-            enabled: !1 !== t.enabled,
-            order: Number(t.order || n.order || 1),
-            target_mode: ["all", "agents", "launcher_hosts"].includes(
-              t.target_mode,
-            )
-              ? t.target_mode
-              : n.target_mode,
-            target_agent_ids: Array.isArray(t.target_agent_ids)
-              ? t.target_agent_ids
-              : n.target_agent_ids,
-            target_launcher_host_ids: Array.isArray(t.target_launcher_host_ids)
-              ? t.target_launcher_host_ids
-              : n.target_launcher_host_ids,
-            telemetry_dimensions: Array.isArray(t.telemetry_dimensions)
-              ? t.telemetry_dimensions
-              : n.telemetry_dimensions,
-            telemetry_pipeline: Array.isArray(t.telemetry_pipeline)
-              ? draftStages(t.telemetry_pipeline)
-              : n.telemetry_pipeline,
-            response_pipeline: Array.isArray(t.response_pipeline)
-              ? draftStages(t.response_pipeline)
-              : n.response_pipeline,
-            custom_defense_modules: Array.isArray(t.custom_defense_modules)
-              ? t.custom_defense_modules
-              : n.custom_defense_modules,
-            learning_engine:
-              t.learning_engine && "object" == typeof t.learning_engine
-                ? {
-                    ...n.learning_engine,
-                    ...t.learning_engine,
-                    custom_tools: Array.isArray(t.learning_engine.custom_tools)
-                      ? t.learning_engine.custom_tools
-                      : [],
-                  }
-                : n.learning_engine,
+            id:stack.id || (index ? "stack-"+(index+1) : DEFAULT_PIPELINE_STACK.id),
+            name:stack.name || (index ? "Pipeline "+(index+1) : DEFAULT_PIPELINE_STACK.name),
+            enabled:stack.enabled!==false,order:stack.order || index+1,
+            target_mode:stack.target_mode || "all",
+            target_agent_ids:stack.target_agent_ids || [],
+            target_launcher_host_ids:stack.target_launcher_host_ids || [],
+            telemetry_dimensions:stack.telemetry_dimensions || [...DEFAULT_PIPELINE_STACK.telemetry_dimensions],
+            telemetry_pipeline:lane(stack.telemetry_pipeline),
+            response_pipeline:lane(stack.response_pipeline),
+            custom_defense_modules:stack.custom_defense_modules || [],
           };
         }
-        function selectPipelineStack(e) {
-          (persistActivePipelineStackFromEditor(),
-            (_activePipelineStackId = e),
-            loadActivePipelineStackIntoEditor(),
-            renderPipelineBuilder());
-        }
-        function addPipelineStack() {
-          window.ivPipelineDraftDirty = true;
+        function selectPipelineStack(id) {
+          if(!starGatewayAllowed()||!_pipelineStacks.some(stack=>stack.id===id))return;
           persistActivePipelineStackFromEditor();
-          const e = (_pipelineStacks.length || 0) + 1,
-            t = JSON.parse(JSON.stringify(DEFAULT_PIPELINE_STACK));
-          ((t.id = `stack-${Math.random().toString(36).slice(2, 8)}`),
-            (t.name = `Stack ${e}`),
-            (t.order = e),
-            _pipelineStacks.push(t),
-            (_activePipelineStackId = t.id),
-            loadActivePipelineStackIntoEditor(),
-            renderPipelineBuilder());
+          _activePipelineStackId=id;
+          window.ivPipelineEditorRequested=false;
+          loadActivePipelineStackIntoEditor();
+          renderPipelineBuilder(true);
+          document.getElementById("pipeline-tab-builder").click();
         }
         function startPipelineRecipe(recipe, options = {}) {
-          const names = { observe: "Request tracking", score: "Suspicious-request signals", block: "Risk-threshold blocking" };
+          const names = { blank: "New pipeline", observe: "Request tracking", score: "Suspicious-request signals", block: "Risk-threshold blocking" };
           if (!names[recipe]) return;
+          if (_pipelineStacks.length>=32)return showToast("A workspace can have up to 32 pipelines.","error");
           persistActivePipelineStackFromEditor();
           const draft = JSON.parse(JSON.stringify(DEFAULT_PIPELINE_STACK));
           draft.id = `stack-${Math.random().toString(36).slice(2, 10)}`;
-          draft.name = options.name || names[recipe]; draft.enabled = false; draft.order = _pipelineStacks.length + 1;
+          draft.name = options.name || names[recipe]; draft.enabled = false; draft.order = Math.min(32,1+Math.max(0,..._pipelineStacks.map(s=>Number(s.order)||0)));
           const capture = ["observe_request", "tag_route", "capture_payload_shape"];
           if (recipe !== "observe") capture.push("detect_pattern");
           draft.telemetry_pipeline = capture.map(createPipelineStage);
@@ -760,52 +481,77 @@
           if (block) block.config_json = JSON.stringify({ threshold: options.threshold || 60, status: 403, body: "Forbidden" });
           const scoring = draft.response_pipeline.find((stage) => stage.stage === "risk_score");
           if (scoring && block) scoring.config_json = JSON.stringify({ weights: { path: 35, payload: 35, "user-agent": 35, header: 35 } });
+          if(recipe==="blank"){draft.telemetry_pipeline=[];draft.response_pipeline=[];}
           draft.custom_defense_modules = [];
           const scope=options.scope;
           const group=scope?.kind==="selection";
           draft.target_mode=group?(scope.selectionType==="launcher"?"launcher_hosts":"agents"):scope?.kind==="agent"?"agents":scope?.kind==="launcher"?"launcher_hosts":"all";
           draft.target_agent_ids=draft.target_mode==="agents"?(group?[...new Set(scope.ids||[])]:[scope.id]):[];
           draft.target_launcher_host_ids=draft.target_mode==="launcher_hosts"?(group?[...new Set(scope.hostIds||[])]:[scope.id]):[];
+          if(options.mode==="agents"||options.mode==="launcher_hosts")draft.target_mode=options.mode;
+          window.ivPipelineEditorRequested=true;
           _pipelineStacks.push(draft); _activePipelineStackId = draft.id;
           window.ivPipelineDraftDirty = true;
-          loadActivePipelineStackIntoEditor(); renderPipelineBuilder();
-          showToast("Draft added, disabled. Choose its targets and settings before enabling and saving.", "success");
+          loadActivePipelineStackIntoEditor(); renderPipelineBuilder(true);
+          showToast("Disabled draft added. Review the targets and steps before enabling.", "success");
         }
-        function removePipelineStack(e) {
-          window.ivPipelineDraftDirty = true;
-          (_pipelineStacks || []).length <= 1
-            ? showToast("At least one pipeline stack is required.", "error")
-            : (persistActivePipelineStackFromEditor(),
-              (_pipelineStacks = _pipelineStacks.filter((t) => t.id !== e)),
-              _pipelineStacks.forEach((e, t) => (e.order = t + 1)),
-              _activePipelineStackId === e &&
-                (_activePipelineStackId = _pipelineStacks[0]?.id || null),
-              loadActivePipelineStackIntoEditor(),
-              renderPipelineBuilder());
+        function removePipelineStack(id) {
+          return window.ivGatewayStageEditor?.removePipeline(id);
         }
-        function updateActiveStackField(e, t) {
-          window.ivPipelineDraftDirty = true;
-          const n = getActivePipelineStack();
-          n &&
-            ((n[e] = t),
-            "target_mode" === e &&
-              "all" === t &&
-              ((n.target_agent_ids = []), (n.target_launcher_host_ids = [])),
-            renderPipelineStackManager());
+        function renderPipelineStackManager() {
+          window.ivGatewayStageEditor?.manager();
         }
-        function toggleStackTarget(e, t) {
-          window.ivPipelineDraftDirty = true;
-          const n = getActivePipelineStack();
-          if (!n) return;
-          const o =
-              "agent" === e ? "target_agent_ids" : "target_launcher_host_ids",
-            r = new Set(n[o] || []);
-          (r.has(t) ? r.delete(t) : r.add(t),
-            (n[o] = Array.from(r)),
-            renderPipelineStackManager());
-        }
-// The text field edits the active draft only. Keep the exact typed
-        // value while focused, even when another dashboard poll completes.
+        (function setupProtectionComposer(){
+          const form=document.getElementById("protection-draft-form");
+          if(!form)return;
+          const section=document.getElementById("policy-composer"),toggle=document.getElementById("pb-new");
+          const fields=form.elements;
+          function validFocus(scope){
+            return scope && ((["agent","launcher"].includes(scope.kind)&&!!scope.id) ||
+              (scope.kind==="selection"&&(scope.selectionType==="launcher"?scope.hostIds:scope.ids)?.length>0));
+          }
+          function preview(){
+            const scope=window.getFleetScope?.(),mode=fields.target.value,recipe=fields.recipe.value;
+            const target={all:"Entire workspace",agents:"Selected workloads",launcher_hosts:"Selected servers",scope:scope?.label};
+            const ready=mode!=="scope"||validFocus(scope);
+            document.getElementById("policy-wire-target").textContent=target[mode]||"Choose a target";
+            document.getElementById("policy-threshold-field").hidden=recipe!=="block";
+            fields.threshold.disabled=recipe!=="block";
+            fields.threshold.required=recipe==="block";
+            document.getElementById("policy-wire-action").textContent=recipe==="block"
+              ? (fields.threshold.validity.valid?"Block at "+fields.threshold.value+" points":"Enter a score from 1 to 1000")
+              : fields.recipe.selectedOptions[0].textContent;
+            document.getElementById("policy-preview-note").textContent=ready
+              ? "New pipelines start disabled. Check the targets and steps before enabling."
+              : "Choose workloads or servers here, or select a target on the fleet map first.";
+            form.querySelector("button[type=submit]").disabled=!ready;
+          }
+          function open(show){
+            section.hidden=!show;
+            toggle.setAttribute("aria-expanded",String(show));
+            if(show){preview();fields.name.focus();}
+            else {form.reset();toggle.focus();}
+          }
+          toggle.onclick=()=>open(section.hidden);
+          document.getElementById("pb-cancel-create").onclick=()=>open(false);
+          form.addEventListener("input",preview);
+          form.addEventListener("change",preview);
+          window.addEventListener("iv:fleet-scope-change",preview);
+          form.addEventListener("submit",event=>{
+            event.preventDefault();
+            const mode=fields.target.value,scope=window.getFleetScope?.(),name=fields.name.value.trim();
+            if(!starGatewayAllowed()||!name||!form.reportValidity()||(mode==="scope"&&!validFocus(scope)))return;
+            if(_pipelineStacks.length>=32)return starGatewayReviewFeedback(["A workspace can have up to 32 pipelines."]);
+            startPipelineRecipe(fields.recipe.value,{name,threshold:Number(fields.threshold.value),
+              mode:mode==="scope"?null:mode,scope:mode==="scope"?scope:null});
+            open(false);
+            document.getElementById("pipeline-tab-builder").click();
+            const target=document.querySelector("#pipeline-stack-manager [data-pipeline-targets] input")||document.getElementById("pb-name");
+            target?.focus();
+          });
+          fields.name.pattern=".*\\S.*";
+          preview();
+        })();
         function starDimensionsError(values) {
           if (!Array.isArray(values) || values.length>64) return "Track up to 64 comma-separated fields.";
           if (values.some(entry=>typeof entry!=="string" || !/^[a-z0-9:_/-]{1,80}$/.test(entry) || entry.startsWith("-") || entry.endsWith("-")))
@@ -817,7 +563,7 @@
           if(!field || !hint)return;
           const problem=starDimensionsError(_telemetryDimensions);
           field.setAttribute("aria-invalid",String(!!problem));
-          hint.textContent=problem || "Separate fields with commas. These choices apply to the stack you’re editing.";
+          hint.textContent=problem || "Separate fields with commas or line breaks. These fields apply to this pipeline.";
           hint.classList.toggle("star-invalid",!!problem);
         }
         function bindStarDimensions(){
@@ -833,7 +579,7 @@
           field.addEventListener("input",()=>{
             const active=getActivePipelineStack();
             if(!active || window.ivWorkspace?.stale || !window.ivWorkspace?.allowed("security.manage") || window.ivDashboardAccess?.paused)return;
-            _telemetryDimensions=field.value.split(",").map(s=>s.trim()).filter(Boolean);
+            _telemetryDimensions=field.value.split(/[,\n]/).map(s=>s.trim()).filter(Boolean);
             active.telemetry_dimensions=[..._telemetryDimensions];
             window.ivPipelineDraftDirty=true;
             starDimensionFeedback(field);
@@ -841,108 +587,4 @@
           });
           starDimensionFeedback(field);
         }
-        function starStackSwitch(manager,stack){
-          if(!stack || !document.body.classList.contains("iv-signed") || !window.ivWorkspace?.allowed("security.manage"))return;
-          const modes=manager.querySelector('button[onclick*="target_mode"]')?.parentElement;
-          if(!modes)return;
-          const label=document.createElement("label");
-          label.className="star-enable-stack";
-          const control=document.createElement("input");
-          control.type="checkbox";
-          control.dataset.starStackEnable="";
-          control.checked=stack.enabled!==false;
-          control.className="infraveil-check";
-          const text=document.createElement("span");
-          const title=document.createElement("strong"),description=document.createElement("small");
-          text.append(title,description);
-          label.append(control,text);
-          const describe=()=>{
-            title.textContent="Enable "+(stack.name||"this stack");
-            description.textContent=control.checked?"Enabled in this draft. Review targets and stages before saving.":"Disabled in this draft. Review and save to change the active policy.";
-          };
-          control.addEventListener("change",()=>{
-            if(stack!==getActivePipelineStack() || window.ivWorkspace.stale || window.ivDashboardAccess?.paused || !window.ivWorkspace.allowed("security.manage")){
-              control.checked=stack.enabled!==false;
-              return showToast("Access or the selected stack changed. Reopen the draft before editing.","error");
-            }
-            stack.enabled=control.checked;
-            window.ivPipelineDraftDirty=true;
-            describe();
-            showPipelineTargets();
-          });
-          describe();
-          modes.before(label);
-        }
         bindStarDimensions();
-        function renderPipelineStackManager() {
-          showPipelineTargets();
-          const e = document.getElementById("pipeline-panel-stacks");
-          if (!e) return;
-          let t = document.getElementById("pipeline-stack-manager");
-          t ||
-            ((t = document.createElement("div")),
-            (t.id = "pipeline-stack-manager"),
-            (t.className = "space-y-5"),
-            e.appendChild(t));
-          const previousPicker=t.querySelector("[data-pipeline-targets]");
-          const r=getActivePipelineStack();
-          t.innerHTML = `\n                <div class="rounded-2xl border border-white/10 bg-transparent px-0 py-0">\n                    <div class="grid xl:grid-cols-[1.1fr_0.9fr] gap-6">\n                        <div class="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">\n                            <div class="flex items-center justify-between gap-4">\n                                <div>\n                                    <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Pipeline Stacks</div>\n                                    <div class="text-sm mt-1" style="color: var(--text-muted)">Name them, order them, and run more than one stack in parallel across the parts of the fleet you choose.</div>\n                                </div>\n                                <button type="button" onclick="addPipelineStack()" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Add Stack</button>\n                            </div>\n                            <div class="space-y-3">\n                                ${(_pipelineStacks || []).map((e, t) => `\n                                    <div class="rounded-xl border px-4 py-4 ${e.id === _activePipelineStackId ? "border-blue-400/40 bg-blue-500/[0.05]" : "border-white/10 bg-black/20"}">\n                                        <div class="grid md:grid-cols-[1fr_90px_auto_auto] gap-3 items-center">\n                                            <input class="ink-input rounded-lg px-3 py-2 text-sm font-semibold" value="${(e.name || "").replace(/"/g, "&quot;")}" onchange="updateActiveStackField.call(null, 'noop', null); const s = _pipelineStacks.find(x => x.id === '${e.id}'); if (s) { s.name = this.value || 'Unnamed Stack'; renderPipelineStackManager(); }">\n                                            <input type="number" min="1" class="ink-input rounded-lg px-3 py-2 text-sm font-mono-cli" value="${e.order || t + 1}" onchange="const s = _pipelineStacks.find(x => x.id === '${e.id}'); if (s) { s.order = Number(this.value || ${t + 1}); _pipelineStacks.sort((a,b)=>(a.order||9999)-(b.order||9999)); renderPipelineStackManager(); }">\n                                            <button type="button" onclick="selectPipelineStack('${e.id}')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">${e.id === _activePipelineStackId ? "Editing" : "Edit"}</button>\n                                            <button type="button" onclick="removePipelineStack('${e.id}')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Remove</button>\n                                        </div>\n                                    </div>\n                                `).join("")}\n                            </div>\n                        </div>\n                        <div class="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Deployment Targeting</div>\n                                <div class="text-sm mt-1" style="color: var(--text-muted)">Choose the entire workspace, a set of workloads, or launcher hosts.</div>\n                            </div>\n                            ${r ? `\n                                <div class="grid grid-cols-3 gap-2">\n                                    ${["all", "agents", "launcher_hosts"].map((e) => `<button type="button" onclick="updateActiveStackField('target_mode', '${e}')" class="rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-widest border ${r.target_mode === e ? "border-blue-400/40 text-blue-300 bg-blue-500/[0.08]" : "border-white/10 text-slate-400 bg-black/20"}">${"all" === e ? "Entire workspace" : "agents" === e ? "Workloads" : "Launcher hosts"}</button>`).join("")}\n                                </div>\n                                <div class="rounded-xl border border-white/10 bg-black/20 p-4 space-y-3">\n                                    ${r.target_mode === "all" ? '<p>All workloads inherit this stack.</p>' : '<section data-pipeline-targets></section>'}\n                                </div>\n                            ` : ""}\n                        </div>\n                    </div>\n                </div>`;
-          starStackSwitch(t,r);
-          if (r && r.target_mode !== "all") {
-            const picker = previousPicker || document.createElement("section");
-            picker.className="pipeline-target-browser";
-            t.querySelector("[data-pipeline-targets]")?.replaceWith(picker);
-            picker.dataset.pipelineTargets="";
-            const field=r.target_mode==="agents"?"target_agent_ids":"target_launcher_host_ids";
-            const commit=ids=>{
-              if(ids.length>(field==="target_agent_ids"?10000:2000)){showToast("This selection exceeds the target limit. Choose the entire workspace or narrow the selection.","error");return;}
-              r[field]=ids;window.ivPipelineDraftDirty=true;showPipelineTargets();
-            };
-            window.ivProtectionInventory?.mount(picker,{key:r.id+"."+field,kind:field==="target_agent_ids"?"agents":"hosts",
-              selected:()=>r[field]||[],pick:id=>{const chosen=new Set(r[field]||[]);if(chosen.has(id))chosen.delete(id);else chosen.add(id);commit([...chosen]);},
-              addMany:ids=>commit([...new Set([...(r[field]||[]),...ids])])});
-          }
-        }
-        function renderPipelineCatalog() {
-          const e = document.getElementById("sec-pipeline-catalog");
-          if (!e) return;
-          const t = SECURITY_STAGE_LIBRARY.reduce(
-            (e, t) => ((e[t.category] = e[t.category] || []).push(t), e),
-            {},
-          );
-          e.innerHTML = Object.entries(t)
-            .map(
-              ([e, t]) =>
-                `\n                <div class="space-y-3">\n                    <div class="text-[10px] uppercase tracking-widest font-bold px-1" style="color: var(--text-subtle)">${e}</div>\n                    ${t.map((e) => `\n                        <div class="rounded-xl border p-4" style="border-color: var(--table-border); background: var(--nav-hover)">\n                            <div class="flex items-start justify-between gap-3">\n                                <div>\n                                    <div class="text-sm" style="color: var(--text-main)">${e.title}</div>\n                                    <div class="text-xs mt-2" style="color: var(--text-muted)">${e.description}</div>\n                                </div>\n                                <div class="flex gap-2 shrink-0">\n                                    <button onclick="addPipelineStage('telemetry', '${e.id}')" class="btn-secondary px-2.5 py-1.5 rounded text-[9px] font-bold uppercase tracking-widest">+ Capture</button>\n                                    <button onclick="addPipelineStage('response', '${e.id}')" class="btn-secondary px-2.5 py-1.5 rounded text-[9px] font-bold uppercase tracking-widest">+ Response</button>\n                                </div>\n                            </div>\n                        </div>\n                    `).join("")}\n                </div>\n            `,
-            )
-            .join("");
-        }
-        (function setupProtectionComposer(){
-          const form=document.getElementById("protection-draft-form");
-          if(!form)return;
-          const signedDraft=document.body.classList.contains('iv-signed');
-          if(signedDraft){
-            form.elements.name.pattern=".*\\S.*";
-            form.elements.threshold.required=true;
-          }
-          function validFocus(s){return s && ((["agent","launcher"].includes(s.kind) && !!s.id) || (s.kind==="selection" && (s.selectionType==="launcher"?s.hostIds:s.ids)?.length>0));}
-          function preview(){
-            const scope=window.getFleetScope?.()||{kind:"fleet"}, all=form.elements.target.value==="all";
-            const selected=all || validFocus(scope);
-            document.getElementById("policy-wire-target").textContent=all?"Entire workspace":selected?scope.label:"Choose a workload or server";
-            const recipe=form.elements.recipe.value;
-            document.getElementById("policy-threshold-field").hidden=recipe!=="block";
-            form.elements.threshold.disabled=recipe!=="block";
-            document.getElementById("policy-wire-action").textContent=recipe==="block"?(signedDraft&&!form.elements.threshold.validity.valid?"Enter a score from 1 to 1000":"Block at "+form.elements.threshold.value+" points"):recipe==="score"?"Record rule matches":"Observe requests";
-            document.getElementById("policy-preview-note").textContent=selected?"Starts disabled. Review the stages and targets before enabling it.":"Select a workload or server on the fleet map, or choose the entire workspace explicitly.";
-            form.querySelector("button[type=submit]").disabled=!selected;
-          }
-          form.addEventListener("input",preview);window.addEventListener("iv:fleet-scope-change",preview);
-          form.addEventListener("submit",event=>{event.preventDefault();const scope=window.getFleetScope?.(),limit=Number(form.elements.threshold.value);
-            if(form.elements.target.value!=="all" && !validFocus(scope))return;
-            if(!form.reportValidity()||!form.elements.name.value.trim())return;
-            startPipelineRecipe(form.elements.recipe.value,{name:form.elements.name.value.trim(),threshold:limit,scope:form.elements.target.value==="all"?null:scope});
-            form.elements.name.value="";preview();
-          });
-          preview();
-        })();

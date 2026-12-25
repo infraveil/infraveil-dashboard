@@ -5,6 +5,9 @@
           if (!panel) return;
           panel.hidden = !data?.enabled;
           if (!data?.enabled) return;
+          const title = document.getElementById("billing-offer-title");
+          if (title) title.textContent = data.trial_available || data.trial?.state === "trial"
+            ? "Normal trial and first-payment refund" : "First-payment refund";
           document.getElementById("billing-offer-copy").textContent =
             (data.test_mode ? "Test billing: no real payments. " : "") + data.message;
           const details = [data.trial?.message, data.refund?.message].filter(Boolean);
@@ -16,6 +19,8 @@
           const trial = document.getElementById("billing-trial-action");
           trial.hidden = !data.trial_available;
           trial.textContent = data.trial ? "Continue trial setup" : "Start 30-day trial";
+          if (window.APP_STATE?.workspace_locked && window.APP_STATE.payment_status === "refunded")
+            renderBillingLock();
         }
         async function refreshBillingOffer(force = false) {
           if (window.ivWorkspace && (!ivWorkspace.allowed("billing.read") || ivWorkspace.context.demo || ivWorkspace.stale)) return null;
@@ -112,8 +117,15 @@
                 const result = await ivTeamsUI.request("/client/api/billing/refund", {method:"POST",protectedAction:true,body:{end_service_accepted:true}});
                 closeModal();
                 showToast(result.refund?.message || "Refund request received.", result.refund?.state === "complete" ? "success" : "info");
+                // Closing this subscription can change the workspace revision
+                // before the POST returns or during the next account read.
+                // Load the saved receipt in a fresh scope. Never repeat the POST.
+                if (!window.ivWorkspace?.stale && typeof fetchAccountInfo === "function") await fetchAccountInfo();
+                if (result.refund?.service_ended && window.ivWorkspace?.stale) {
+                  window.location.reload();
+                  return;
+                }
                 await refreshBillingOffer(true);
-                if (typeof fetchAccountInfo === "function") await fetchAccountInfo();
               } catch (error) {
                 showToast(error.message, "error");
                 button.disabled = !checkbox.checked;
@@ -231,7 +243,7 @@
           "/client/api/security/pipeline_logs", "/client/api/security/insights", "/client/api/security",
         ]);
         const dashboardAccess = window.ivDashboardAccess = {
-          paused: false, status: 0, epoch: 0, requests: new Map(), retry: null,
+          paused: false, status: 0, epoch: 0, requests: new Map(), retry: null, locallyPausedReads: new WeakSet(),
         };
         async function dashboardLocalReadDenial(response, path) {
           if (response.status !== 403 || path !== "/client/api/security/pipeline_logs") return false;
@@ -254,9 +266,11 @@
             body.error.startsWith(body.capacity_type === "api" ? "API capacity reached." : "Launcher capacity reached.");
         }
         function dashboardPausedResponse() {
-          return new Response(JSON.stringify({ error: "Workspace refresh is paused", refresh_paused: true }), {
+          const response = new Response(JSON.stringify({ error: "Workspace refresh is paused", refresh_paused: true }), {
             status: dashboardAccess.status || 402, headers: { "Content-Type": "application/json" },
           });
+          dashboardAccess.locallyPausedReads.add(response);
+          return response;
         }
         function renderBillingLock() {
           const message = window.ivWorkspace && !window.ivWorkspace.allowed("workspace.read")
@@ -272,8 +286,11 @@
             const node = document.getElementById(id);
             if (node) node.textContent = text;
           };
-          set("workspace-lock-title", APP_STATE.payment_required ? "Billing activation required" : "Workspace locked");
-          set("workspace-lock-message", "Background refresh is paused. " + message);
+          const receipt = APP_STATE.payment_status === "refunded" && window.ivWorkspace?.allowed("billing.read")
+            && billingOfferState?.refund;
+          const ended = receipt?.state === "complete" && receipt.service_ended === true;
+          set("workspace-lock-title", ended ? "Subscription ended" : APP_STATE.payment_required ? "Billing activation required" : "Workspace locked");
+          set("workspace-lock-message", ended ? receipt.message : "Background refresh is paused. " + message);
           set("billing-hero-title", "Workspace is locked");
           set("billing-hero-copy", APP_STATE.payment_required
             ? "Review the subscription and payment details for this workspace."
@@ -593,7 +610,7 @@
           const e = new URLSearchParams(window.location.search),
             t = e.get("billing"),
             n = e.get("session_id") || "";
-          let reloadAccount = false;
+          let reloadAccount = false, resumed = false;
           if (t || n)
             try {
               const e = await freshFetch(API.billingSync, {
@@ -607,28 +624,43 @@
               // Billing-only members cannot probe fleet status. On return
               // obtain a fresh server projection after removing the query.
               reloadAccount = window.ivWorkspace && !window.ivWorkspace.allowed("workspace.read");
-              "success" === t
-                ? showToast(
-                    "Billing details refreshed.",
-                    "success",
-                  )
-                : "managed" === t
-                  ? showToast("Billing settings updated.", "success")
-                  : "cancelled" === t &&
-                    showToast(
-                      "Checkout was cancelled. Nothing was charged.",
-                      "info",
-                    );
-              if (!reloadAccount) await retryDashboardAccess();
+              if (t === "cancelled" && o.billing?.unfinished_checkout_id) {
+                showToast("Checkout is still open. Resume it or cancel it in Billing.", "info");
+              } else if (t === "success" || t === "managed" || t === "cancelled") {
+                showToast("Billing details refreshed.", "info");
+              }
+              if (!reloadAccount && dashboardAccess.paused && !o.workspace_locked)
+                resumed = await retryDashboardAccess();
             } catch (e) {
               showToast(e.message || "Could not sync billing state.", "error");
             } finally {
+              // An intervening webhook can invalidate the old page. Re-enter
+              // through normal access checks without resubmitting the return.
+              reloadAccount = reloadAccount || window.ivWorkspace?.stale === true;
               const e = new URL(window.location.href);
               (e.searchParams.delete("billing"),
                 e.searchParams.delete("session_id"),
                 window.history.replaceState(window.history.state, "", e.toString()));
               if (reloadAccount) window.location.reload();
             }
+          return {reloadAccount, resumed};
+        }
+        async function startInitialDashboardReads() {
+          // Account reads also reconcile billing. Let the return request own
+          // the first revision change before launching reads with a stale scope.
+          const query = new URLSearchParams(window.location.search);
+          if (query.get("billing") || query.get("session_id")) {
+            const {reloadAccount, resumed} = await syncBillingStateFromUrlIfNeeded();
+            if (reloadAccount) return;
+            if (resumed) {
+              refreshPasskeyList();
+              return;
+            }
+          }
+          fetchAccountInfo();
+          updateDashboardData();
+          startDashboardPolling();
+          refreshPasskeyList();
         }
         async function startBillingCheckout() {
           try {

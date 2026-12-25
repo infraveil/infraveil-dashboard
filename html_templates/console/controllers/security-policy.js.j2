@@ -88,6 +88,26 @@ const starPolicyInheritance=(()=>{
   }
   return {refresh,restoring,prepare}
 })()
+        // The gateway uses the union of both saved arrays. Preserve the original
+        // allocation on an untouched form, even when a path is in both arrays.
+        function ratePathFields(policy, input) {
+          const left=policy.rate_limit_exempt_paths||[], right=policy.rate_limit_whitelisted_paths||[];
+          const visible=[...new Set([...left,...right])].join("\n");
+          if(input===undefined)return visible;
+          if(input===visible)return [left,right];
+          const paths=new Set(input.split(/\r?\n/).map(path=>path.trim()).filter(Boolean));
+          const a=left.filter(path=>paths.has(path)), b=right.filter(path=>paths.has(path));
+          const known=new Set([...a,...b]);
+          for(const path of paths){
+            if(!path.startsWith("/")||path.includes("://")||path.includes("\0")||[...path].length>500)
+              throw Error("Use one path per line, beginning with / and up to 500 characters.");
+            if(known.has(path))continue;
+            if(a.length<100)a.push(path);
+            else if(b.length<100)b.push(path);
+            else throw Error("Both saved path lists are full. Remove a path before adding another.");
+          }
+          return [a,b];
+        }
         function renderSecurityUI(force=false) {
           if (!_securityPolicy || (_securityPolicyDirty && !force)) return;
           const e = _getEffectiveCfg(),
@@ -127,17 +147,13 @@ const starPolicyInheritance=(()=>{
             e.rate_limit_enforcement_mode || "enforce";
           document.getElementById("sec-rl-burst-multiplier").value =
             e.rate_limit_burst_multiplier || 1;
-          document.getElementById("sec-rl-exempt-paths").value = (
-            e.rate_limit_exempt_paths || []
-          ).join("\n");
-          document.getElementById("sec-rl-whitelisted-paths").value = (
-            e.rate_limit_whitelisted_paths || []
-          ).join("\n");
+          document.getElementById("sec-rl-exempt-paths").value = ratePathFields(e);
           document.getElementById("sec-rl-bypass-ips").value = (
             e.rate_limit_bypass_ips || []
           ).join("\n");
           document.getElementById("sec-waf-enabled").checked = !!waf.enabled;
           document.getElementById("sec-waf-mode").value = waf.mode || "off";
+          window.ivWafEditor?.loadModes();
           document.getElementById("sec-waf-sensitivity").value =
             waf.sensitivity || "balanced";
           document.getElementById("sec-waf-threshold").value =
@@ -164,9 +180,7 @@ const starPolicyInheritance=(()=>{
           document.getElementById("sec-waf-control-paths").value = (
             waf.control_plane_exempt_paths || compiledWaf.control_plane_exempt_paths || []
           ).join("\n");
-          document.getElementById("sec-waf-revision").textContent = compiledWaf.revision
-            ? `rev ${compiledWaf.revision.slice(0, 12)}`
-            : "not compiled";
+          document.getElementById("sec-waf-revision").textContent = compiledWaf.revision || "Unavailable";
           const s = t.blocked_ips || [],
             a = t.whitelisted_ips || [];
           document.getElementById("sec-stat-blocked").textContent = s.length;
@@ -511,22 +525,15 @@ const starPolicyInheritance=(()=>{
           }
           lucide.createIcons();
 
-          const captureFeed = document.getElementById("sec-hp-captures");
-          const scope=window.getFleetScope?.() || {kind:"fleet"};
-          const ids=new Set(window.getFleetAgentScope?.()||[]);
-          const captures=(_securityPolicy?.global?.honeypot_captures||[]).filter(row=>
-            scope.kind==="fleet" || (scope.kind==="launcher" ? row.launcher_host_id===scope.id : ids.has(row.agent_id))).slice().reverse();
-          if (captures.length === 0) {
-            captureFeed.innerHTML =
-              '<div class="text-xs text-center py-6" style="color:var(--text-subtle)">No recent decoy-route match was received in this scope.</div>';
-          } else {
+        }
+        function renderTrapSamples(captureFeed, captures) {
             const repeatCounts = {};
             captures.forEach((capture) => {
               const key = String(capture.ip || "");
               repeatCounts[key] = (repeatCounts[key] || 0) + 1;
             });
             captureFeed.innerHTML = captures
-              .slice(0, 30)
+              .slice(0, 25)
               .map((t) => {
                 const score = Number.isFinite(t.threat_score) ? t.threat_score : null;
                 const scoreTone =
@@ -548,8 +555,8 @@ const starPolicyInheritance=(()=>{
                         )
                         .join("")
                     : "";
-                return `<div class="rounded-xl overflow-hidden" style="background:var(--nav-hover);border:1px solid var(--table-border)">
-                    <div class="p-3 cursor-pointer hover:bg-white/5 transition-colors" onclick="this.nextElementSibling.classList.toggle('hidden')">
+                return `<details class="trap-sample">
+                    <summary class="p-3 cursor-pointer">
                         <div class="flex items-center justify-between mb-1">
                             <div class="flex items-center gap-2">
                                 <span class="font-mono-cli text-xs text-red-400">${escapeHtml(ip)}</span>
@@ -562,8 +569,8 @@ const starPolicyInheritance=(()=>{
                             </div>
                         </div>
                         <div class="text-[10px] font-mono-cli" style="color:var(--text-muted)">${escapeHtml(method)} ${escapeHtml(path)}</div>
-                    </div>
-                    <div class="hidden border-t px-3 py-3 space-y-2" style="border-color:var(--table-border);background:rgba(0,0,0,0.3)">
+                    </summary>
+                    <div class="border-t px-3 py-3 space-y-2" style="border-color:var(--table-border);background:rgba(0,0,0,0.3)">
                         <div class="grid grid-cols-2 gap-x-4 gap-y-1.5">
                             <div><span class="text-[9px] uppercase tracking-widest" style="color:var(--text-subtle)">User-Agent</span><div class="text-[10px] font-mono-cli break-all" style="color:var(--text-muted)">${escapeHtml(t.user_agent || "(none)")}</div></div>
                             <div><span class="text-[9px] uppercase tracking-widest" style="color:var(--text-subtle)">Content-Type</span><div class="text-[10px] font-mono-cli" style="color:var(--text-muted)">${escapeHtml(t.content_type || "(none)")}</div></div>
@@ -579,34 +586,10 @@ const starPolicyInheritance=(()=>{
                             <button data-workspace-ip="${escapeHtml(ip)}" onclick="promptWhitelistIpDirect(this.dataset.workspaceIp)" class="text-[9px] uppercase tracking-widest font-bold text-emerald-400 hover:text-emerald-300 transition-colors flex items-center gap-1"><i data-lucide="shield-check" class="w-3 h-3"></i>Whitelist</button>
                         </div>
                     </div>
-                </div>`;
+                </details>`;
               })
               .join("");
-          }
-
-          const stats = document.getElementById("sec-hp-stats");
-          const routeCounts = {};
-          captures.forEach((capture) => {
-            const path = String(capture.path || "/");
-            routeCounts[path] = (routeCounts[path] || 0) + 1;
-          });
-          const rankedRoutes = Object.entries(routeCounts).sort((left, right) => right[1] - left[1]);
-          if (rankedRoutes.length === 0) {
-            stats.innerHTML =
-              '<div class="text-xs text-center py-4" style="color:var(--text-subtle)">No data</div>';
-          } else {
-            const maxCount = rankedRoutes[0][1];
-            stats.innerHTML = rankedRoutes
-              .map(
-                ([path, count]) =>
-                  `<div class="flex items-center gap-3">
-                    <span class="font-mono-cli text-[10px] text-amber-400 w-32 truncate shrink-0">${escapeHtml(path)}</span>
-                    <div class="flex-1 h-1.5 rounded-full bg-gray-800"><div class="h-1.5 rounded-full bg-amber-500/60" style="width:${Math.max(5, (count / maxCount) * 100)}%"></div></div>
-                    <span class="font-mono-cli text-[10px] w-6 text-right" style="color:var(--text-muted)">${Number(count) || 0}</span>
-                </div>`,
-              )
-              .join("");
-          }
+            lucide.createIcons();
         }
         async function restoreHoneypotRoutes() {
           const target=protectionTarget(true);
@@ -718,8 +701,9 @@ const starPolicyInheritance=(()=>{
           if(inherited && starPolicyInheritance && !starPolicyInheritance.restoring()){
             showToast("This workload already uses inherited settings. Turn off Use workspace settings to edit an override.","info");return;
           }
-              let wafCustomRules, wafExclusions;
+              let wafCustomRules, wafExclusions, ratePaths;
               try {
+                ratePaths = ratePathFields(_getEffectiveCfg(),document.getElementById("sec-rl-exempt-paths").value);
                 wafCustomRules = JSON.parse(
                   document.getElementById("sec-waf-custom-rules").value || "[]",
                 );
@@ -737,9 +721,10 @@ const starPolicyInheritance=(()=>{
                   .split(/[\n,]+/)
                   .map((value) => value.trim())
                   .filter(Boolean);
+              const [rateEnabled,rateMode]=window.ivWafEditor.savedMode("sec-rl-enabled","sec-rl-enforcement");
+              const [wafEnabled,wafMode]=window.ivWafEditor.savedMode("sec-waf-enabled","sec-waf-mode");
               const o = {
-                rate_limit_enabled:
-                  document.getElementById("sec-rl-enabled").checked,
+                rate_limit_enabled: rateEnabled,
                 rate_limit_rpm: parseInt(
                   document.getElementById("sec-rl-rpm").value,
                 ),
@@ -749,12 +734,9 @@ const starPolicyInheritance=(()=>{
                 rate_limit_burst_multiplier: parseFloat(
                   document.getElementById("sec-rl-burst-multiplier").value,
                 ),
-                rate_limit_enforcement_mode:
-                  document.getElementById("sec-rl-enforcement").value,
-                rate_limit_exempt_paths: listField("sec-rl-exempt-paths"),
-                rate_limit_whitelisted_paths: listField(
-                  "sec-rl-whitelisted-paths",
-                ),
+                rate_limit_enforcement_mode: rateMode,
+                rate_limit_exempt_paths: ratePaths[0],
+                rate_limit_whitelisted_paths: ratePaths[1],
                 rate_limit_bypass_ips: listField("sec-rl-bypass-ips"),
                 auto_block_enabled:
                   document.getElementById("sec-ab-enabled").checked,
@@ -778,8 +760,8 @@ const starPolicyInheritance=(()=>{
                   .filter(Boolean),
                 waf: {
                   schema_version: 1,
-                  enabled: document.getElementById("sec-waf-enabled").checked,
-                  mode: document.getElementById("sec-waf-mode").value,
+                  enabled: wafEnabled,
+                  mode: wafMode,
                   sensitivity:
                     document.getElementById("sec-waf-sensitivity").value,
                   block_threshold: parseInt(
@@ -821,6 +803,10 @@ const starPolicyInheritance=(()=>{
         }
         function protectionTarget(allowInheritance = false) {
           const picker = document.getElementById("sec-scope-select"), id = picker.value;
+          if (typeof window!=="undefined" && window.ivPolicyScopeMatches && !window.ivPolicyScopeMatches(id)) {
+            showToast("Select this workload in Workload focus or clear focus to edit the workspace policy.", "info");
+            return null;
+          }
           if (!policyEditor || policyEditor.id !== id) {
             showToast("Wait for the selected policy to load.", "info");
             return null;
@@ -834,7 +820,8 @@ const starPolicyInheritance=(()=>{
         }
         function writeProtectionSection(target, settings, approval, inherit = false) {
           const {id, revision} = target.snapshot, local = id !== "global";
-          if (policyEditor !== target.snapshot || target.draftVersion !== policyDraftVersion ||
+          if ((typeof window!=="undefined" && window.ivPolicyScopeMatches && !window.ivPolicyScopeMatches(id)) ||
+              policyEditor !== target.snapshot || target.draftVersion !== policyDraftVersion ||
               document.getElementById("sec-scope-select").value !== id ||
               (local && document.getElementById("sec-inherit-toggle").checked !== inherit))
             throw new Error("The policy or draft changed. Review your settings again.");
@@ -1170,11 +1157,51 @@ const marker=document.getElementById('star-rule-identifier')
   }
   get("waf-reload-policy").onclick=async()=>{if(await leave() && !window.ivWorkspace?.stale)reloadSecurityTarget();};
   function rateSummary(){
-    const enabled=get("sec-rl-enabled").checked,mode=val("sec-rl-enforcement");
+    const mode=val("sec-rl-enforcement");
     const rpm=Number(val("sec-rl-rpm")),burst=Math.max(1,Math.floor(Number(val("sec-rl-burst"))*Number(val("sec-rl-burst-multiplier"))));
-    get("sec-rate-summary").textContent=!enabled||mode==="disabled"?"The base rate budget is disabled.":
-      (mode==="observe"?"Observe only. ":"Enforced. ")+Math.round(rpm)+" requests per minute per client on each gateway, with a burst of "+burst+". An empty budget takes "+Number((60*burst/Math.max(1,rpm)).toFixed(1))+" seconds to refill.";
+    const result=!get("sec-rl-enabled").checked||mode==="disabled"
+      ?"Disabled. This limit does not count or reject requests."
+      :(mode==="observe"?"Observe only. Record excess requests and let them continue to the next check. ":"Enforce. Return HTTP 429 when the budget runs out. ")+
+        Math.round(rpm)+" requests per minute per client on each gateway, with a burst of "+burst+". An empty budget takes "+Number((60*burst/Math.max(1,rpm)).toFixed(1))+" seconds to refill.";
+    get("sec-rate-summary").textContent=result;
+    const firewall=val("sec-waf-mode");
+    get("sec-waf-behavior").textContent=!get("sec-waf-enabled").checked||firewall==="off"
+      ?"Off. Firewall rules do not inspect requests."
+      :firewall==="simulate"?"Simulate. Record matching rules without enforcing their actions."
+        :"Enforce. Matching rules can log, rate limit or block a request according to your settings.";
   }
-  for(const id of ["sec-rl-enabled","sec-rl-enforcement","sec-rl-rpm","sec-rl-burst","sec-rl-burst-multiplier"])get(id).addEventListener("input",rateSummary);
-  window.ivWafEditor={refresh,leave,rateSummary,resetTarget(){previousTarget="";listSignature="";}};display();
+  const modes=[["sec-rl-enabled","sec-rl-enforcement","disabled","observe"],["sec-waf-enabled","sec-waf-mode","off","simulate"]];
+  function loadModes(){
+    for(const [toggle,select,off,fallback] of modes){
+      const box=get(toggle), field=get(select);
+      const value=field.value;
+      field.dataset.resume=value&&value!==off?value:fallback;
+      // Both controls describe effective behavior. Preserve dormant settings
+      // when saving an unrelated field on this same policy.
+      field.dataset.saved=value;
+      box.dataset.saved=String(box.checked);
+      field.dataset.edited="no";
+      box.checked=box.checked&&!!value&&value!==off;
+      if(!box.checked)field.value=off;
+    }
+    rateSummary();
+  }
+  function savedMode(id,mode){
+    const field=get(mode),box=get(id);
+    if(field.dataset.edited==="no")return [box.dataset.saved==="true",field.dataset.saved];
+    return [box.checked,field.value];
+  }
+  for(const [toggle,select,off,fallback] of modes){
+    const box=get(toggle),field=get(select);
+    function edit(event){
+      field.dataset.edited="yes";
+      if(event.target===box)field.value=box.checked?(field.dataset.resume||fallback):off;
+      else box.checked=field.value!==off;
+      if(box.checked)field.dataset.resume=field.value;
+      rateSummary();
+    }
+    for(const name of ["input","change"]){box.addEventListener(name,edit);field.addEventListener(name,edit);}
+  }
+  for(const id of ["sec-rl-rpm","sec-rl-burst","sec-rl-burst-multiplier"])get(id).addEventListener("input",rateSummary);
+  window.ivWafEditor={refresh,leave,rateSummary,loadModes,savedMode,resetTarget(){previousTarget="";listSignature="";}};display();
 })();

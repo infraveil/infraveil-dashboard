@@ -120,7 +120,7 @@
           }
           if (status) {
             status.textContent = enrolled
-              ? "Release key registered."
+              ? "Release key registered. This does not confirm that a server is connected. Check Servers for its latest report."
               : "Setup will register your release key.";
             status.style.color = enrolled ? "var(--signal-healthy)" : "var(--signal-warning)";
           }
@@ -480,11 +480,11 @@
           if (copy) { copy.disabled = true; copy.textContent = "Copy command"; }
           if (status && message) status.textContent = message;
         }
-        function showSetupReport(current,phase,name){
+        function showSetupReport(current,phase,name,lastSync=current.lastSync){
           // Keep the target and window only. Consumed or expired command text
           // must never survive while waiting for the first launcher report.
           const report={hostId:current.hostId,workspaceId:current.workspaceId,issuedAt:current.issuedAt,
-            expires:current.expires,phase,name:name||current.name||"The selected server"};
+            expires:current.expires,phase,name:name||current.name||"The selected server",lastSync,reportedAt:current.reportedAt};
           const message=phase==="connected"?report.name+" is connected. Check workload health separately. Only reinstall if needed.":
             phase==="used"?report.name+" used this command. Waiting for a fresh launcher report. Check app health after the server connects.":
             phase==="unconfirmed"?report.name+" last reported a connection. Check Servers for a current report before reinstalling.":
@@ -498,16 +498,30 @@
             generate.textContent=generate.dataset.setupAction;
           }
         }
-        function observeSetupHost(host,initial=false){
+        function observeSetupHost(host,initial=false,serverNow){
           if(!host || !setupAccessAllowed() || setupRequest || window.ivWorkspace?.context?.synthetic)return;
           const selected=el("setup-target-server")?.value || setupHostId();
           if(!host.host_id || host.host_id!==selected)return;
           let current=currentSetupCommand() || setupReport;
-          if(!current && initial)current={hostId:selected,workspaceId:setupWorkspaceId(),issuedAt:0};
+          if(!current && initial)current=setupReport={hostId:selected,workspaceId:setupWorkspaceId(),
+            issuedAt:0,phase:"waiting",name:host.name};
           if(!current || current.hostId!==selected || current.workspaceId!==setupWorkspaceId() || current.reinstall)return;
-          if(host.status==="online" && Number.isFinite(host.last_sync) && host.last_sync>current.issuedAt){
-            if(current.phase!=="connected" || current.name!==host.name)showSetupReport(current,"connected",host.name);
-          }else if(current.phase==="connected")showSetupReport(current,"unconfirmed",host.name);
+          // Use the server clock and the same 12 second window as Servers.
+          // A receipt delivered out of order cannot restore an old status.
+          if(Number.isFinite(serverNow) && serverNow>0){
+            if(serverNow<current.reportedAt)return;
+            if(current.phase && serverNow!==current.reportedAt)current=setupReport={...current,reportedAt:serverNow};
+            else current={...current,reportedAt:serverNow};
+          }
+          const age=current.reportedAt-host.last_sync;
+          const fresh=!current.reportedAt || (age>=-5 && age<12);
+          if(fresh && host.status==="online" && Number.isFinite(host.last_sync) && host.last_sync>current.issuedAt){
+            if(current.phase!=="connected" || current.name!==host.name)showSetupReport(current,"connected",host.name,host.last_sync);
+            // Retire a pending read on a newer heartbeat without redrawing or
+            // letting a late read failure erase the newer connection.
+            else if(host.last_sync>current.lastSync)setupReport={...current,lastSync:host.last_sync};
+          }else if(current.phase==="connected" || (current.phase==="waiting" && host.status==="online"))
+            showSetupReport(current,"unconfirmed",host.name);
         }
         async function refreshSetupReport(){
           const report=setupReport;
@@ -521,7 +535,7 @@
             const response=await j("GET","/client/api/fleet/resources?"+query);
             if(setupReport!==report)return;
             const host=response.ok && response.data?.resources?.hosts?.items?.find(h=>h.host_id===report.hostId);
-            if(host)observeSetupHost(host);
+            if(host)observeSetupHost(host,false,response.data.server_time);
             else if(report.phase==="connected")showSetupReport(report,"unconfirmed");
           }catch{
             if(setupReport===report && report.phase==="connected")showSetupReport(report,"unconfirmed");
@@ -636,7 +650,7 @@
           const data=event.detail?.data;
           if(!data||data.client_id!==setupWorkspaceId()||!setupAccessAllowed())return;
           const host=data.launcher_hosts?.find(h=>h.host_id===setupHostId());
-          if(host)observeSetupHost(host);
+          if(host)observeSetupHost(host,false,event.detail.serverNow??data.server_time);
           else currentSetupCommand();
         });
         window.ivApproval = ra;

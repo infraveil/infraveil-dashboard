@@ -14,7 +14,7 @@
   const eligible=()=>!stopped && !document.hidden && !window.ivDashboardAccess?.switchingPreview && window.ivWorkspace?.allowed("logs.read") &&
     (view==="security" || summaries.some(s=>s.closest(".view-section")?.id==="view-"+view));
   function clear(){
-    last=null;signature="";selectedMinute=null;
+    clearTimeout(expiryTimer);last=null;signature="";selectedMinute=null;
     const scope=window.getFleetScope?.()||{};
     set(get("scope"),scope.kind==="fleet"?"Entire workspace":scope.label||"Selected scope");
     get("earlier").disabled=true;
@@ -25,10 +25,38 @@
     get("results").hidden=true;get("status").textContent="Waiting for gateway reports.";
     for(const s of summaries)s.hidden=true;
   }
+  let rolloutAt=0, expiryTimer;
+  function describeRollout(){
+    clearTimeout(expiryTimer);
+    const wire=document.getElementById("waf-rollout");
+    if(!wire)return;
+    const r=last?.policy_rollout, scope=window.getFleetScope?.()||{};
+    if(!r || !Number.isInteger(r.unknown))return set(wire,"Gateway version and policy adoption are unconfirmed.");
+    const stamp=last.synthetic?"Sample · ":"";
+    if(scope.kind==="agent"){
+      const saved=document.getElementById("sec-scope-select")?.value;
+      const name=scope.label||"Selected workload";
+      const prefix=stamp+name+" · ";
+      if(r.stale)return set(wire,prefix+"Stale gateway report. Current protection is unconfirmed.");
+      if(r.unreported||!r.focused||r.focused.id!==scope.id)return set(wire,prefix+"No fresh gateway report. Current protection is unconfirmed.");
+      const remaining=(90-r.focused.age)*1000-(performance.now()-rolloutAt);
+      if(!(remaining>0))return set(wire,prefix+"Stale gateway report. Current protection is unconfirmed.");
+      expiryTimer=setTimeout(describeRollout,Math.ceil(remaining)+1);
+      const version=r.older?"Earlier gateway engine. ":r.current?"Gateway engine v1. ":"Gateway version unknown. ";
+      const rev=document.getElementById("sec-waf-revision")?.textContent;
+      const state=saved!==scope.id||!/^[a-f0-9]{64}$/.test(rev||"")?"Saved revision unavailable.":
+        !r.focused.revision?"Firewall revision not reported.":
+        r.focused.revision===rev?"Gateway reports the saved firewall revision.":"Gateway reports a different firewall revision.";
+      return set(wire,prefix+version+state+" Reported at "+time(r.focused.reported_at)+".");
+    }
+    set(wire,stamp+"Gateway reports · "+num(r.current)+" current, "+num(r.older)+" earlier, "+num(r.unknown)+" unknown version, "+
+      num(r.stale)+" stale, "+num(r.unreported-r.stale)+" unavailable. Workspace firewall · "+num(r.matching)+" matched, "+
+      num(r.different)+" different, "+num(r.revision_unknown)+" unconfirmed, "+num(r.separate)+" separately configured.");
+  }
+  window.ivGatewayRollout=describeRollout;
   function inspect(data){
     const scope=window.getFleetScope?.()||{};
-    const rollout=data.policy_rollout,wire=document.getElementById("waf-rollout");
-    if(wire&&rollout)set(wire,"In the inspection scope · "+num(rollout.current)+" gateways report smooth-refill support · "+num(rollout.older)+" report an older engine · "+num(rollout.unreported)+" have no fresh gateway report. Workspace WAF revision: "+num(rollout.matching)+" matched, "+num(rollout.different)+" different, "+num(rollout.separate)+" separately configured.");
+    describeRollout();
     set(get("scope"),(scope.kind==="fleet"?"Entire workspace":scope.label||"Selected scope")+" · "+new Date(data.start*1000).toLocaleDateString()+" · "+time(data.start)+"–"+time(data.end)+" "+Intl.DateTimeFormat().resolvedOptions().timeZone+(data.synthetic?" · Synthetic preview":""));
     get("earlier").disabled=data.end-300 < data.latest-3300;
     get("later").hidden=get("latest").hidden=historical===null;
@@ -114,14 +142,14 @@
   }
   async function refresh(){
     if(!eligible())return;
-    const seq=++version;active?.abort();active=new AbortController();
+    const seq=++version,requestedAt=performance.now();active?.abort();active=new AbortController();
     const query=window.ivDesk.sourceParams(view);query.set("page",String(page));query.set("q",view==="security"?get("search").value.trim():"");
     if(view==="security"){query.set("family",family);if(historical!==null)query.set("end",historical);}
     try{
       const response=await fetch("/client/api/security/assessment?"+query,{cache:"no-store",signal:active.signal});
       if(!response.ok)throw Error();
       const data=await response.json();if(seq!==version||!eligible())return;
-      last=data;
+      last=data;rolloutAt=requestedAt;
       if(view==="security")inspect(data);
       for(const box of summaries){
         const relevant=box.closest(".view-section")?.id==="view-"+view;

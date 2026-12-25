@@ -9,5 +9,5 @@
 {% if app_config.workspace_context.synthetic %}<small>Example only. Replace &lt;port&gt; with the starter gateway port on a connected server.</small>{% else %}
 <button type="button" class="iv-button" data-copy-example disabled>Copy POST example</button>{% endif %}
 {% endif %}</dd></div>{% endfor %}</dl>
-<div class="iv-actions"><button type="button" class="iv-button" onclick="switchView('network')">Gateway requests</button><button type="button" class="iv-button" onclick="switchView('app-logs')">Application output</button></div></div>
+<div class="iv-actions"><button type="button" class="iv-button" onclick="switchView('network')">Request history</button><button type="button" class="iv-button" onclick="switchView('app-logs')">Application logs</button></div></div>
 <style>.starter-routes{margin:12px 0 18px}.starter-routes>div{display:grid;grid-template-columns:minmax(135px,220px) 1fr;gap:12px;padding:9px 0;border-bottom:1px solid var(--panel-border)}.starter-routes dd{color:var(--text-muted);overflow-wrap:anywhere}@media(max-width:500px){.starter-routes>div{grid-template-columns:1fr;gap:2px}}</style></section>

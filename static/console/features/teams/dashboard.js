@@ -133,7 +133,9 @@
         :'A billing change is awaiting payment or reconciliation. Existing apps are unchanged.';
       const pendingTrial=Boolean(pendingBilling.trial_attempt_id);
       if(pendingTrial)$('pending-billing-copy').textContent='Check Stripe and cancel any unfinished trial checkout before closing this workspace. If checkout has completed, use Manage billing to cancel the subscription.';
-      $('billing-resume').hidden=pendingTrial||!billingForm||pendingBilling.pending_change?.unavailable===true;
+      const checkoutComplete=pendingBilling.pending_change?.checkout_complete===true;
+      if(checkoutComplete)$('pending-billing-copy').textContent='Checkout is complete. Payment confirmation is pending. Use Manage invoices and payment to check the invoice.';
+      $('billing-resume').hidden=pendingTrial||checkoutComplete||!billingForm||pendingBilling.pending_change?.unavailable===true;
       if(pendingBilling.pending_change?.unavailable)
         $('pending-billing-copy').textContent='This previous order cannot be resumed. Contact support to reconcile its status.';
       $('billing-cancel-checkout').hidden=!pendingBilling.unfinished_checkout_id&&!pendingTrial;

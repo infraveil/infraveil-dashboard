@@ -297,7 +297,15 @@
             const accountPage = key => key && key !== "account" ? "auth-settings-" + key : "auth-settings";
             if (!o.options.length) {
               const groups = new Map();
-              const pages = window.ivWorkspacePresentation.destinations();
+              // Preserve capability filtering and the existing feedback IDs.
+              // In North Star the same destinations have new names in Browse.
+              const directory = document.getElementById("ns-destinations")?.content;
+              const names = new Map(Array.from(directory?.querySelectorAll("[data-entry][data-star^='go:']") || [],
+                node=>[node.dataset.star.slice(3),node.textContent.trim()]));
+              const pages = window.ivWorkspacePresentation.destinations().map(item=>{
+                const key=item.settings==="account"?item.view:item.settings||item.view;
+                return {...item,label:names.get(key)||item.label};
+              });
               // Billing readers can inspect the local Capacity tab without access
               // to the Scale shortcut for changing purchased capacity.
               if (pages.some(page => page.view === "billing") && !pages.some(page => page.view === "scale")) {

@@ -14,7 +14,7 @@
             {% if 'workspace.read' not in app_config.workspace_context.capabilities %}
             <div class="iv-pane" id="docs-billing-help" {% if 'workspace.read' in app_config.workspace_context.capabilities %}hidden{% endif %}>
               <h3>Billing and invoices</h3>
-              <p>Open <button class="underline" onclick="switchView('billing')">Billing &amp; usage</button> to review the plan. Ask a workspace owner or admin to open a support ticket if a charge needs investigation.</p>
+              <p>Open <button class="underline" onclick="switchView('billing')">Billing and plan</button> to review the plan. Ask a workspace owner or admin to open a support ticket if a charge needs investigation.</p>
               <p>This role cannot inspect workloads or server logs.</p>
             </div>
             {% endif %}
@@ -27,14 +27,14 @@
                   supervises the processes listed in its workload’s runtime contract.</p>
                 <p>For the starter API, run <code>node --version</code> as the user that runs the launcher. If the command is missing, install Node.js for that user and check the service’s PATH before retrying.</p>
                 <ol class="ns-guide-checks">
-                  <li>Open <button class="underline" onclick="switchView('deployments')">Workloads → Inventory</button> and select your application.
+                  <li>Open <button class="underline" onclick="switchView('deployments')">Workloads</button> and select your application.
                     Check the server, runtime and last report in the side panel.</li>
                   <li>Read the three startup checks. A connected agent can report a
                     running process while its health endpoint still returns an error.</li>
                   <li>Choose <b>View logs</b> to read output for that workload.
                     Look for startup errors in <code>stderr</code>. If there is no current
-                    report, check <button class="underline" onclick="switchView('launcher')">Servers → Inventory</button> and <button class="underline" onclick="switchView('console')">Logs → Agent logs</button>.</li>
-                  <li>In <button class="underline" onclick="switchView('process-supervisor')">Workloads → Processes</button>, check the start command and
+                    report, check <button class="underline" onclick="switchView('launcher')">Servers</button> and <button class="underline" onclick="switchView('console')">Runtime logs</button>.</li>
+                  <li>In <button class="underline" onclick="switchView('process-supervisor')">Processes</button>, check the start command and
                     configured health check. After a change, confirm the new report
                     and test the affected endpoint.</li>
                 </ol>
@@ -75,58 +75,46 @@ timeout_seconds = int(os.environ.get("TIMEOUT_SECONDS", "30"))</pre>
               <hr style="border-color: var(--table-border)" />
               <div class="doc-section">
                 <h3>3. Application output and logging</h3>
-                <p>Open <button type="button" class="underline" onclick="switchView('app-logs')">Logs → Application output</button>
+                <p>Open <button type="button" class="underline" onclick="switchView('app-logs')">Application logs</button>
                   for the selected app’s standard output and errors. Filter by service, stream or level.
-                  Use <button type="button" class="underline" onclick="switchView('console')">Logs → Agent logs</button>
-                  for supervisor activity and <button type="button" class="underline" onclick="switchView('network')">Logs → Gateway requests</button>
+                  Use <button type="button" class="underline" onclick="switchView('console')">Runtime logs</button>
+                  for supervisor activity and <button type="button" class="underline" onclick="switchView('network')">Request history</button>
                   for responses observed by the managed gateway.</p>
                 <p>If no rows appear, check the selected workload, time window and filters. A quiet stream alone cannot confirm recovery.</p>
               </div>
               {% if 'security.manage' in app_config.workspace_context.capabilities %}
               <hr style="border-color: var(--table-border)" />
               <div class="doc-section" data-guide-access="manage">
-                <h3>4. Security pipelines</h3>
-                <p>Open <button type="button" class="underline" onclick="switchView('pipelines')" data-pipeline-guide="builder">Gateway → Pipeline builder</button>
-                  and use the <b>Stack editor</b> to review what a managed gateway records and how it responds.</p>
+                <h3>4. Build a pipeline</h3>
+                <p>Open <button type="button" class="underline" onclick="switchView('pipelines')" data-pipeline-guide="builder">Pipeline builder → Workflow</button>.
+                  Select a saved pipeline or choose <b>New pipeline</b>. A new draft starts disabled.</p>
                 <ol class="ns-guide-checks">
-                  <li>Start with the intended workload or policy group. A workspace default can affect multiple workloads.</li>
-                  <li>In <b>Capture Stages</b>, choose what to record. For example, <code>observe_request</code> records request details
-                    and <code>count_dimension</code> counts configured values such as the method.</li>
-                  <li>Review <b>Response Stages</b> and the affected targets before saving.
-                    After a change, check that the selected runtime reports the new policy.</li>
+                  <li>Open <b>Where should it run?</b> Choose workloads, servers or the entire workspace. Changing your Browse focus leaves these targets in place.</li>
+                  <li>Choose what to record and when to respond. Expand a step to change its settings, move it earlier or later, or disable it.</li>
+                  <li>Try an example score. This illustrates response steps without sending a request. Enable the pipeline only if you want it to run.</li>
+                  <li>Choose <b>Review changes</b> and check the order, actions and targets before approval. Cancel keeps the draft. <b>Discard edits</b> returns to saved settings.</li>
                 </ol>
-                <p>Inspect recorded outcomes in <button type="button" class="underline" onclick="switchView('pipeline-logs')">Gateway → Analytics</button>.
-                  To inspect one routed request, open <button type="button" class="underline" onclick="switchView('network')">Logs → Gateway requests</button>
-                  for the same workload and time window. Missing rows can mean the gateway did not receive or report that traffic.</p>
+                <p>After saving, check the reported outcome in <button type="button" class="underline" onclick="switchView('pipeline-logs')">Pipeline events</button>.
+                  A request can pass the policy and still return HTTP 500. Expand an event and choose <b>Find this gateway request</b> to inspect the recorded response.</p>
               </div>
               <hr style="border-color: var(--table-border)" />
               <div class="doc-section" data-guide-access="manage">
-                <h3>5. Custom modules and connected tools</h3>
-                <p>In <button type="button" class="underline" onclick="switchView('pipelines')" data-pipeline-guide="modules">Pipeline builder → Custom Modules</button>,
-                  name the module and describe when it should run. <b>Schema JSON</b> defines a supported action such as adding
-                  a label or adjusting a score. <b>Dashboard/UI contract JSON</b> describes presentation.</p>
-                <p>Use <button type="button" class="underline" onclick="switchView('pipelines')" data-pipeline-guide="tools">Pipeline builder → Connected Tools</button>
-                  for an external service. A tool endpoint must use HTTPS and resolve to a public address.
-                  Check what request information the service will receive before enabling a call.</p>
-                <p>A <code>call_tool</code> stage can request delivery. The runtime discards the response body.
-                  An invocation record only confirms an attempt. Check the destination for receipt and
-                  <button type="button" class="underline" onclick="switchView('console')">Logs → Agent logs</button> for reported failures.</p>
-              </div>
-              <hr style="border-color: var(--table-border)" />
-              <div class="doc-section" data-guide-access="manage">
-                <h3>6. Reviewing suggestions</h3>
-                <p>Open <button type="button" class="underline" onclick="switchView('pipelines')" data-pipeline-guide="adaptive">Pipeline builder → AI Suggestions</button>.
-                  The analysis uses recorded traffic and security events to suggest changes. Choose the sources and questions you want to review.</p>
-                <p>Adding a suggestion changes the draft. Check its targets and stages before saving.
-                  If there are no suggestions, check the available events in
-                  <button type="button" class="underline" onclick="switchView('pipeline-logs')">Gateway → Analytics</button>.</p>
+                <h3>5. Custom rules and connected tools</h3>
+                <p>In <button type="button" class="underline" onclick="switchView('pipelines')" data-pipeline-guide="modules">Pipeline builder → Custom rules</button>,
+                  add a trigger and matching conditions, then choose what should happen. Add <b>Run custom rules</b> to the workflow.
+                  Use the response group for actions that block, delay or return a response.</p>
+                <p>In <button type="button" class="underline" onclick="switchView('pipelines')" data-pipeline-guide="tools">Pipeline builder → Connected tools</button>,
+                  define a workspace destination before adding <b>Call a tool</b>. Check the information sent to the service.
+                  Endpoints must use HTTPS and resolve to a public address. The runtime discards the reply.
+                  An invocation records an attempt. Check the destination for receipt and
+                  <button type="button" class="underline" onclick="switchView('console')">Agent logs</button> for reported failures.</p>
               </div>
               {% endif %}
               {% if 'security.manage' not in app_config.workspace_context.capabilities %}
               <hr style="border-color: var(--table-border)" />
               <div class="doc-section" data-guide-access="observe">
                 <h3>4. Gateway policies</h3>
-                <p>Use <button type="button" class="underline" onclick="switchView('network')">Logs → Gateway requests</button>
+                <p>Use <button type="button" class="underline" onclick="switchView('network')">Request history</button>
                   to inspect reported traffic. For policy changes, give a workspace owner or admin the affected workload,
                   request time and observed response. They can review the policy and pipeline settings.</p>
               </div>

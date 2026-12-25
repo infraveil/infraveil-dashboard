@@ -163,8 +163,4 @@
             APP_STATE.username,
           ),
           (lockRequiresBilling() && !APP_STATE.demo_mode && pauseDashboardForAccess(APP_STATE.payment_required ? 402 : 423)),
-          fetchAccountInfo(),
-          updateDashboardData(),
-          syncBillingStateFromUrlIfNeeded(),
-          startDashboardPolling());
-        refreshPasskeyList();
+          startInitialDashboardReads());

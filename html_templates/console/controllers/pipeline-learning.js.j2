@@ -1,77 +1,3 @@
-        function renderLearningEngine() {
-          const e = _learningEngine || {},
-            t = (e, t) => {
-              const n = document.getElementById(e);
-              n && (n.value = t);
-            },
-            n = (e, t) => {
-              const n = document.getElementById(e);
-              n && (n.checked = !!t);
-            };
-          (n("sec-learn-enabled", e.enabled),
-            t("sec-learn-mode", e.mode || "recommend"),
-            t("sec-learn-tools", (e.allowed_tools || []).join(", ")),
-            t("sec-learn-sources", (e.sources || []).join(", ")),
-            t("sec-learn-objectives", (e.objectives || []).join(", ")),
-            n("sec-learn-autoapply", e.auto_apply_safe_suggestions),
-            t("sec-learn-notes", e.notes || ""),
-            renderLearningValueChips(
-              "sec-learn-tools-quick",
-              "sec-learn-tools",
-              ANALYSIS_TOOL_OPTIONS,
-            ),
-            renderLearningValueChips(
-              "sec-learn-sources-quick",
-              "sec-learn-sources",
-              ANALYSIS_SOURCE_OPTIONS,
-            ),
-            renderLearningValueChips(
-              "sec-learn-objectives-quick",
-              "sec-learn-objectives",
-              ANALYSIS_OBJECTIVE_OPTIONS,
-            ));
-        }
-        function renderLearningValueChips(e, t, n) {
-          const o = document.getElementById(e),
-            r = document.getElementById(t);
-          if (!o || !r) return;
-          const s = new Set(
-            (r.value || "")
-              .split(",")
-              .map((e) => e.trim())
-              .filter(Boolean),
-          );
-          const label=value=>value.replaceAll("_"," ").replace(/^./,letter=>letter.toUpperCase());
-          const summary=document.getElementById(t+"-summary");
-          if(summary)summary.textContent=s.size?[...s].map(label).join(" · "):"None selected";
-          r.oninput=()=>{
-            const key={"sec-learn-tools":"allowed_tools","sec-learn-sources":"sources","sec-learn-objectives":"objectives"}[t];
-            if(key){
-              _learningEngine[key]=r.value.split(",").map(value=>value.trim()).filter(Boolean);
-              window.ivPipelineDraftDirty=true;
-            }
-            renderLearningValueChips(e,t,n);
-          };
-          o.innerHTML = n
-            .map((e) => {
-              const n = s.has(e);
-              return `<button type="button" aria-pressed="${n}" data-field="${escapeHtml(t)}" data-value="${escapeHtml(e)}" onclick="toggleLearningValue(this.dataset.field, this.dataset.value)" class="px-2.5 py-1.5 rounded-lg text-[10px] font-mono-cli border transition-colors ${n ? "text-blue-300" : "text-gray-400"}" style="border-color:${n ? "rgba(59,130,246,0.35)" : "var(--table-border)"};background:${n ? "rgba(59,130,246,0.12)" : "var(--nav-hover)"}">${escapeHtml(label(e))}</button>`;
-            })
-            .join("");
-        }
-        function toggleLearningValue(e, t) {
-          const n = document.getElementById(e);
-          if (!n) return;
-          const o = (n.value || "")
-              .split(",")
-              .map((e) => e.trim())
-              .filter(Boolean),
-            r = new Set(o);
-          (r.has(t) ? r.delete(t) : r.add(t),
-            (n.value = Array.from(r).join(", ")));
-          n.dispatchEvent(new Event("input",{bubbles:true}));
-          [...document.getElementById(e+"-quick").children].find(b=>b.dataset.value===t)?.focus({preventScroll:true});
-        }
         function _hasDimension(e) {
           return (_telemetryDimensions || [])
             .map((e) => e.toLowerCase())
@@ -82,11 +8,6 @@
             ...(_telemetryPipeline || []),
             ...(_responsePipeline || []),
           ].some((t) => (t.stage || t.id) === e);
-        }
-        function _hasObjective(e) {
-          return (_learningEngine?.objectives || [])
-            .map((e) => e.toLowerCase())
-            .includes(e.toLowerCase());
         }
         function _renderMetricCard(e, t, n, o, r = "text-blue-400") {
           const icon = String(e || "activity").replace(/[^a-zA-Z0-9_-]/g, "");
@@ -383,8 +304,7 @@
             : "";
         }
         function renderLearningInsights() {
-          const e = document.getElementById("sec-learning-suggestions"),
-            t = document.getElementById("pipeline-analytics-status"),
+          const t = document.getElementById("pipeline-analytics-status"),
             n = document.getElementById("pipeline-analytics-summary"),
             o = document.getElementById("pipeline-analytics-cards"),
             applied = _securityInsights?.summary?.pipeline,
@@ -400,12 +320,7 @@
               n && (n.innerHTML = ""),
               o &&
                 (o.innerHTML =
-                  '<div class="text-xs" style="color: var(--text-subtle)">No live pipeline analytics yet.</div>'),
-              void (
-                e &&
-                (e.innerHTML =
-                  '<div class="rounded-xl border border-dashed px-4 py-6 text-xs text-center" style="border-color: var(--table-border); color: var(--text-subtle)">No suggestions loaded yet.</div>')
-              )
+                  '<div class="text-xs" style="color: var(--text-subtle)">No live pipeline analytics yet.</div>')
             );
           const i = _securityInsights.summary || {},
             summaryCount = value => Number.isSafeInteger(value) && value >= 0 ? value : "—",
@@ -466,25 +381,7 @@
             (o.innerHTML = c.length
               ? c.join("")
               : '<div class="text-xs" style="color: var(--text-subtle)">Traffic is coming in, but there are no visible capture fields yet. Add a capture step like Page Flow or Count Dimension to make the live analytics more useful.</div>'));
-          const d = _securityInsights.suggestions || [];
-          (e &&
-            (d.length
-              ? (e.innerHTML = `<div class="text-[10px] uppercase tracking-widest font-bold px-1" style="color: var(--text-subtle)">Suggested Additions (Not Active)</div>${d
-                  .map((e) => {
-                    const t =
-                        "warn" === e.severity
-                          ? "rgba(245,158,11,0.25)"
-                          : "rgba(59,130,246,0.25)",
-                      n = e.tool || "suggestion",
-                      o = e.suggested_stage
-                        ? `<button data-stage="${escapeHtml(e.suggested_stage)}" onclick="applySuggestedStage(this.dataset.stage)" class="btn-secondary px-2.5 py-1.5 rounded text-[9px] font-bold uppercase tracking-widest">Add</button>`
-                        : "";
-                    return `<div class="rounded-xl border p-4 space-y-3" style="border-color:${t}; background: var(--nav-hover)">\n                        <div class="flex items-start justify-between gap-3">\n                            <div>\n                                <div class="text-[10px] uppercase tracking-widest font-bold text-blue-300">${escapeHtml(n)}</div>\n                                <div class="text-sm mt-1" style="color: var(--text-main)">${escapeHtml(e.title)}</div>\n                            </div>\n                            ${o}\n                        </div>\n                        <div class="text-xs" style="color: var(--text-muted)">${escapeHtml(e.detail)}</div>\n                    </div>`;
-                  })
-                  .join("")}`)
-              : (e.innerHTML =
-                  '<div class="rounded-xl border border-dashed px-4 py-6 text-xs text-center" style="border-color: var(--table-border); color: var(--text-subtle)">No suggested additions right now. Your current setup covers what the analysis layer is seeing.</div>')),
-            lucide.createIcons());
+          lucide.createIcons();
         }
         async function fetchPipelineInsights() {
           try {
@@ -499,48 +396,66 @@
         async function refreshPipelineAnalytics() {
           await Promise.all([fetchPipelineInsights(), fetchPipelineLogs()]);
         }
-        function applySuggestedStage(e) {
-          const t = SECURITY_STAGE_LIBRARY.find((t) => t.id === e);
-          if (!t) return;
-          addPipelineStage(
-            "Response" === t.category || "Extensibility" === t.category
-              ? "response"
-              : "telemetry",
-            e,
-          );
-        }
         function showPipelineTargets() {
           const note=document.getElementById("pipeline-save-targets");
           if(!note)return;
-          const stacks=(_pipelineStacks||[]).map(stack=>pipelineTargetLabel(stack));
-          note.textContent="Viewing "+(window.getFleetScopeLabel?.()||"Entire fleet")+" · "+
-            (window.ivPipelineDraftDirty?"Unsaved changes · ":"")+(stacks.join(" · ")||"Loading stack targets…");
+          const current=getActivePipelineStack();
+          const busy=!!document.querySelector('#pipeline-stack-manager [aria-busy="true"]');
+          const dirty=window.ivPipelineDraftDirty;
+          if(current)note.textContent=(dirty?"Unsaved changes":"Saved settings")+" · "+pipelineTargetLabel(current);
+          for(const edit of document.querySelectorAll("#view-pipelines [data-pipeline-edit]"))
+            edit.disabled=!current||!starGatewayAllowed()||window.ivPipelineSaving;
+          const footer=document.getElementById("pb-change-count");
+          if(footer)footer.textContent=busy?"Finishing target selection…":dirty?
+            "Review all edits before approving. Changing Browse focus does not change these targets.":"No changes to review.";
+          for(const id of ["pb-review","pb-review-end","pb-discard"]){
+            const control=document.getElementById(id);
+            if(control)control.disabled=!current||!dirty||busy||window.ivPipelineSaving||!starGatewayAllowed();
+          }
         }
         window.addEventListener("iv:fleet-scope-change",showPipelineTargets);
-        function renderPipelineBuilder() {
+        async function discardPipelineChanges(){
+          const baseline=window.ivPipelineBaseline;
+          if(!baseline||!starGatewayAllowed()||!window.ivPipelineDraftDirty||window.ivPipelineSaving)return;
+          if(!await ivConfirm("Discard all unsaved pipeline and tool changes in this workspace?",{title:"Discard edits?",confirmText:"Discard edits"}))return;
+          if(!starGatewayAllowed()||baseline!==window.ivPipelineBaseline)return;
+          window.ivPipelineDraftDirty=false;
+          window.ivPipelineEditorRequested=false;
+          document.getElementById("pb-practice").hidden=true;
+          ensurePipelineStateFromPolicy(baseline,true);
+          const notice=document.getElementById("gateway-review-status");
+          notice.hidden=true;
+          const status=document.getElementById("pipeline-save-targets");
+          status.tabIndex=-1;
+          status.focus({preventScroll:true});
+          showToast("Draft discarded. Saved settings are unchanged.","info");
+          await fetchSecuritySettings();
+          if(document.activeElement===status&&starGatewayAllowed())document.getElementById("pb-stack").focus();
+        }
+        function renderPipelineBuilder(force=false) {
           showPipelineTargets();
-          if (shouldPreserveActiveView("pipelines")) return;
-          (persistActivePipelineStackFromEditor(),
-            renderPipelineStackManager(),
-            renderPipelineCatalog(),
-            renderPipelineList(
-              "sec-telemetry-pipeline",
-              _telemetryPipeline,
-              "telemetry",
-            ),
-            renderPipelineList(
-              "sec-response-pipeline",
-              _responsePipeline,
-              "response",
-            ),
-            renderCustomDefenseModules(),
-            renderLearningEngine(),
-            renderLearningTools());
-          const e = document.getElementById("sec-telemetry-dimensions");
-          if (e && typeof starDimensionFeedback==="function")starDimensionFeedback(e);
-          (e && (e.value = (_telemetryDimensions || []).join(", ")),
-            renderLearningInsights(),
-            lucide.createIcons());
+          const manager=document.getElementById("pipeline-stack-manager"),stack=getActivePipelineStack();
+          if(!stack||!manager||!window.ivGatewayStageEditor)return;
+          if(!force&&manager._displayedPipeline===stack)return;
+          manager._displayedPipeline=stack;
+          document.getElementById("pb-read-again").hidden=true;
+          document.getElementById("pb-practice").hidden=true;
+          renderPipelineStackManager();
+          checkPipelineEmptyState();
+          renderPipelineList("sec-telemetry-pipeline",_telemetryPipeline,"telemetry");
+          renderPipelineList("sec-response-pipeline",_responsePipeline,"response");
+          renderCustomDefenseModules();
+          renderLearningTools();
+          const dimensions=document.getElementById("sec-telemetry-dimensions");
+          if(dimensions){
+            dimensions.value=_telemetryDimensions.join(", ");
+            starDimensionFeedback(dimensions);
+          }
+          const score=document.getElementById("pb-example-score");
+          score.oninput=window.ivGatewayStageEditor.example;
+          document.getElementById("pb-apply-preset").onclick=()=>window.ivGatewayStageEditor.preset(document.getElementById("pb-preset").value);
+          window.ivGatewayStageEditor.example();
+          showPipelineTargets();
         }
         function parseJsonField(e, t) {
           const n = (e || "").trim();
@@ -553,9 +468,23 @@
         }
         function validatePipelineBeforeSave() {
           const errors = [];
+          const tools=_learningEngine?.custom_tools||[];
+          function related(items,key){
+            const api=window.ivGatewayStageEditor;
+            if(!api)return;
+            for(const item of items){
+              const error=api.draftError(item);
+              if(error)errors.push(key+" · "+error);
+              const fields=key==="Connected tools"?["input_contract","output_contract"]:["schema","ui_contract"];
+              if(fields.some(field=>!api.contract(item,field)))errors.push(key+" · A saved field could not be read.");
+            }
+          }
+          related(tools,"Connected tools");
           const stacks = Array.isArray(_pipelineStacks) && _pipelineStacks.length
             ? _pipelineStacks : [{ name: "Current stack", telemetry_pipeline: _telemetryPipeline, response_pipeline: _responsePipeline }];
           stacks.forEach((stack) => {
+            if(stack.id&&!(stack.name||"").trim())errors.push("Give each pipeline a name.");
+            related(stack.custom_defense_modules||[],(stack.name||"Pipeline")+" · Custom rules");
             if (typeof starDimensionsError==="function" && stack.telemetry_dimensions){
               const reason=starDimensionsError(stack.telemetry_dimensions);
               if(reason)errors.push((stack.name||"Stack")+" · "+reason);
@@ -573,231 +502,188 @@
           });
           return errors;
         }
-        function pipelineTargetLabel(stack, review=false) {
-          const workloads=stack.target_mode==="agents",
-            ids=(workloads ? stack.target_agent_ids : stack.target_launcher_host_ids)||[],
-            noun=workloads?"workload":"server",
-            scope=window.getFleetScope?.(),
-            hosts=window.__macroStatusPayload?.launcher_hosts||window.__latestStatusPayload?.launcher_hosts||[];
+        function pipelineTargetLabel(stack,review=false) {
+          const workloads=stack.target_mode==="agents",hosts=stack.target_mode==="launcher_hosts";
+          const ids=(workloads?stack.target_agent_ids:stack.target_launcher_host_ids)||[];
+          const scope=window.getFleetScope?.();
+          const servers=window.__macroStatusPayload?.launcher_hosts||window.__latestStatusPayload?.launcher_hosts||window.__launcherHosts||[];
+          const inventory=window.__launcherAgents||[];
+          const noun=workloads?"workload":"server";
           let target=review?"every app in this workspace":"Entire workspace";
-          if (workloads || stack.target_mode==="launcher_hosts") {
+          if(workloads||hosts){
             const names=ids.slice(0,3).map(id=>{
-              if(scope?.id===id && scope.label)return scope.label;
-              return (workloads?agentNames[id]:hosts.find(h=>h.host_id===id)?.name) || "Name unavailable";
+              const name=(workloads?(typeof agentNames!=="undefined"&&agentNames[id])||inventory.find(a=>a.agent_id===id)?.name:
+                servers.find(h=>h.host_id===id)?.name)||(scope?.id===id&&scope.label);
+              return (name||"Name unavailable")+(review?" · "+id.slice(0,8):"");
             });
             target=ids.length+" "+noun+(ids.length===1?"":"s")+(names.length?" ("+names.join(", ")+(ids.length>3?", …":"")+")":"");
           }
-          return (stack.name||"Stack")+(stack.enabled===false?" (disabled)":"")+" → "+target;
+          return (stack.name||"Pipeline")+(stack.enabled===false?" (disabled)":review?" (enabled)":"")+" → "+target;
         }
         function pipelineDraftSnapshot() {
-          const controls = [...(document.getElementById("view-pipelines")?.querySelectorAll("input,select,textarea") || [])].map((control) => ({ id: control.id || "", value: control.value, checked: !!control.checked }));
-          return JSON.stringify({ stacks: _pipelineStacks, telemetry: _telemetryPipeline, response: _responsePipeline, modules: _customDefenseModules, learning: _learningEngine, controls });
+          const controls=[...(document.getElementById("view-pipelines")?.querySelectorAll("input,select,textarea")||[])]
+            .map(control=>({id:control.id,value:control.value,checked:!!control.checked}));
+          return JSON.stringify({stacks:_pipelineStacks,telemetry:_telemetryPipeline,response:_responsePipeline,modules:_customDefenseModules,
+            learning:_learningEngine,revision:window.ivPipelineEditRevision,controls});
+        }
+        function pipelinePayload() {
+          const compile=step=>{
+            const {config_json,...rest}=step;
+            return {...rest,config:typeof config_json==="string"?parseJsonField(config_json,"Step settings"):step.config||{}};
+          };
+          const result={pipeline_stacks:_pipelineStacks.map(stack=>{
+            const {learning_engine,...fields}=stack;
+            return {...fields,telemetry_pipeline:stack.telemetry_pipeline.map(compile),response_pipeline:stack.response_pipeline.map(compile)};
+          })};
+          const first=result.pipeline_stacks[0];
+          if(first)for(const key of ["telemetry_dimensions","telemetry_pipeline","response_pipeline","custom_defense_modules"])
+            result[key]=first[key];
+          // Omit untouched workspace preferences. Blank display placeholders
+          // on a tool are not a request to remove a configured credential.
+          const base=window.ivPipelineBaseline;
+          if(base&&JSON.stringify(base.learning_engine)!==JSON.stringify(_learningEngine)){
+            result.learning_engine={..._learningEngine,custom_tools:(_learningEngine.custom_tools||[]).map(item=>{
+              const {api_key,api_key_configured,...saved}=item;
+              return saved;
+            })};
+          }
+          return result;
+        }
+        function pipelineChangeSummary() {
+          const base=window.ivPipelineBaseline;
+          const saved=base?.pipeline_stacks||[];
+          const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+          const lines=[];
+          for(const old of saved)if(!_pipelineStacks.some(item=>item.id===old.id))
+            lines.push("Remove "+pipelineTargetLabel(old,true));
+          for(const stack of _pipelineStacks){
+            const old=saved.find(item=>item.id===stack.id);
+            if(old&&same(old,stack))continue;
+            const changes=[];
+            const before=old||{};
+            if(!old)changes.push("New pipeline");
+            if(old&&stack.name!==before.name)changes.push("Renamed from "+before.name);
+            if(old&&stack.order!==before.order)changes.push("Order "+before.order+" → "+stack.order);
+            if(old&&stack.enabled!==before.enabled)changes.push(stack.enabled?"Enable pipeline":"Disable pipeline");
+            if(old&&["target_mode","target_agent_ids","target_launcher_host_ids"].some(k=>!same(stack[k],before[k])))
+              changes.push("Previously "+pipelineTargetLabel(before,true));
+            if(!same(stack.telemetry_dimensions,before.telemetry_dimensions))changes.push("Recorded fields changed");
+            for(const [key,label] of [["telemetry_pipeline","Observe"],["response_pipeline","Respond"]]){
+              if(same(stack[key],before[key]))continue;
+              const describe=(step,index)=>{
+                const prior=step.id?(before[key]||[]).find(s=>s.id===step.id):before[key]?.[index];
+                const title=step.name||getStageMeta(step.stage)?.title||"Step";
+                const cfg=parseJsonField(step.config_json,title);
+                const details=[];
+                if(step.enabled===false)details.push("disabled");
+                if(cfg.min_risk!==undefined)details.push("minimum "+cfg.min_risk+" points");
+                if(["block_request","tarpit_request","serve_deception"].includes(step.stage)){
+                  details.push("at "+(cfg.threshold||1)+" points");
+                  details.push(step.stage==="tarpit_request"?(cfg.delay_seconds||5)+" seconds":
+                    "HTTP "+(cfg.status||(step.stage==="block_request"?403:200)));
+                }
+                if(step.stage==="call_tool")details.push(cfg.tool||cfg.name||"No tool selected");
+                if(prior&&prior.config_json!==step.config_json){
+                  const previous=parseJsonField(prior.config_json,title);
+                  const edited=(window.ivGatewayStageEditor?.definitions?.(step)||[])
+                    .filter(field=>!same(previous[field.key],cfg[field.key])).map(field=>field.label.toLowerCase());
+                  details.push(edited.length?"changed "+edited.join(", "):"settings changed");
+                }
+                return (index+1)+". "+title+(details.length?" ("+details.join(", ")+")":"");
+              };
+              changes.push(label+" · "+(stack[key].map(describe).join(" → ")||"All steps removed"));
+            }
+            if(!same(stack.custom_defense_modules,before.custom_defense_modules)){
+              const rules=stack.custom_defense_modules.map((item,index)=>{
+                const cfg=window.ivGatewayStageEditor?.contract?.(item,"schema")||{};
+                const match=[item.trigger,...(Array.isArray(cfg.methods)?cfg.methods:[]),
+                  ...(Array.isArray(cfg.path_contains)?cfg.path_contains:[])].filter(Boolean);
+                if(cfg.headers&&Object.keys(cfg.headers).length)match.push("header conditions");
+                const effect=({score:"add "+(cfg.score||10)+" points",block:"block with HTTP "+(cfg.status||403),
+                  deceive:"return HTTP "+(cfg.status||200),tarpit:"delay "+(cfg.delay_seconds||5)+" seconds",
+                  annotate:"attach fields"})[cfg.action||"annotate"]||"custom action";
+                return (index+1)+". "+(item.name||"Rule")+" · "+
+                  (match.length?match.join(", "):"all requests")+" → "+effect;
+              });
+              changes.push("Custom rules · "+(rules.join("\n")||"None"));
+            }
+            lines.push(pipelineTargetLabel(stack,true)+"\n"+changes.join("\n"));
+          }
+          if(base&&!same(base.learning_engine,_learningEngine))lines.push("Connected tools changed for the entire workspace. "+
+            ((_learningEngine.custom_tools||[]).map(t=>t.name||"Unnamed tool").join(", ")||"All tools removed."));
+          return lines.join("\n\n");
         }
         async function savePipelineBuilder() {
-          if (window.ivDashboardAccess?.paused || APP_STATE.payment_required || APP_STATE.workspace_locked)
-            return showToast("Resolve workspace access before saving a pipeline.", "error");
+          const blocked=()=>window.ivDashboardAccess?.paused||APP_STATE.payment_required||APP_STATE.workspace_locked||
+            (typeof starGatewayAllowed==="function"&&!starGatewayAllowed());
+          if(blocked())return showToast("Resolve workspace access before saving a pipeline.","error");
+          if(window.ivPipelineSaving)return;
+          if(document.getElementById("pipeline-stack-manager")?.querySelector('[aria-busy="true"]'))
+            return showToast("Wait for the target selection to finish.","info");
           persistActivePipelineStackFromEditor();
-          const validationErrors = validatePipelineBeforeSave();
+          const validationErrors=validatePipelineBeforeSave();
           if(window.ivGatewayStageEditor?.reviewFeedback?.(validationErrors))return;
-          if (validationErrors.length) return showToast(validationErrors[0], "error");
-          const reviewedDraft = pipelineDraftSnapshot();
-          if (!APP_STATE.demo_mode) {
-            const targets = (_pipelineStacks || []).map(stack=>pipelineTargetLabel(stack,true)).join("\n") || "Current stack: every app in this workspace";
-            if (!(await ivConfirm(`Apply the reviewed pipeline configuration to these targets?\n\n${targets}\n\nCapture and action stages can change live gateway decisions.`, { title: "Review pipeline targets", confirmText: "Continue to approval" }))) return;
-            if (window.ivDashboardAccess?.paused || APP_STATE.payment_required || APP_STATE.workspace_locked) return;
+          if(validationErrors.length)return showToast(validationErrors[0],"error");
+          const summary=pipelineChangeSummary();
+          if(window.ivPipelineBaseline&&!summary){
+            window.ivPipelineDraftDirty=false;
+            window.showPipelineTargets?.();
+            return showToast("No changes to save.","info");
           }
-          APP_STATE.demo_mode
-            ? showToast("Demo validation passed. Saving requires your own workspace.", "info")
-            : showActionPrompt(
-                "Update Security Pipelines & Adaptive Engine",
-                async (e) => {
-                  try {
-                    if (window.ivDashboardAccess?.paused || APP_STATE.payment_required || APP_STATE.workspace_locked) throw new Error("Workspace access changed. Review the pipeline again.");
-                    if (pipelineDraftSnapshot() !== reviewedDraft) throw new Error("The pipeline draft or targets changed after review. Review and approve the new configuration.");
-                    const t = validatePipelineBeforeSave();
-                    if (t.length) throw new Error(t[0]);
-                    const n = _telemetryPipeline.map((e, t) => ({
-                        ...e,
-                        order: t + 1,
-                        config: parseJsonField(
-                          e.config_json || "{}",
-                          `${e.name || e.stage} config`,
-                        ),
-                      })),
-                      o = _responsePipeline.map((e, t) => ({
-                        ...e,
-                        order: t + 1,
-                        config: parseJsonField(
-                          e.config_json || "{}",
-                          `${e.name || e.stage} config`,
-                        ),
-                      })),
-                      r = _customDefenseModules.map((e, t) => ({
-                        ...e,
-                        schema: parseJsonField(
-                          e.schema_json || "{}",
-                          `Custom module ${t + 1} schema`,
-                        ),
-                        ui_contract: parseJsonField(
-                          e.ui_contract_json || "{}",
-                          `Custom module ${t + 1} UI contract`,
-                        ),
-                      }));
-                    persistActivePipelineStackFromEditor();
-                    const s = (_learningEngine.custom_tools || []).map(
-                        (e, t) => ({
-                          ...e,
-                          input_contract: parseJsonField(
-                            e.input_contract_json || "{}",
-                            `Learning tool ${t + 1} input contract`,
-                          ),
-                          output_contract: parseJsonField(
-                            e.output_contract_json || "{}",
-                            `Learning tool ${t + 1} output contract`,
-                          ),
-                        }),
-                      ),
-                      a = (_pipelineStacks || [])
-                        .slice()
-                        .sort((e, t) => (e.order || 9999) - (t.order || 9999))
-                        .map((e, t) => {
-                          const n =
-                            "launcher_hosts" === e.target_mode
-                              ? (window.__launcherAgents || [])
-                                  .filter((t) =>
-                                    (e.target_launcher_host_ids || []).includes(
-                                      t.launcher_host_id,
-                                    ),
-                                  )
-                                  .map((e) => e.agent_id)
-                              : e.target_agent_ids || [];
-                          return {
-                            ...e,
-                            order: t + 1,
-                            target_agent_ids: n,
-                            telemetry_pipeline: Array.isArray(
-                              e.telemetry_pipeline,
-                            )
-                              ? e.telemetry_pipeline.map((t, n) => ({
-                                  ...t,
-                                  order: n + 1,
-                                  config: parseJsonField(
-                                    t.config_json || "{}",
-                                    `${e.name} telemetry stage ${n + 1} config`,
-                                  ),
-                                }))
-                              : [],
-                            response_pipeline: Array.isArray(
-                              e.response_pipeline,
-                            )
-                              ? e.response_pipeline.map((t, n) => ({
-                                  ...t,
-                                  order: n + 1,
-                                  config: parseJsonField(
-                                    t.config_json || "{}",
-                                    `${e.name} response stage ${n + 1} config`,
-                                  ),
-                                }))
-                              : [],
-                            custom_defense_modules: Array.isArray(
-                              e.custom_defense_modules,
-                            )
-                              ? e.custom_defense_modules.map((t, n) => ({
-                                  ...t,
-                                  schema: parseJsonField(
-                                    t.schema_json || "{}",
-                                    `${e.name} module ${n + 1} schema`,
-                                  ),
-                                  ui_contract: parseJsonField(
-                                    t.ui_contract_json || "{}",
-                                    `${e.name} module ${n + 1} UI contract`,
-                                  ),
-                                }))
-                              : [],
-                          };
-                        }),
-                      i = a[0] || {},
-                      l = {
-                        telemetry_dimensions:
-                          i.telemetry_dimensions ||
-                          (
-                            document.getElementById("sec-telemetry-dimensions")
-                              .value || ""
-                          )
-                            .split(",")
-                            .map((e) => e.trim())
-                            .filter(Boolean),
-                        telemetry_pipeline: i.telemetry_pipeline || n,
-                        response_pipeline: i.response_pipeline || o,
-                        custom_defense_modules: i.custom_defense_modules || r,
-                        pipeline_stacks: a,
-                        learning_engine: {
-                          enabled:
-                            document.getElementById("sec-learn-enabled")
-                              .checked,
-                          mode: document.getElementById("sec-learn-mode").value,
-                          allowed_tools: (
-                            document.getElementById("sec-learn-tools").value ||
-                            ""
-                          )
-                            .split(",")
-                            .map((e) => e.trim())
-                            .filter(Boolean),
-                          sources: (
-                            document.getElementById("sec-learn-sources")
-                              .value || ""
-                          )
-                            .split(",")
-                            .map((e) => e.trim())
-                            .filter(Boolean),
-                          objectives: (
-                            document.getElementById("sec-learn-objectives")
-                              .value || ""
-                          )
-                            .split(",")
-                            .map((e) => e.trim())
-                            .filter(Boolean),
-                          auto_apply_safe_suggestions: document.getElementById(
-                            "sec-learn-autoapply",
-                          ).checked,
-                          notes:
-                            document.getElementById("sec-learn-notes").value ||
-                            "",
-                          custom_tools: s,
-                        },
-                      },
-                      c = await fetch("/client/api/security/global", {
-                        method: "POST",
-                        headers: {
-                          ...(window.ivPipelineEditRevision?{"If-Match":window.ivPipelineEditRevision}:{}),
-                          "Content-Type": "application/json",
-                          "X-Infraveil-Approval": e,
-                        },
-                        body: JSON.stringify(l),
-                      });
-                    if (!c.ok) {
-                      const e = await c.json().catch(() => ({}));
-                      throw new Error(
-                        e.error || "Failed to save pipeline builder",
-                      );
-                    }
-                    window.ivPipelineDraftDirty = pipelineDraftSnapshot() !== reviewedDraft;
-                    (showToast(window.ivPipelineDraftDirty ? "Reviewed pipeline saved. Your newer local draft changes are still unsaved." : "Reviewed pipeline saved. Verify the runtime's applied decisions and receipt.", "info"),
-                      await fetchSecuritySettings(),
-                      await fetchPipelineInsights());
-                  } catch (e) {
-                    showToast(
-                      e.message || "Failed to save pipeline builder",
-                      "error",
-                    );
-                  }
-                },
-              );
+          const reviewedDraft=pipelineDraftSnapshot();
+          if(APP_STATE.demo_mode){
+            const review=document.getElementById("pb-practice");
+            if(review){
+              document.getElementById("pb-practice-changes").textContent=summary;
+              review.hidden=false;review.focus();
+            }
+            return showToast("Demo validation passed. Saving requires your own workspace.","info");
+          }
+          if(window.ivGatewayStageEditor&&(!window.ivPipelineBaseline||!window.ivPipelineEditRevision))return showToast("Reload saved pipelines before reviewing changes.","error");
+          const changes=summary||"Current pipeline · every app in this workspace";
+          if(!await ivConfirm(changes+"\n\nThese changes can affect live gateway requests. Continue only if the targets and order are correct.",
+            {title:"Review pipeline changes",confirmText:"Continue to approval"}))return;
+          if(blocked())return;
+          if(pipelineDraftSnapshot()!==reviewedDraft)return showToast("The pipeline changed after review. Review the new draft.","error");
+          showActionPrompt("Update pipelines",async approval=>{
+            try{
+              if(blocked())throw Error("Workspace access changed. Review the pipeline again.");
+              if(pipelineDraftSnapshot()!==reviewedDraft)throw Error("The pipeline draft or targets changed after review. Review the new configuration.");
+              const errors=validatePipelineBeforeSave();
+              if(errors.length)throw Error(errors[0]);
+              const payload=pipelinePayload();
+              window.ivPipelineSaving=true;
+              window.showPipelineTargets?.();
+              const saved=await fetch("/client/api/security/global",{
+                method:"POST",headers:{
+                  ...(window.ivPipelineEditRevision?{"If-Match":window.ivPipelineEditRevision}:{}),
+                  "Content-Type":"application/json","X-Infraveil-Approval":approval
+                },body:JSON.stringify(payload)
+              });
+              const receipt=await saved.json().catch(()=>({}));
+              if(saved.status===412)throw Error("Saved settings changed. Your draft is still here. Use Discard edits to load the latest settings, then review again.");
+              if(!saved.ok||receipt.success!==true)throw Error(receipt.error||"The save could not be confirmed. Check saved settings before retrying.");
+              if(blocked())return;
+              window.ivPipelineDraftDirty=pipelineDraftSnapshot()!==reviewedDraft;
+              showToast(window.ivPipelineDraftDirty?"Reviewed changes saved. Your newer edits are still a draft.":
+                "Pipeline settings saved. Check reported requests to verify the outcome.","info");
+              await fetchSecuritySettings();
+              await fetchPipelineInsights();
+            }catch(error){
+              const message=error.message||"Pipeline settings could not be saved.";
+              const notice=document.getElementById("gateway-review-status");
+              if(notice&&!blocked()){notice.textContent=message;notice.hidden=false;}
+              showToast(message,"error");
+            }finally{
+              window.ivPipelineSaving=false;
+              window.showPipelineTargets?.();
+            }
+          });
         }
         async function exportPipelineStack(button=document.activeElement) {
           const allowed=reportAccess("security.manage");
           if(!allowed()||activeExport)return;
-          const report=reportStatus(button,"Saved pipeline configuration · All stacks");
+          const report=reportStatus(button,"Saved settings · All pipelines");
           const request=activeExport=new AbortController();
           const timeout=setTimeout(()=>request.abort(),12000);
           try {
@@ -824,7 +710,7 @@
         }
         async function resetPipelineBuilderToDefault() {
           if (!(await ivConfirm("Replace the local pipeline draft with defaults? Nothing will be applied to your servers until you review and save.", { title: "Reset draft", confirmText: "Reset draft" }))) return;
-          ensurePipelineStateFromPolicy(JSON.parse(JSON.stringify(DEFAULT_PIPELINE_STACK)), true);
+          ensurePipelineStateFromPolicy({...JSON.parse(JSON.stringify(DEFAULT_PIPELINE_STACK)),enabled:false}, true);
           window.ivPipelineDraftDirty = true;
           renderPipelineBuilder();
           showToast("Local draft reset to defaults. Review targets and save deliberately to apply.", "info");
@@ -841,35 +727,64 @@
             });
         }
         async function handlePipelineImport(event) {
-          const file = event.target.files && event.target.files[0];
-          if (!file) return;
-          try {
-            if (file.size > 1024 * 1024) throw new Error("Pipeline files must be at most 1 MiB.");
-            const parsed = JSON.parse(await file.text());
-            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Import a pipeline object, not an array or scalar.");
-            const candidate = parsed.stack || parsed.global || parsed;
-            if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) throw new Error("The imported stack must be an object.");
-            if (!Array.isArray(candidate.pipeline_stacks) && !Array.isArray(candidate.telemetry_pipeline) && !Array.isArray(candidate.response_pipeline)) throw new Error("The file must contain pipeline_stacks or capture/action pipeline arrays.");
-            const stacks = candidate.pipeline_stacks || [candidate];
-            if (stacks.length > 100) throw new Error("Import at most 100 stacks at a time.");
-            stacks.forEach((stack) => {
-              if (!stack || typeof stack !== "object" || Array.isArray(stack)) throw new Error("Each stack must be an object.");
-              if (stack.id && !/^[A-Za-z0-9:_-]{1,100}$/.test(String(stack.id))) throw new Error("Stack IDs may contain only letters, digits, colon, underscore and dash.");
-              ["telemetry_pipeline", "response_pipeline"].forEach((key) => {
-                if (stack[key] !== undefined && !Array.isArray(stack[key])) throw new Error(`${key} must be an array.`);
-                if ((stack[key] || []).length > 200) throw new Error("Import at most 200 stages per pipeline.");
-                (stack[key] || []).forEach((stage) => { if (!stage || typeof stage !== "object" || Array.isArray(stage) || !SECURITY_STAGE_LIBRARY.some((known) => known.id === stage.stage)) throw new Error("Each imported stage must name a supported builder stage."); });
-              });
-            });
-            if (!(await ivConfirm("Replace the local draft with this imported pipeline? Review stages and targets before explicitly saving. Importing does not apply live policy.", { title: "Import draft", confirmText: "Import draft" }))) return;
-            ensurePipelineStateFromPolicy(candidate, true);
-            window.ivPipelineDraftDirty = true;
-            const errors = validatePipelineBeforeSave();
+          const file=event.target.files?.[0];
+          if(!file)return;
+          // Validate the whole file before replacing any draft object. Old
+          // contract strings are retained and edited through the same fields.
+          const invalid=message=>{throw Error(message);};
+          const object=value=>value&&typeof value==="object"&&!Array.isArray(value);
+          try{
+            if(file.size>1024*1024)invalid("Pipeline files must be at most 1 MiB.");
+            const parsed=JSON.parse(await file.text());
+            const candidate=parsed?.stack||parsed?.global||parsed;
+            if(!object(candidate))invalid("Choose an exported pipeline file.");
+            if(!Array.isArray(candidate.pipeline_stacks)&&!Array.isArray(candidate.telemetry_pipeline)&&!Array.isArray(candidate.response_pipeline))
+              invalid("The file must contain saved pipelines or steps.");
+            const stacks=candidate.pipeline_stacks||[candidate];
+            if(!Array.isArray(stacks)||!stacks.length||stacks.length>32)invalid("Choose a file containing 1 to 32 pipelines.");
+            const ids=new Set();
+            for(const [index,stack] of stacks.entries()){
+              if(!object(stack))invalid("A pipeline in this file could not be read.");
+              const id=stack.id??(index?"stack-"+(index+1):DEFAULT_PIPELINE_STACK.id);
+              if(typeof id!=="string"||!/^[A-Za-z0-9:_-]{1,100}$/.test(id)||ids.has(id))invalid("Each pipeline needs a valid, unique identifier.");
+              ids.add(id);
+              if(stack.name!==undefined&&typeof stack.name!=="string"||
+                stack.enabled!==undefined&&typeof stack.enabled!=="boolean"||
+                stack.order!==undefined&&(!Number.isInteger(stack.order)||stack.order<1||stack.order>32))
+                invalid("Check each pipeline’s name, order and enabled state.");
+              if(stack.target_mode!==undefined&&!["all","agents","launcher_hosts"].includes(stack.target_mode))
+                invalid("A pipeline has an unsupported target. Choose another export.");
+              for(const [key,limit] of [["target_agent_ids",10000],["target_launcher_host_ids",2000],["telemetry_dimensions",64]]){
+                const values=stack[key];
+                if(values!==undefined&&(!Array.isArray(values)||values.length>limit||values.some(item=>typeof item!=="string")))
+                  invalid("Check the exported targets and recorded fields.");
+              }
+              for(const key of ["telemetry_pipeline","response_pipeline"]){
+                const steps=stack[key]===undefined?[]:stack[key];
+                if(!Array.isArray(steps)||steps.length>64)invalid("Import up to 64 steps per group.");
+                for(const step of steps){
+                  if(!object(step)||!SECURITY_STAGE_LIBRARY.some(known=>known.id===step.stage))invalid("A step in this file is not supported.");
+                  if(!object(step.config??JSON.parse(step.config_json||"{}")))invalid("Check the settings of each step.");
+                }
+              }
+              const modules=stack.custom_defense_modules===undefined?[]:stack.custom_defense_modules;
+              if(!Array.isArray(modules)||modules.length>32||modules.some(item=>!object(item)))
+                invalid("Each pipeline supports up to 32 custom rules.");
+            }
+            if(candidate.learning_engine!==undefined){
+              const engine=candidate.learning_engine;
+              if(!object(engine)||engine.custom_tools!==undefined&&(!Array.isArray(engine.custom_tools)||engine.custom_tools.some(item=>!object(item))))
+                invalid("The connected tools in this file could not be read.");
+            }
+            if(!await ivConfirm("Replace the local draft with this file? Importing does not change the saved policy.",
+              {title:"Import draft",confirmText:"Import draft"}))return;
+            if(window.ivGatewayStageEditor&&!starGatewayAllowed())return;
+            ensurePipelineStateFromPolicy(candidate,true);
+            window.ivPipelineDraftDirty=true;
+            const errors=validatePipelineBeforeSave();
             renderPipelineBuilder();
-            showToast(errors.length ? `Imported local draft needs review: ${errors[0]}` : "Imported into the local draft. Review targets and save deliberately to apply.", errors.length ? "error" : "info");
-          } catch (error) {
-            showToast(error.message || "Invalid pipeline file.", "error");
-          } finally {
-            event.target.value = "";
-          }
+            showToast(errors.length?"Imported draft needs review. "+errors[0]:"Draft imported. Review the targets and steps before approval.",errors.length?"error":"info");
+          }catch(error){
+            showToast(error instanceof SyntaxError?"Choose a valid pipeline export. The current draft is unchanged.":error.message||"Could not import this file.","error");
+          }finally{event.target.value="";}
         }

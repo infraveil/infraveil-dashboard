@@ -269,12 +269,12 @@
           { key: "entrypoint", type: "text", skipIf: (a) => a.kind === "external", q: "Optional: what is the main file or binary?", help: "This is metadata for humans. It does not upload a repository. Confirm that your command can access this file in the declared runtime environment." },
           { key: "unit", type: "text", skipIf: (a) => a.kind !== "external", q: "Which existing systemd service?", help: "Use its full unit name, such as my-api.service. The agent observes this existing service; it does not take over the process or run start/install commands." },
           { key: "working_directory", type: "text", skipIf: (a) => a.kind !== "external", q: "Where is that service's app directory?", help: "Enter the absolute directory on your Linux server, such as /opt/my-api. This must match your real systemd service; the wizard does not create the directory." },
-          { key: "health", type: "text", q: "Which local health path should we check?", help: "Enter a path such as /health that returns a successful response on the service's local port. Use a local path, without a domain." },
+          { key: "health", type: "text", q: "Which local health path should we check?", help: "Use a local path such as /health, without a domain." },
           { key: "port", type: "port", q: "What port does your app listen on?", help: "Enter the local port your service listens on. The gateway uses this port to reach your app." },
           { key: "route", type: "text", q: "Which incoming route belongs to this app?", help: "Use a path such as /api/* or /* for all routes. Additional existing routes remain in the contract." },
           { key: "gateway", type: "port", q: "Which free port should the gateway use?", help: "Choose a different port from the app's local port. Configure your existing reverse proxy or clients to send traffic through this gateway. Only requests routed through it are observed and protected; direct app traffic and unrelated host traffic are not intercepted." },
           { key: "install", type: "text", skipIf: (a) => a.kind === "external", q: "Optional: how do dependencies get prepared?", help: "Leave this blank when dependencies already exist. Use it only when you explicitly want an install/prep command run in the managed runtime environment." },
-          { key: "start", type: "text", skipIf: (a) => a.kind === "external", q: "What long-running command should we supervise?", help: "Use the actual foreground command, such as npm start or python app.py. A one-shot systemctl start or detached docker compose up -d command is not the app process; use Existing systemd service for supported external observation instead." },
+          { key: "start", type: "text", skipIf: (a) => a.kind === "external", q: "What long-running command should we supervise?", help: "Use the command that keeps the app running in the foreground. Avoid commands that start another process and exit." },
           { key: "review", type: "review", q: "Review your setup", help: "" },
         ];
         let _runtimeWiz = null, _runtimeWizardDismissed = false;
@@ -360,7 +360,7 @@
           }
           runtimeWizardReturnFocus = document.activeElement;
           closeMenus();
-          _runtimeWiz = { step: 0, shellBuilt: false, a: { kind: "python", entrypoint: "", port: 8080, gateway: 18443, route: "/*", install: "", start: "", unit: "my-api.service", working_directory: "/opt/my-api", health: "/health" } };
+          _runtimeWiz = { step: 0, shellBuilt: false, a: { kind: "python", entrypoint: "", port: 8080, gateway: 18443, route: "/*", install: "", start: "", unit: "my-api.service", working_directory: "/opt/my-api", health: "" } };
           Object.assign(_runtimeWiz,{source,previous,target:readTargetId()});
           let existingService = false;
           try {
@@ -370,15 +370,15 @@
               existingService = true;
               _runtimeWiz.a.kind = s.runtime || "python";
               _runtimeWiz.a.entrypoint = s.entrypoint || "";
-              _runtimeWiz.a.port = s.port || 8080;
+              _runtimeWiz.a.port = s.port ?? 8080;
               _runtimeWiz.a.route = (m.routes || []).find(route => route.service === s.name)?.path || "/*";
               _runtimeWiz.a.install = s.install || "";
               _runtimeWiz.a.start = s.start || "";
               _runtimeWiz.a.unit = s.unit || "my-api.service";
               _runtimeWiz.a.working_directory = s.working_directory || "/opt/my-api";
-              _runtimeWiz.a.health = s.health || "/health";
+              _runtimeWiz.a.health = s.health ?? "";
             }
-            if (m && m.gateway && m.gateway.listen) _runtimeWiz.a.gateway = m.gateway.listen;
+            _runtimeWiz.a.gateway = m?.gateway?.listen ?? m?.listen ?? _runtimeWiz.a.gateway;
           } catch (e) {}
           if (!existingService) _applyRuntimeWizDefaults();
           const embedded = !!el.closest("#contract-wiring");
@@ -451,17 +451,22 @@
             inp.focus();
             return false;
           };
-          let v = inp.value.trim();
+          // Do not silently trim a health path the raw validator would reject.
+          let v = step.key === "health" ? inp.value : inp.value.trim();
           if (step.type === "port") {
             if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 65535) return fail("Enter a whole port number from 1 to 65535.");
             v = Number(v);
-            if (step.key === "gateway" && v === Number(_runtimeWiz.a.port)) return fail("Gateway and app ports must be different. The app uses "+_runtimeWiz.a.port+". Change the gateway here or go back to the app port.");
+            if (step.key === "gateway" && v === Number(_runtimeWiz.a.port)) {
+              const appPortStep = RUNTIME_WIZ_STEPS.filter((_,i) => _wizStepVisible(i)).findIndex(s => s.key === "port") + 1;
+              return fail("Gateway and app ports must be different. The app uses "+_runtimeWiz.a.port+". Change the gateway here or edit the app port in step "+appPortStep+".");
+            }
           }
           if (step.key === "route" && !window.InfraveilUI.isLocalRoute(v)) return fail("Enter a local route such as /api/*.");
           if (step.key === "start" && !v) return fail("Enter the long-running start command.");
           if (step.key === "unit" && !/^[A-Za-z0-9_.@-]{1,128}\.service$/.test(v)) return fail("Enter a full systemd .service unit name.");
           if (step.key === "working_directory" && (!v.startsWith("/") || v.includes("\0"))) return fail("Enter an absolute directory on the server.");
-          if (step.key === "health" && !window.InfraveilUI.isLocalHealthPath(v)) return fail("Enter a local health path such as /health.");
+          if (step.key === "health" && !window.InfraveilUI.isLocalHealthPath(v, _runtimeWiz.a.kind === "external"))
+            return fail("Enter a local health path such as /health.");
           _runtimeWiz.a[step.key] = v;
           return true;
         }
@@ -478,26 +483,33 @@
             const changes = [];
             function compare(before,after,path){
               if(before===after)return;
-              if(after && typeof after==="object" && (!before || typeof before==="object")){
+              if(after && typeof after==="object" && (before===undefined || (before && typeof before==="object")) &&
+                 (Object.keys(after).length || before !== undefined)){
                 for(const key of new Set([...Object.keys(before || {}),...Object.keys(after)])){
-                  compare(before?.[key],after[key],path?path+"."+key:key);
+                  const field = Array.isArray(after) ? path+"["+key+"]" : path ? path+"."+key : key;
+                  compare(before?.[key],after[key],field);
                 }
                 return;
               }
               const describe=value=>value===undefined?"absent":JSON.stringify(value);
-              changes.push(escapeCodeHtml(path+" · "+describe(before)+" → "+describe(after)));
+              // Put the values on their own line so a short path stays together on a phone.
+              changes.push(escapeCodeHtml(path)+"<br>"+escapeCodeHtml(describe(before)+" → "+describe(after)));
             }
             compare(previous,manifest,"");
-            return `<div class="runtime-wiz-summary"><strong>${escapeCodeHtml(readTarget())}</strong> · ${isDemo()?"This demo keeps changes in the current tab only.":"Review the draft before saving."} Nothing starts when you apply a draft.</div>
+            const error = wizardError(manifest);
+            return `<div class="runtime-wiz-summary"><strong>${escapeCodeHtml(readTarget())}</strong> · ${isDemo()?"This demo keeps changes in the current tab only.":"Review the draft before saving."} Nothing starts when you apply a draft.
+                ${manifest.port_allocation?.mode === "automatic" ? "The ports below are preferences. The host reports the assigned ports." : ""}
+                ${error ? `<p id="runtime-wiz-error" role="alert">${escapeCodeHtml(error)} Review the JSON before applying changes.</p>` : ""}
+              </div>
               <dl class="runtime-wiz-dl">
                 <div><dt>Incoming route</dt><dd>${escapeCodeHtml(a.route)} → ${escapeCodeHtml(manifest.services[0].name)}</dd></div>
-                <div><dt>Health path</dt><dd>${escapeCodeHtml(a.health)}</dd></div>
+                <div><dt>Health path</dt><dd>${escapeCodeHtml(a.health || "None configured")}</dd></div>
                 <div><dt>Runtime</dt><dd>${escapeCodeHtml(k.label)}</dd></div>
                 <div><dt>Install</dt><dd>${escapeCodeHtml(a.install || "— none —")}</dd></div>
                 <div><dt>Start</dt><dd>${escapeCodeHtml(a.start || "— none —")}${a.start ? '<div><button type="button" id="runtime-wiz-copy" class="ns-link">Copy command</button></div>' : ""}</dd></div>
                 <div><dt>App port (PORT)</dt><dd>${escapeCodeHtml(String(a.port))}</dd></div>
-                <div><dt>Gateway contract</dt><dd>${escapeCodeHtml(String(a.gateway))}</dd></div>
-                <div><dt>Liveness</dt><dd>${a.kind === "external" ? "systemd state + local health" : "process + configured health checks"}</dd></div>
+                <div><dt>Gateway port</dt><dd>${escapeCodeHtml(String(a.gateway))}</dd></div>
+                <div><dt>Liveness</dt><dd>${a.kind === "external" ? "systemd state and local health" : a.health ? "Process and local health" : "Process only"}</dd></div>
                 ${a.kind === "external" ? `<div><dt>Unit</dt><dd>${escapeCodeHtml(a.unit)}</dd></div><div><dt>Server directory</dt><dd>${escapeCodeHtml(a.working_directory)}</dd></div>` : ""}
                 <div><dt>Changes from the current editor</dt><dd>${changes.join("<br>") || "No changes"}</dd></div>
               </dl>`;
@@ -505,7 +517,7 @@
           const val = a[step.key], numeric = step.type === "port" ? 'inputmode="numeric"' : "";
           let extra = "";
           if (step.key === "gateway") {
-            extra = `<div class="runtime-wiz-callout"><i data-lucide="git-merge" class="w-5 h-5"></i><div><h4>A separate routed listener</h4><p>Only traffic sent through this listener's routes is observed. External systemd mode binds it to loopback: point your existing reverse proxy at it. Confirm the port is free on the host.</p></div></div>`;
+            extra = `<div class="runtime-wiz-callout"><i data-lucide="git-merge" class="w-5 h-5"></i><div><h4>A separate routed listener</h4><p>${a.kind === "external" ? "For an existing service the gateway listens on loopback. Point your reverse proxy at it." : "Point your reverse proxy or clients at the gateway to route requests to your app."} Confirm the port is free on the host.</p></div></div>`;
           }
           return `<input id="runtime-wiz-input" class="runtime-wiz-input" aria-labelledby="runtime-wiz-question" ${numeric} value="${escapeCodeHtml(val == null ? "" : String(val))}" onkeydown="if(event.key==='Enter'){event.preventDefault();runtimeWizNext();}"><p id="runtime-wiz-error" role="alert"></p>${extra}`;
         }
@@ -555,9 +567,12 @@ function renderSetupStep(host,step) {
         function renderRuntimeWizard() {
           const host = document.getElementById("runtime-wizard-body");
           if (!host || !_runtimeWiz) return;
-          const step = RUNTIME_WIZ_STEPS[_runtimeWiz.step];
+          const step = { ...RUNTIME_WIZ_STEPS[_runtimeWiz.step] };
+          if (step.key === "health") step.help += _runtimeWiz.a.kind === "external"
+            ? " Monitoring an existing service requires a health path."
+            : " Leave this blank to check only whether the process is running.";
           const visible = RUNTIME_WIZ_STEPS.filter((s, i) => _wizStepVisible(i));
-          const total = visible.length, curr = visible.indexOf(step) + 1;
+          const total = visible.length, curr = visible.indexOf(RUNTIME_WIZ_STEPS[_runtimeWiz.step]) + 1;
           const signedSetup=document.body?.classList?.contains("iv-signed") && !isDemo() && host.closest("#contract-wiring");
           if (!_runtimeWiz.shellBuilt) {
             if (signedSetup) {
@@ -601,6 +616,12 @@ function renderSetupStep(host,step) {
             ${isReview
               ? `<div class="flex gap-2"><button type="button" class="btn-secondary px-5 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="finishRuntimeWizard(false)">Apply draft</button>${isDemo() ? "" : `<button type="button" class="btn-primary px-5 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="finishRuntimeWizard(true)">Save and deploy</button>`}</div>`
               : `<button type="button" class="btn-primary px-6 py-3 rounded-lg text-xs font-bold uppercase tracking-widest" onclick="runtimeWizNext()">Continue</button>`}`;
+          if (actions && isReview && stepHost?.querySelector?.("#runtime-wiz-error")) {
+            for (const action of actions.querySelectorAll(":scope > div > button")) {
+              action.disabled = true;
+              action.setAttribute("aria-describedby", "runtime-wiz-error");
+            }
+          }
           refreshIcons();
           focusRuntimeWizard();
 if (document.body?.classList?.contains("iv-signed")) {
@@ -627,28 +648,51 @@ if (document.body?.classList?.contains("iv-signed")) {
             requestAnimationFrame(align);
           }
         }
+        function wizardError(manifest) {
+          if (manifest.services.some(service => (service.runtime === "external") !== (_runtimeWiz.a.kind === "external")))
+            return "Managed and external systemd services need separate workload contracts. Review the existing additional services before changing mode.";
+          if (!window.InfraveilUI.validateManifestStructure) return "Contract validation is unavailable. Reload before continuing.";
+          try { window.InfraveilUI.validateManifestStructure(manifest); }
+          catch (error) { return error.message; }
+          return "";
+        }
         function wizardDraft() {
-          const a = _runtimeWiz.a, gateway = Number(a.gateway) || 18443, port = Number(a.port) || 8080;
+          const a = _runtimeWiz.a;
           const previous = _runtimeWiz.base || _runtimeWiz.previous;
           const previousService = (previous.services || [])[0] || {};
+          const editing = !!_runtimeWiz.previous.services?.length;
+          // Preserve absent optional fields and legacy numeric strings on an unchanged edit.
+          const port = Number(previousService.port) === a.port ? previousService.port : a.port;
+          const gateway = Number(previous.gateway?.listen) === a.gateway ? previous.gateway.listen : a.gateway;
           const svc = a.kind === "external"
             ? { ...previousService, name: previousService.name || "app", runtime: "external", manager: "systemd", unit: a.unit, working_directory: a.working_directory, health: a.health, port }
-            : { ...previousService, name: previousService.name || "app", runtime: a.kind, entrypoint: a.entrypoint, install: a.install, build: previousService.build || "", start: a.start, health:a.health, port: port };
+            : { ...previousService, name: previousService.name || "app", runtime: a.kind, start: a.start, port };
           if (a.kind === "external") { delete svc.start; delete svc.install; delete svc.build; }
-          else { delete svc.manager; delete svc.unit; delete svc.working_directory; }
+          else {
+            if (previousService.runtime === "external") {
+              delete svc.manager; delete svc.unit; delete svc.working_directory;
+            }
+            for (const key of ["entrypoint", "install", "health"]) {
+              if (a[key] || Object.hasOwn(previousService, key)) svc[key] = a[key];
+            }
+          }
           const extra = (previous.services || []).slice(1);
           const services = [svc].concat(extra);
           const routes = Array.isArray(previous.routes) ? previous.routes.map(row => ({...row})) : [];
           const first = routes.find(row => row.service === svc.name);
           if (first) first.path = a.route; else routes.push({path:a.route,service:svc.name});
-          const manifest = {
-            ...previous,
-            version: previous.version || 1, mode: a.kind === "external" ? "external-process" : "process", services: services,
-            routes,
-            gateway: { ...(previous.gateway || {}), listen: gateway, engine: previous.gateway?.engine || "aiohttp", ...(a.kind === "external" ? { bind_host: "127.0.0.1" } : {}) },
-            env: { ...(previous.env || {}), INFRAVEIL_GATEWAY_PORT: String(gateway) },
-            persistent_paths: previous.persistent_paths || (a.kind === "external" ? [] : [{ path: "data", type: "dir" }]),
-          };
+          const manifest = { ...previous, services, routes, gateway: { ...previous.gateway, listen: gateway } };
+          if (!editing) {
+            manifest.version ??= 1;
+            manifest.persistent_paths ??= a.kind === "external" ? [] : [{ path: "data", type: "dir" }];
+            if (!manifest.gateway.mode) manifest.gateway.engine ??= "aiohttp";
+          }
+          if (a.kind === "external") {
+            manifest.mode = "external-process";
+            if (manifest.gateway.bind_host !== "::1") manifest.gateway.bind_host = "127.0.0.1";
+          } else if (!editing || previous.mode === "external-process") manifest.mode = "process";
+          if (!editing || gateway !== previous.gateway?.listen)
+            manifest.env = { ...previous.env, INFRAVEIL_GATEWAY_PORT: String(gateway) };
           return {previous:_runtimeWiz.previous,manifest};
         }
         function finishRuntimeWizard(deploy) {
@@ -660,10 +704,16 @@ if (document.body?.classList?.contains("iv-signed")) {
             return showToast("The workload or edited contract changed. Review the current JSON before continuing.", "error");
           }
           if (_readRuntimeWizInput() === false) return;
-          const {manifest} = wizardDraft();
+          const {previous,manifest} = wizardDraft();
           const services = manifest.services;
-          if (services.some(service => (service.runtime === "external") !== (_runtimeWiz.a.kind === "external")))
-            return showToast("Managed and external systemd services need separate workload contracts. Review the existing additional services before changing mode.", "error");
+          const error = wizardError(manifest);
+          if (error) return showToast(error, "error");
+          if (JSON.stringify(previous) === JSON.stringify(manifest)) {
+            closeRuntimeWizard();
+            if (deploy && !isDemo()) return requestSave();
+            if (document.getElementById("contract-wiring")) showRawRuntimeJson();
+            return showToast("No changes to apply.", "info");
+          }
           applyDraftText(JSON.stringify(manifest, null, 2));
           closeRuntimeWizard();
           const review=document.getElementById("contract-wiring");
@@ -674,8 +724,9 @@ if (document.body?.classList?.contains("iv-signed")) {
             review.focus();
           }
           showToast(services.length > 1 ? `Local draft configured for ${services.length} services.` : "Local runtime draft applied to the editor.", "success");
-          if (isDemo() && review) showRawRuntimeJson();
-          else if (deploy) requestSave();
+          if (isDemo()) {
+            if (review) showRawRuntimeJson();
+          } else if (deploy) requestSave();
         }
 
     // END exact 9d719758 feature bodies.

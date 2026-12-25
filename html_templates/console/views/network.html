@@ -1,11 +1,18 @@
 <div id="view-network" data-gateway-history class="view-section hidden operator-log-page flex flex-col w-full px-6 xl:px-8">
+  <section id="gt-original" aria-label="Original request" hidden></section>
   <section class="gt-observed" aria-label="Received gateway traffic">
     <div id="gt-volume" aria-busy="true">Reading gateway activity…</div>
   </section>
 
   <section class="gt-history" aria-label="Retained gateway requests">
     <div class="gt-tools">
-      <h2 class="gt-saved-title">Request examples</h2>
+      <div class="gt-examples">
+        <h2 class="gt-saved-title">Request examples</h2>
+        <details><summary>How these counts work</summary>
+          <p>Volume above counts reported traffic across this scope. Missing minutes are unknown. A 429 can count as both a client error and a rate limit on the same request.</p>
+          <p>Saved requests help explain failures and compare them with earlier successes. A gateway can count routine successes without saving each one. Filters below apply to retained examples only.</p>
+        </details>
+      </div>
       <div class="gt-head">
         <button type="button" id="gt-failures" aria-pressed="false" aria-controls="network-feed">5xx failures</button>
         <div id="network-summary-bar" data-ns-log-counts></div>
@@ -35,7 +42,7 @@
             <option value="unknown">No status</option>
             <option value="blocked">Blocked or limited</option>
             <option value="honeypot">Honeypot paths</option>
-            <option value="stacked">Policy matches</option>
+            <option value="stacked">With pipeline activity</option>
           </select>
         </div>
         <div>

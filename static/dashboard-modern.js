@@ -858,6 +858,7 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
           <button type="button" data-theme-scope="workspace">Workspace</button>
         </div>
       </div>
+      <p class="iv-caption" id="theme-loading-note" role="status" hidden>Loading workspace settings. Your personal draft stays separate.</p>
       <div class="iv-theme-presets" aria-label="Theme modes">
         ${Object.entries(THEME_PRESETS).map(([key, preset]) => `<button type="button" data-theme-preset="${key}"><span class="iv-theme-preset-swatch">${["page", "panel", "accent", "healthy"].map((token) => `<i style="background:${preset.tokens[token]}"></i>`).join("")}</span><strong>${preset.label}</strong></button>`).join("")}
         <button type="button" data-theme-preset="custom"><span class="iv-theme-preset-swatch iv-theme-custom-swatch"><i></i><i></i><i></i><i></i></span><strong>Custom</strong></button>
@@ -1004,7 +1005,8 @@ const themeWorkspace=typeof window==='object'?window.ivWorkspace:null
     });
     const save = section.querySelector("#iv-theme-save");
     const readonly = workspace && (window.APP_CONFIG?.demo_mode || !window.ivWorkspace?.allowed("preferences.manage"));
-    save.textContent = readonly ? "Workspace preview only" : workspace ? "Save workspace theme" : "Save personal theme";
+    section.querySelector("#theme-loading-note").hidden=!themeLoading;
+    save.textContent = themeLoading ? "Loading workspace theme…" : readonly ? "Workspace preview only" : workspace ? "Save workspace theme" : "Save personal theme";
     save.disabled = Boolean(readonly || themeLoading || (workspace && workspaceThemeSaving) || section.querySelector('[aria-invalid="true"]'));
     section.querySelectorAll(".iv-theme-geometry,.iv-theme-workbench,.iv-theme-presets,.iv-theme-library,.iv-theme-actions>div,.iv-color-warning").forEach(node => {node.inert = themeLoading;});
     section.querySelector("#iv-theme-export").disabled = Boolean(themeLoading || section.querySelector('[aria-invalid="true"]'));
@@ -2776,12 +2778,7 @@ function starGatewayRisk(records){
     if (settingsHost) settingsObserver.observe(settingsHost, { childList: true });
     buildSettingsNavigation();
     buildPageArchitecture();
-    ["input", "change"].forEach((eventName) => document.addEventListener(eventName, (event) => {
-      if (event.target?.closest?.("#view-pipelines") && !event.target.closest("#protection-draft-form")) {
-        window.ivPipelineDraftDirty = true;
-        window.showPipelineTargets?.();
-      }
-    }, true));
+    // The pipeline editor tracks edits at field owners. Searches and examples are local only.
     ivStartUiVersionPolling();
     ivPollIssues();
     window.setInterval(ivPollIssues, 15000);
@@ -3087,17 +3084,21 @@ function starGatewayRisk(records){
         (selected.kind==="launcher" && selected.id!==hostId)) return;
     void requestAppRestart({service:name, instance, agent_id:agentId, host_id:hostId},label || agentId,true);
   }
+  const outputDestination = () => window.ivNorthStar ? "process-supervisor" : "runtime-evidence";
   function updateOutputShortcut() {
     const link = byId("app-log-workload-controls");
-    if (link) link.hidden = !!window.ivNorthStar || !(focus().kind === "agent" && available("runtime-evidence"));
     const target = byId("app-log-target"), scope = focus();
+    if (link) {
+      link.hidden = !(scope.kind === "agent" && scope.id && available(outputDestination()));
+      link.textContent = window.ivNorthStar ? "Processes" : "Runtime controls";
+    }
     const host = (window.__latestStatusPayload?.launcher_hosts || []).find(item => item.host_id === scope.hostId);
     const observed=(window.__latestStatusPayload?.overview?.rows||[]).find(item=>item.agent_id===scope.id && item.launcher_host_id===scope.hostId);
     if (target) target.textContent = [scope.label || "Entire fleet", scope.kind === "agent" && (host?.name || observed?.host_name || scope.hostId)].filter(Boolean).join(" · ");
   }
   byId("app-log-workload-controls")?.addEventListener("click", () => {
     if (focus().kind !== "agent") return;
-    navigate("runtime-evidence");
+    navigate(outputDestination());
   });
   function showRestartState(op) {
     if (!restartState) return;
@@ -3386,6 +3387,7 @@ function starGatewayRisk(records){
     }
     pendingHistoryLink=null;
     viewName=name;window.ivNorthStar?.viewChanged(name,navigatingHistory);window.ivWorkspaceTour?.viewChanged(name);window.ivGatewayAssessment?.viewChanged(name);
+    window.ivTrapActivity?.viewChanged(name);
     window.ivWorkspacePresentation?.selectView(name);
     readSection();
     updateOutputShortcut();
@@ -4481,6 +4483,111 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
  };
 })();
 
+// Only the grouped response is read on entry. A separate scoped read retrieves
+// the selected group's example. A missing or purged row must never be replaced
+// by the next most recent event from another trap.
+(function trapActivity(){
+  const by=id=>document.getElementById(id), panel=by('trap-activity');
+  if(!panel)return;
+  const rows=by('sec-hp-stats'), info=by('trap-coverage'), pages=by('trap-pages');
+  const range=by('trap-window'), next=by('trap-next'), prev=by('trap-prev');
+  let page=1, turn=0, controller, detail, active=false;
+  const permitted=()=>active&&!window.ivDashboardAccess?.paused&&!window.ivWorkspace?.stale&&
+    !!window.ivWorkspace?.allowed('logs.read')&&!!window.ivWorkspace?.canView('security');
+  const query=()=>window.ivDesk.sourceParams('security');
+  function reset(){
+    ++turn;controller?.abort();detail?.abort();
+    pages.hidden=true;rows.replaceChildren();info.textContent='';
+  }
+  function text(tag,value){
+    const el=document.createElement(tag);
+    el.textContent=value;
+    return el;
+  }
+  const stamp=seconds=>new Date(seconds*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'medium'});
+  function group(g,seq,windowData){
+    const item=document.createElement('div'), button=document.createElement('button'), card=document.createElement('div');
+    item.className='trap-group';
+    card.className='trap-examples'; card.hidden=true; card.id='trap-sample-'+g.example;
+    button.type='button';button.setAttribute('aria-controls',card.id);
+    button.setAttribute('aria-expanded','false');
+    const label=g.hits.toLocaleString()+(g.hits===1?' hit':' hits');
+    button.append(text('strong',g.path||'Path unavailable'),text('b',label),
+      text('span',g.workload||g.agent_id||'Unknown workload'),text('small','Last hit · '+stamp(g.last)));
+    item.append(button,card);
+    button.onclick=async()=>{
+      const show=card.hidden;
+      detail?.abort();
+      for(const el of rows.querySelectorAll('[aria-expanded=true]')){
+        el.setAttribute('aria-expanded','false');
+        const previous=by(el.getAttribute('aria-controls'));
+        if(previous){previous.hidden=true;previous.replaceChildren();}
+      }
+      if(!show||!permitted()||turn!==seq)return;
+      detail=new AbortController();
+      const signal=detail.signal;
+      button.setAttribute('aria-expanded','true');
+      card.hidden=false;card.textContent='Loading saved requests…';
+      const args=query();
+      args.set('records_only','1');args.set('before_id',String(g.example+1));args.set('limit','1');
+      args.set('from_epoch',String(windowData.start));args.set('until_epoch',String(windowData.end));
+      const current=()=>!signal.aborted&&seq===turn&&permitted()&&item.isConnected;
+      try{
+        const res=await fetch('/client/api/security/events?'+args,{cache:'no-store',signal});
+        if(!res.ok)throw Error();
+        const record=(await res.json()).events?.[0];
+        if(!current())return;
+        if(!record||record.id!==g.example||record.type!=='honeypot'||record.agent_id!==g.agent_id||
+            (record.path||'')!==g.path)throw Error();
+        const examples=document.createElement('div');
+        renderTrapSamples(examples,[record]);
+        card.replaceChildren(text('p','Latest retained example · '+label+' in this window'),examples);
+      }catch{if(current())card.textContent='This example is unavailable. Refresh the activity to check what remains.';}
+    };
+    return item;
+  }
+  async function refresh(){
+    reset();
+    if(!permitted()){info.textContent='Activity requires access to gateway reports.';return;}
+    const seq=turn, args=query(), scope=window.getFleetScope?.();
+    controller=new AbortController();
+    args.set('trap_window',range.value);args.set('trap_page',String(page));
+    info.textContent='Reading retained trap activity…';
+    try{
+      const response=await fetch('/client/api/security/events?'+args,{cache:'no-store',signal:controller.signal});
+      if(!response.ok)throw Error();
+      const data=await response.json();
+      if(turn!==seq||!permitted())return;
+      if(!Array.isArray(data?.groups)||!Number.isSafeInteger(data.hits)||!Number.isFinite(data.start)||!Number.isFinite(data.end))throw Error();
+      if(page>1&&!data.groups.length){page=1;return refresh();}
+      info.textContent=(data.synthetic?'Sample · ':'')+(scope?.label||'Entire fleet')+' · '+
+        (data.hits?data.hits.toLocaleString()+(data.hits===1?' retained hit':' retained hits'):'No retained hits')+
+        ' · '+stamp(data.start)+' – '+stamp(data.end-1)+' '+Intl.DateTimeFormat().resolvedOptions().timeZone;
+      rows.replaceChildren(...data.groups.map(g=>group(g,seq,data)));
+      pages.hidden=page===1&&!data.has_more;prev.disabled=page===1;next.disabled=!data.has_more;
+      by('trap-page').textContent='Page '+page+' · '+data.total_groups+(data.total_groups===1?' group':' groups');
+    }catch{if(seq===turn)info.textContent='Trap activity unavailable. Refresh to retry.';}
+  }
+  range.onchange=()=>{page=1;refresh();};by('trap-refresh').onclick=()=>refresh();
+  next.onclick=()=>{page++;refresh();};prev.onclick=()=>{if(page>1){page--;refresh();}};
+  function setActive(on){active=on;page=1;if(on)refresh();else reset();}
+  function viewChanged(view){
+    const show=view==='security'&&by('view-security')?.dataset.policySection==='honeypot';
+    if(show!==active)setActive(show);
+  }
+  window.ivTrapActivity={setActive,viewChanged};
+  window.addEventListener('iv:fleet-scope-change',()=>{
+    // Navigation publishes its new scope before disclosing the destination.
+    // Remove old rows immediately, then read only if the panel is still open.
+    page=1;reset();
+    const token=turn;
+    if(active)queueMicrotask(()=>{if(turn===token&&permitted())refresh();});
+  });
+  window.addEventListener('infraveil:access-resumed',()=>viewChanged(document.querySelector('.view-section.active')?.id.slice(5)));
+  for(const event of ['infraveil:preview-role-changing','infraveil:session-expired','infraveil:access-paused','infraveil:workspace-stale'])
+    window.addEventListener(event,()=>setActive(false));
+})();
+
 (function minuteRecords(){
   const panel=document.getElementById("gateway-minute-evidence");if(!panel)return;
   const get=id=>document.getElementById("minute-records-"+id), list=get("list"), more=get("more");
@@ -4539,6 +4646,10 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
   const select=by('sec-scope-select'), field=by('policy-target-search'), results=by('policy-target-results'),
     status=by('policy-target-status'), summary=menu.querySelector('summary'), previous=by('policy-target-prev'),next=by('policy-target-next');
   const signed=document.body.classList.contains('iv-signed');
+  // In North Star the one Workload focus dialog owns selection. The native
+  // select is still the revision-bound form value, never a second user picker.
+  const shared=signed&&!!by('star-chrome');
+  menu.hidden=shared;
   let timer, request=0, controller, page=1, pages=1, choice=0;
   const allowed=()=>!window.ivWorkspace?.stale && !!window.ivWorkspace?.canView('security') && !window.ivDashboardAccess?.paused;
   const selected=()=>window.getFleetScope?.()||{kind:'fleet',label:'Entire fleet'};
@@ -4547,16 +4658,16 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
     const different=target.kind==='agent'?target.id!==select.value:select.value!=='global'||target.kind!=='fleet';
     const label=by('policy-target-name');
     if(!label)return;
-    label.textContent=name;
+    label.textContent=select.value==='global'?'Workspace policy':name;
     const current=by('policy-current-target')
     if(current)current.textContent=', currently '+name;
     by('policy-target-description').textContent=different?
       'Activity shows '+(target.label||'the current selection')+'. Policy changes apply to '+name+'.':'';
     by('policy-target-warning').hidden=!different;
-    by('policy-follow').hidden=target.kind!=='agent'||!target.id||!different;
+    by('policy-follow').hidden=!different||!(target.kind==='fleet'||target.kind==='agent'&&target.id);
   }
   async function choose(id,name,fromView=false){
-    if(!id||menu.hasAttribute('inert'))return false;
+    if(!id||menu.hasAttribute('inert')||shared&&!allowed())return false;
     const turn=++choice;
     if(id!==select.value){
       const old=select.value;
@@ -4571,12 +4682,13 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
       select.dispatchEvent(new Event('change',{bubbles:true}));
     }else updateScope();
     menu.open=false;
-    if(!fromView)summary.focus({preventScroll:true});
+    if(!fromView&&!shared)summary.focus({preventScroll:true});
     return true;
   }
   function follow(){
     const target=selected();
     if(target.kind==='agent'&&target.id)return choose(target.id,target.label||target.id,true);
+    if(shared&&target.kind==='fleet')return choose('global','Entire workspace',true);
     updateScope();
   }
   if(signed){
@@ -4590,8 +4702,20 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
       updateScope();
     });
   }
-  by('policy-follow')?.addEventListener('click',async()=>{if(await follow())summary.focus({preventScroll:true});});
+  by('policy-follow')?.addEventListener('click',async()=>{
+    if(await follow())(shared?by('sec-tab-policy'):summary)?.focus({preventScroll:true});
+  });
   updateScope();
+  if(shared){
+    // Nothing in the read-only policy summary fetches its own inventory.
+    // Keep only the inert marker used by the shared-policy review guard.
+    window.ivPolicyScopeMatches=id=>{
+      const target=selected();
+      return allowed()&&!!target&&(target.kind==='agent'?target.id===id:target.kind==='fleet'&&id==='global');
+    };
+    menu.replaceChildren();
+    return;
+  }
   async function search(){
     const version=++request;controller?.abort();controller=new AbortController();
     const query=new URLSearchParams({kinds:'agents',scope_kind:'fleet',page:String(page),limit:'20',q:field.value.trim(),sort:'name'});
@@ -5202,10 +5326,13 @@ navigation=new Map();
     if(restore){
       const el=session.trigger.isConnected ? session.trigger :
         [...document.querySelectorAll(session.selector)].find(e=>e.closest(session.row)?.getAttribute(session.key)===session.id);
-      el?.focus({preventScroll:true});
+      // A click outside the name button passes the server row, a non-focusable
+      // group. Return to its named action, including after a live row refresh.
+      const action=el?.matches?.("[data-launcher-host-id]")?el.querySelector(".iv-server-name"):el;
+      (action||el)?.focus({preventScroll:true});
     }
   }
-  function inspect(kind,id,label,hostId,trigger,initialTab) {
+  function inspect(kind,id,label,hostId,trigger,initialTab,originWorkload) {
     const app=kind==="agent", route=app?"deployments":"launcher";
     const permitted=()=>canRead(route)&&allowed("workspace.read")&&!window.ivWorkspace?.stale&&!window.ivDashboardAccess?.paused;
     if(!id||!permitted())return true;
@@ -5267,6 +5394,7 @@ navigation=new Map();
       const message=node("p","ns-detail-note","Reading the latest report…");
       message.setAttribute("role","status");body.replaceChildren(message);
       const params=new URLSearchParams({scope_kind:kind,scope_id:id,scope_host_id:hostId||"",page:"1",limit:"50",kinds:"agents,hosts",include_host_names:"1"});
+      if(tab==="Workloads")params.set("sort","attention");
       const logs=tab==="Logs";
       if(logs)params.set("limit","12");
       try{
@@ -5302,13 +5430,21 @@ navigation=new Map();
         const host=app?hosts.find(h=>h.host_id===hostId):target;
         if(tab==="Workloads"){
           const rows=agents.filter(a=>a.launcher_host_id===id);
-          body.append(node("h3","","Assigned workloads"));
+          const total=data.resources.agents?.page?.total_items??rows.length;
+          body.append(node("h3","","Assigned workloads · "+total));
+          if(originWorkload)body.append(node("p","ns-detail-note","Opened from "+originWorkload.name));
           if(!rows.length)body.append(node("p","","No assignments reported on this page."));
-          for(const row of rows){
-            const item=button(row.name||row.agent_id,"ns-assignment",()=>inspect("agent",row.agent_id,row.name||row.agent_id,id,trigger));
-            item.append(node("small","",window.ivWorkloadRuntimeEvidence(row,host).label));body.append(item);
+          const entries=rows.map(row=>({row,evidence:window.ivWorkloadRuntimeEvidence(row,host)}));
+          const healthy=entries.filter(entry=>entry.evidence.healthy).length;
+          const attention=entries.filter(entry=>entry.row.health==="unhealthy"||entry.row.startup_paused).length;
+          const range=total>rows.length?"Showing "+rows.length+" of "+total+" · ":"";
+          if(rows.length)body.append(node("p","ns-detail-note",range+attention+(attention===1?" needs attention · ":" need attention · ")+healthy+" healthy · "+(rows.length-healthy-attention)+" unconfirmed"));
+          for(const {row,evidence} of entries){
+            const item=button("","ns-assignment",()=>inspect("agent",row.agent_id,row.name||row.agent_id,id,trigger));
+            if(originWorkload?.id===row.agent_id)item.setAttribute("aria-current","true");
+            item.append(node("span","",row.name||"Unnamed workload"),node("small","",evidence.healthy?"Healthy":evidence.label));
+            body.append(item);
           }
-          if(data.resources.agents?.page?.total_items>rows.length)body.append(node("p","","Open Workloads to see all assignments."));
           return;
         }
         if(!app){
@@ -5345,12 +5481,17 @@ navigation=new Map();
           row.append(node("span","",ok?"Confirmed":"Unconfirmed"));row.dataset.ok=String(ok);stages.append(row);
         });
         body.append(node("h3","","Startup"),stages);
-        facts("Runtime details",[["Server",host?.name||target.host_label||(hostId?"Assigned server":"Unassigned")],["Runtime",target.runtime_profile||target.type],["Last report",reportTime(target.runtime_status_at)]]);
+        const server=host?.name||target.host_label||(hostId?"Assigned server":"Unassigned");
+        facts("Runtime details",[["Server",server],["App runtime",window.ivWorkloadRuntimeLabel(target)],["Last report",reportTime(target.runtime_status_at)]]);
+        if(hostId && canRead("launcher"))body.append(button("Workloads on "+server,"iv-button",()=>{
+          if(valid())inspect("launcher",hostId,server,hostId,trigger,"Workloads",{id,name:heading.textContent});
+        }));
         const processes=processSupervisorServices(target).map(service=>[service.name,processResidentMemory(service)]).filter(([,memory])=>memory);
         if(processes.length)facts("Process memory (RSS)",processes);
         const ids=node("details","ns-detail-identifiers");
         ids.append(node("summary","","Technical details"),node("code","","Workload ID · "+id),
           button("Copy workload ID","ns-link",()=>runtimeCopy(id,"Workload ID")));
+        if(target.runtime_profile)ids.append(node("code","","Workload profile · "+target.runtime_profile));
         if(hostId)ids.append(node("code","","Server ID · "+hostId),button("Copy server ID","ns-link",()=>runtimeCopy(hostId,"Server ID")));
         if(target.payload_hash)ids.append(node("code","","Contract · "+target.payload_hash),
           button("Copy contract hash","ns-link",()=>runtimeCopy(target.payload_hash,"Contract hash")));
@@ -6187,6 +6328,7 @@ navigation=new Map();
     if(!id || !name || !canRead("overview") || window.ivWorkspace.stale)return;
     const target=get("view-overview");
     get("ns-created")?.remove();
+    const surface=target.querySelector("#star-surface"),legacy=target.querySelector(".review-page-head");
     const notice=node("section","ns-created");
     notice.id="ns-created";
     notice.setAttribute("role","status");
@@ -6194,10 +6336,16 @@ navigation=new Map();
     text.append(node("strong",null,name),node("p",null,kind==="agent"?
       "Registered in your fleet. Check its assignment and app report in Workloads.":
       "Registered in your fleet. Select this server during setup and wait for its first report."));
-    notice.append(text,button(kind==="agent"?"Open workload":"Open server","iv-button",()=>{
+    notice.append(text,button(kind==="agent"?"Open workload":"Open server",surface?"btn primary":"iv-button",()=>{
+      if(!notice.isConnected||window.ivWorkspace.stale||!canRead("overview"))return;
+      notice.remove();
       window.ivDesk?.openScope(kind,id,name,kind==="launcher"?id:"",kind==="agent"?"overview":"launcher");
-    }),button("Dismiss","desk-link",()=>notice.remove()));
-    target.querySelector(".review-page-head")?.after(notice);
+    }),button("Dismiss",surface?"btn plain":"desk-link",()=>notice.remove()));
+    // This surface belongs to the fleet view, not the selected workload or
+    // map. A roster refresh updates its children without replacing the notice.
+    if(surface)surface.prepend(notice);
+    else if(legacy)legacy.after(notice);
+    else target.prepend(notice);
     window.ivDesk?.openScope("fleet","","Entire fleet");
   }
   function install(){
@@ -6248,6 +6396,7 @@ navigation=new Map();
       window.ivCloseUserMenu?.();
       closeAdd(false);
       if(addButton)addButton.disabled=true;
+      get("ns-created")?.remove();
       restart(null);
       evaluation(0,"");
     });
@@ -6739,10 +6888,10 @@ function identifyDestination() {
   const heading=page.querySelector('.ns-page-heading .ns-current')
   const label=workloadLinks.get(key)?.[1]||by('page-title')?.textContent||'Workspace'
   if(heading&&heading.textContent!==label)heading.textContent=label
-  // The legacy tabs used different names for the same four log feeds.
+  // Keep related-view tabs aligned with the signed Browse directory.
   for(const tab of page.querySelectorAll('.ns-tabs [data-destination]')){
     const id=tab.dataset.destination
-    if(['app-logs','console','network','internal-network'].includes(id)&&tab.textContent!==workLabel(id))tab.textContent=workLabel(id)
+    if(['app-logs','console','network','internal-network','gateway-routes','pipeline-logs'].includes(id)&&tab.textContent!==workLabel(id))tab.textContent=workLabel(id)
   }
   const title=isWorkloadPage(activeView)?label+' · '+(activeView==='editor'?contractLabel():scope().label):
     activeView==='overview'&&scope().kind==='agent'&&!mapVisible?(fleetPanel?'Fleet overview':'Overview')+' · '+scope().label:label
@@ -6769,6 +6918,7 @@ function remember() {
   if (!history.state?.desk || restoring)return
   const banner=by('operator-advice-notice')
   history.replaceState({...history.state,northStar:{owner,selectedEvent,selectedRequest,mapVisible,
+    traffic:activeView==='network'?window.ivGatewayVisit?.remember(identity(),history.state?.northStar?.traffic):null,
     expandedCase:by('star-lens')?.querySelector('.incident-disclosure[open]')?.id||'',
     observation:banner&&!banner.hidden?banner.dataset.observation:'',sourcePage,routePage,incidentLimit,
     filterVisible:!by('star-filter').hidden,scroll:page.scrollTop}},'')
@@ -6794,8 +6944,8 @@ function destination(url,name) {
   else if(name==='overview' && mapVisible)url.searchParams.set('panel','map')
   else if(name==='overview' && fleetPanel)url.searchParams.set('panel','fleet')
   else url.searchParams.delete('panel')
-  if(selectedRequest && scope().kind==='agent')url.searchParams.set('request',selectedRequest)
-  else url.searchParams.delete('request')
+  if(selectedRequest && scope().kind==='agent' && (name!=='network'||matchesOriginal(originalRequest)))url.searchParams.set('request',selectedRequest)
+  else if(name!=='network'||!waitingForWorkload)url.searchParams.delete('request')
   if(url.hash==='#operations-fleet-navigator')url.hash=''
 }
 function renderContext() {
@@ -6841,6 +6991,7 @@ function viewChanged(name,historyNavigation) {
   if(name==='overview'&&next&&!historyNavigation)previousCase=null
   nextLocation=null
   if(firstVisit && !fleetPanel && scope().kind==='agent' && !selectedRequest)selectedRequest=locationFromUrl().request
+  enterRequests({initial:firstVisit,historyNavigation,changed,stale,saved:historyEntry})
   if(name==='remediation') {
     activityNavigation(wakeActivity || (firstVisit||historyNavigation) && new URL(location.href).searchParams.get('panel')==='activity')
     wakeActivity=false
@@ -7058,6 +7209,22 @@ function directory() {
   })
   modal.onkeydown=event=>{
     if(!modal.matches('.directory') || event.isComposing || event.altKey || event.ctrlKey || event.metaKey)return
+    // Keep Tab inside Browse even when a browser moves focus to its own
+    // chrome after the last search result. Re-read the live results because
+    // inventory replies can replace them while the dialog is open.
+    if(event.key==='Tab'&&!event.defaultPrevented){
+      const active=[...modal.querySelectorAll('button,a[href],input,select,textarea,[tabindex]')].filter(el=>
+        el.tabIndex>=0&&!el.matches(':disabled')&&!el.closest('[hidden],[inert]')&&el.getClientRects().length&&
+        getComputedStyle(el).visibility!=='hidden')
+      const first=active[0],last=active.at(-1)
+      const next=event.shiftKey?last:first
+      if(next&&(document.activeElement===(event.shiftKey?first:last)||!active.includes(document.activeElement))){
+        event.preventDefault()
+        next.focus({preventScroll:true})
+        next.scrollIntoView({block:'nearest'})
+      }
+      return
+    }
     const rows=directoryRows()
     if(!rows.length)return
     const index=rows.indexOf(document.activeElement)
@@ -7078,7 +7245,7 @@ function notifications() {
   const lines=cases.slice(0,8).map(r=>row(r.name+' · HTTP '+r.status,requestLabel(r)+' · '+stamp(r.observed_at),'activity',actionKey('incident',r.agent_id,r.request_id,r.host_id,r.name))).join('')+
     problems.slice(0,8).map(x=>row(x.name||'Fleet observation',observationLabel(x),'triangle-alert',x.agent_id?actionKey('agent',x.agent_id,x.host_id,x.name):x.host_id?actionKey('launcher',x.host_id,'',x.name):'go:incidents')).join('')
   sheet('Notifications',`${lines||note(refreshError||'No current fleet warnings received. Check incidents for recorded observations.')}
-    <div class="footactions">${link('Open incidents','incidents','activity') || ''}${link('Review updates','updates','git-branch')}</div>`,{kind:''})
+    <div class="footactions">${link('Open incidents','incidents','activity') || ''}${link('Review updates','updates','git-branch')}</div>`,{kind:'notifications'})
   return true
 }
 
@@ -7605,9 +7772,18 @@ function operationDestination(key='activity',focus=false){
     url.searchParams.set('operation',key)
     history.replaceState({...history.state},'',url)
     if(focus)requestAnimationFrame(()=>{
-      if(activeView!=='trust-receipts'||operationTab!==key)return
-      const target=key==='setup'?by('setup-target-server'):key==='review'?by('ra-approve-all-title'):key==='identities'?by('ns-identity-heading'):by('ns-activity-title')
-      if(target){target.tabIndex=target.tagName==='SELECT'?0:-1;target.focus({preventScroll:true});target.scrollIntoView({block:'nearest',behavior:'instant'})}
+      if(activeView!=='trust-receipts'||operationTab!==key||!permitted('trust-receipts')||document.querySelector('dialog[open]'))return
+      if((key==='setup'||key==='review')&&!allowed('release.manage'))return
+      // The picker mounts separately and is disabled while the inventory loads.
+      // Keep focus in setup and let Tab advance naturally when the read finishes.
+      const picker=by('setup-target-server')
+      const target=key==='setup'?(picker&&!picker.disabled?picker:by('ns-server-setup')?.querySelector('summary')):
+        key==='review'?by('ra-approve-all-title'):key==='identities'?by('ns-identity-heading'):by('ns-activity-title')
+      if(target){
+        if(!target.matches('select,summary'))target.tabIndex=-1
+        target.focus({preventScroll:true})
+        target.scrollIntoView({block:'nearest',behavior:'instant'})
+      }
     })
   }
 }
@@ -7650,6 +7826,8 @@ function serverRegistered(id,name,result={}){
 function connectServer(id='',name=''){
   if(!permitted('trust-receipts')||!allowed('release.manage')||!operating())return
   const selected=scope()
+  // Setup resolves a workload's current owner through the inventory read.
+  if(!id&&selected.kind==='agent')return openOperations('setup')
   const target=id||(selected.kind==='launcher'?selected.id:'')
   const reported=list(window.__launcherHosts).find(host=>host.host_id===target)
   if(target)toScope('launcher',target,name||(selected.id===target?selected.label:reported?.name)||target,target,'trust-receipts')
@@ -7659,8 +7837,10 @@ function connectServer(id='',name=''){
 function connectionTarget(){
   const select=by('setup-target-server'),label=by('ns-connection-target')
   if(!label||!select)return
-  const text=select.getAttribute('aria-busy')==='true'?'Checking your selected server…':select.value?'Setup target · '+select.selectedOptions[0].textContent+
-    (window.APP_CONFIG?.demo_mode?'':' · '+select.value):'Choose a registered server.'
+  const option=select.selectedOptions[0]?.textContent||''
+  const includesId=option===select.value||option.endsWith(' ('+select.value+')')
+  const text=select.getAttribute('aria-busy')==='true'?(by('trust-console-download-status')?.textContent||'Checking your selected server…'):select.value?'Setup target · '+option+
+    (window.APP_CONFIG?.demo_mode||includesId?'':' · '+select.value):'Choose a registered server.'
   if(label.textContent!==text)label.textContent=text
 }
 async function openWorkspaceChooser(){
@@ -7677,8 +7857,11 @@ async function openWorkspaceChooser(){
   if(APP_CONFIG.demo_mode||ws.context.demo||ws.context.synthetic){
     target.setAttribute('aria-busy','false')
     const mode=ws.context.synthetic?'Sample workspace':'Connected evaluation'
+    const setup=!ws.context.synthetic&&allowed('release.manage')&&permitted('trust-receipts')?
+      btn('Connect a server','setup','plug','primary'):''
     target.innerHTML=`<a class="ns-workspace-choice" href="${e(location.pathname+location.search)}" aria-current="true">
       ${glyph('layers')}<span><strong>${e(workspace)}</strong><small>${e(ws.context.role)} · ${mode} · Current workspace</small></span>${icon('check')}</a>
+      ${setup}
       <a class="ns-workspace-choice" href="/client/demos">${glyph('layout-grid')}<span><strong>Choose another demo</strong><small>Open the demo workspace chooser</small></span>${icon('arrow-right')}</a>
       <a class="ns-workspace-choice" href="/client/login">${glyph('key-round')}<span><strong>Sign in to your workspaces</strong><small>Use your own passkey</small></span>${icon('arrow-right')}</a>`
     symbols(target)
@@ -7768,6 +7951,8 @@ async function openContract(id,host,label) {
     const match=result.agents?.items?.find(a=>a.agent_id===id)
     if(!match||identityBefore!==identity()||host&&match.launcher_host_id!==host||!operating()||!permitted('editor'))
       throw Error('The assignment or access changed. Choose the workload again.')
+    // Direct entry may reach the editor before the paged inventory supplies names.
+    if(match.name)agentNames[id]=match.name
     if(scope().kind!=='agent'||scope().id!==id)toScope('agent',id,match.name||label,match.launcher_host_id,'deployments')
     await requestEditorAccess(id)
   }catch(error){toast(error.message||'Could not open the current contract.','error')}
@@ -8286,7 +8471,7 @@ function historyRows() {
     if(automatic(record)){
       const expired=record.status==='failed'&&!record.outcome_unknown&&!record.acked_at&&!record.first_offer_at&&
         record.error?.startsWith('Automatic starter setup expired before dispatch.')
-      const state=record.outcome_unknown?'Setup unconfirmed':expired?'Setup expired':
+      const state=record.outcome_unknown?'Setup unconfirmed':record.last_source==='sample-setup'?'Sample setup':expired?'Setup expired':
         ({queued:'Setup queued',acknowledged:'Setting up',cancelled:'Setup cancelled',
           completed:'Setup completed',failed:'Setup failed',expired:'Setup expired'})[record.status]||'Setup status unknown'
       title=info.target+' · '+state
@@ -8750,6 +8935,10 @@ function openFleetSummary(){
 // incident-status
 // One read model for the fleet and the selected request. An old request or a
 // successful restart is never a substitute for fresh evidence about this route.
+function wholeRestartCompletedAt(r){
+  const cmd=r?.workload_restart
+  return cmd?.status==='completed'&&!cmd.outcome_unknown?epoch(cmd.completed_at):null
+}
 function routeStatus(r,agent,op){
   const stale=reportMissing(r,agent,true)
   const bound=r.service_restart&&(!r.receipt||r.service_restart.issued_at>r.receipt.issued_at)?r.service_restart:r.receipt
@@ -8759,11 +8948,15 @@ function routeStatus(r,agent,op){
   const latest=later?observedErrors(r).find(row=>row.at===r.latest_failure_at):null
   const now=epoch(records?.server_now)?reportNow():null
   const interval=Number(r.public_interval_seconds||r.window_seconds)||60
+  const workloadAt=wholeRestartCompletedAt(r)
   const threshold=Math.max(epoch(r.latest_failure_at)||0,epoch(r.observed_at)||0,
-    epoch(r.replacement_at)||0,r.workload_restart?.status==='completed'?epoch(r.workload_restart.completed_at)||0:0,epoch(receipt?.issued_at)||0,epoch(receipt?.completed_at)||0,epoch(receipt?.late_result_at)||0)
+    epoch(r.replacement_at)||0,workloadAt||0,epoch(receipt?.issued_at)||0,epoch(receipt?.completed_at)||0,epoch(receipt?.late_result_at)||0)
   const current=(key,maxAge)=>{
     const at=epoch(r.evidence?.[key]?.at),state=evidenceState(r,key)
     if(!now||!at||at>now+5||now-at>maxAge)return 'unknown'
+    // A newer command receipt can arrive before the next route snapshot.
+    // Neither an earlier pass nor an earlier failure describes that restart.
+    if(workloadAt&&at<=workloadAt)return 'unknown'
     if(state==='passed' && at<=threshold)return 'unknown'
     return state
   }
@@ -8774,16 +8967,20 @@ function routeStatus(r,agent,op){
   const serving=local==='passed'&&traffic==='passed'&&!stale&&!intermittent
   const publicComplete=serving && https==='passed' && phaseOf(r)==='recovered'
   const localComplete=serving && r.route_recovery?.state==='passed' && !r.public_check_configured && !r.monitor_id
-  const complete=!pending&&!receipt?.outcome_unknown&&!op?.blocked&&(publicComplete||localComplete)
+  const waitingForWorkload=r.workload_restart?.outcome_unknown||['queued','acknowledged'].includes(r.workload_restart?.status)
+  const complete=!pending&&!waitingForWorkload&&!receipt?.outcome_unknown&&!op?.blocked&&(publicComplete||localComplete)
   const progress=https==='passed'?(complete?2:r.public_passes===1||r.publicProgress===1?1:null):null
   const req=requestLabel(r)
   const next=epoch(r.next_public_check_at)
   const expected=now&&next>now&&next<=now+interval?' Scheduled for '+localWhen(next,now)+'.':''
-  const snapshot={local,traffic,https,progress,receipt,pending,latest,serving,complete,publicComplete,stale,intermittent}
+  const differentServer=!!(stale&&r.observed_host_id&&r.host_id&&r.observed_host_id!==r.host_id)
+  const snapshot={local,traffic,https,progress,receipt,pending,latest,serving,complete,publicComplete,stale,differentServer,intermittent}
   // Summaries describe the observed state. They never select a control or a fix.
   const result=(key,tone,title,hint)=>({...snapshot,key,tone,title,hint})
   if(r.synthetic)return result('sample','red','Sample · '+req+' returned HTTP '+r.status,
     'Illustrative request and local check from this sample workspace. No live service was contacted or changed.')
+  if(differentServer)
+    return result('stale','amber','Recovery unverified','A different server recorded this request. Check the current workload before restarting it.')
   if(stale)return result('stale','amber','Recovery unverified','No current report from '+(r.host_name||'the server')+'.')
   if(receipt?.outcome_unknown || (op?.blocked&&!receipt&&!op.command))
     return result('uncertain','amber','Restart unconfirmed','The last restart has no confirmed result.')
@@ -8791,7 +8988,6 @@ function routeStatus(r,agent,op){
     if(receipt?.status==='acknowledged')return result('offered','blue','Waiting for the agent','The agent was offered the restart. It hasn’t confirmed it yet.')
     return result('queued','blue','Restart requested','Waiting for the agent to pick up the request.')
   }
-  const workloadAt=r.workload_restart?.status==='completed'&&!r.workload_restart?.outcome_unknown?epoch(r.workload_restart.completed_at):null
   const afterRestart=epoch(r.replacement_at)&&epoch(r.evidence?.traffic?.at)>epoch(r.replacement_at)
   if(intermittent){
     const last=traffic==='passed'?'The latest request succeeded.':'The latest request returned HTTP '+(r.latest_failure_status||r.status)+'.'
@@ -8824,7 +9020,7 @@ function routeStatus(r,agent,op){
     serving?'App health and recent traffic passed. The public check failed.':'The latest public check failed.')
   if(!serving){
     const message=local!=='passed'?'No fresh app health check has passed.':
-      epoch(r.evidence?.traffic?.at)&&r.evidence.traffic.detail?r.evidence.traffic.detail:
+      epoch(r.evidence?.traffic?.at)>(workloadAt||0)&&r.evidence.traffic.detail?r.evidence.traffic.detail:
       'No successful request to '+req+' has been reported since the last failure or restart.'
     return receipt?.status==='completed'?result('replacing','blue','Restart completed',message):
       result('incomplete','amber','Current status unconfirmed',message)
@@ -8870,7 +9066,8 @@ function checkSummary(r,info,agent) {
   const probe=service?.health_check==='http'&&clean(service.health_path)
   const path=probe&&probe.startsWith('/')?probe.split(/[?#]/,1)[0]:''
   const checked=key=>epoch(r.evidence?.[key]?.at)
-  const when=key=>checked(key)?localWhen(checked(key),records?.server_now):''
+  const doneAt=wholeRestartCompletedAt(r)
+  const when=key=>checked(key)?(doneAt&&checked(key)<=doneAt?'Earlier · ':'')+localWhen(checked(key),records?.server_now):''
   const recent=list(r.recent_responses).find(row=>row.at===checked('traffic'))
   const code=recent?.status??(traffic==='failed'?r.latest_failure_status||r.status:null)
   const trafficState=info.intermittent?(traffic==='passed'?'Mixed · Last passed':'Mixed · Last failed'):
@@ -8879,7 +9076,7 @@ function checkSummary(r,info,agent) {
   const next=schedule&&schedule>epoch(records?.server_now)?'Next at '+localWhen(schedule,records?.server_now):''
   const rows=[
     ['local','App on '+(r.host_name||'the server'),local==='passed'?'Passed':local==='failed'?service?.alive===false?'Stopped':'Failed':
-      info.stale?'No fresh report':r.awaiting_local?'Awaiting next check':service&&service.health_check!=='http'?'No HTTP check':'No fresh report',
+      info.differentServer?'Different server':info.stale?'No fresh report':r.awaiting_local?'Awaiting next check':service&&service.health_check!=='http'?'No HTTP check':'No fresh report',
       local,['Local HTTP check',path,when('local')]],
     ['traffic','Requests',trafficState,info.intermittent&&traffic==='passed'?'mixed':traffic,
       [requestLabel(r),code&&'HTTP '+code,when('traffic')]],
@@ -8890,6 +9087,8 @@ function checkSummary(r,info,agent) {
   ]
   return rows.map(([key,label,value,state,detail])=>{
     if(r.synthetic){
+      // Describe the captured example. It is never a current health signal.
+      state=key!=='public'&&checked(key)?evidenceState(r,key):'unknown'
       label=key==='local'?'Sample local check':key==='traffic'?'Sample request':'Public HTTPS'
       value=key==='public'?'Not included':state==='failed'?'Sample failed':state==='passed'?'Sample passed':'Sample unconfirmed'
       if(key==='local')detail=['Illustrative HTTP check',when('local')]
@@ -9005,15 +9204,23 @@ function workloadRestart(agent,r,info){
   if(!agent||!cmd||cmd.agent_id!==agent.agent_id||cmd.launcher_host_id!==agent.launcher_host_id)return ''
   const state=workloadPhase(cmd),done=state==='Completed',waiting=['Queued','Acknowledged'].includes(state)
   const last=list(r.recent_responses)[0]
-  const after=done&&epoch(cmd.completed_at)&&epoch(last?.at)>cmd.completed_at
+  const doneAt=wholeRestartCompletedAt(r)
+  const sample=doneAt&&epoch(last?.at)>doneAt&&validCount(last.status)&&last.status>=100&&last.status<=599
+  // Checks cover the route. Saved examples can be missing or limited to
+  // the current server. Never attach an older example's code to a newer check.
+  const trafficAt=epoch(r.evidence?.traffic?.at)
+  const newer=doneAt&&trafficAt>doneAt&&(!sample||trafficAt>epoch(last.at))
+  const known=newer&&!info.stale&&['passed','failed'].includes(info.traffic)
   const when=epoch(cmd.completed_at||cmd.failed_at||cmd.updated_at||cmd.issued_at)
-  const result=after&&validCount(last.status)?requestLabel(r)+' returned HTTP '+last.status+' at '+localWhen(last.at,records?.server_now)+' after the restart.':
+  const result=known?'The traffic check for '+requestLabel(r)+' '+info.traffic+' after the restart. No matching response details are available.':
+    newer?'We could not confirm the latest traffic result for '+requestLabel(r)+' after the restart.':
+    sample?requestLabel(r)+' returned HTTP '+last.status+' at '+localWhen(last.at,records?.server_now)+' after the restart.':
     done?'No later response has been recorded for '+requestLabel(r)+'.':
     cmd.error|| (state==='Queued'?'Waiting for '+(r.host_name||'the server')+' to acknowledge the command.':
     state==='Acknowledged'?'The server acknowledged the command. Completion is unconfirmed.':
     state==='Cancelled'?'The restart was cancelled.':state==='Failed'?'The server reported a failed restart.':'The restart outcome is unconfirmed.')
   const tone=waiting?'blue':!done?'red':info.complete?'green':''
-  const resultTone=after&&last.status>=500?'red':''
+  const resultTone=(newer?known&&info.traffic==='failed':sample&&last.status>=500)?'red':''
   return `<section class="panel recovery workload-restart ${tone}" aria-label="Workload restart">
     <div class="row"><div><h2 role="status">Workload restart · ${e(state)}${when?' · '+e(localWhen(when,records?.server_now)):''}</h2>
     <p class="${resultTone}">${e(result)}</p></div><div class="actions">${plain('View receipt',actionKey('receipt',cmd.command_id),'receipt')}
@@ -9074,7 +9281,10 @@ function incidentHistory(r,info,other){
 
 // investigation
 const selectedAgent = () => list(fleetData?.agents?.items).find(a=>a.agent_id===scope().id)
-const selectedReport = () => list(records?.items).find(r=>r.agent_id===scope().id && (!selectedRequest || r.request_id===selectedRequest))
+const selectedReport = () => {
+  const report=list(records?.items).find(r=>r.agent_id===scope().id && (!selectedRequest || r.request_id===selectedRequest))
+  return report?.workload_restart ? withCurrentRestart(selectedAgent(),report) : report
+}
 const selectedHost = id => list(fleetData?.hosts?.items).find(h=>h.host_id===id)
 const serviceRows = agent => Object.entries(agent?.runtime_status?.services||{}).filter(([,s])=>s&&typeof s==='object')
 const serviceState = service => service?.alive!==true ? service?.alive===false?'Stopped':'Unknown' :
@@ -9164,7 +9374,7 @@ function timelineEvents(r,agent) {
         r.gateway_observation||'The gateway did not confirm an upstream response.',pairs:observed,view:'network',action:'Request history'},
     {id:'service',time:r.report_at,source:'Runtime',label:r.service?(reportMissing(r,agent,true)?'Last reported mapping to ':'Current mapping to ')+r.service:'Current route unconfirmed',tone:'blue',ic:'cpu',
       title:reportMissing(r,agent,true)?'Last reported service and host':'Current service and host',detail:'The latest report describes the present assignment. It cannot identify the exact process or package that served an earlier request.',
-      pairs:[['Current server',r.host_name||r.host_id||'Unknown'],['Observed host ID',r.observed_host_id||'Unavailable',true],['Current service',r.service||'Unavailable'],['Current package',r.payload_hash||'Unavailable',true],
+      pairs:[['Current server',r.host_name||r.host_id||'Unknown'],['Current server ID',r.host_id||'Unavailable',true],['Observed host ID',r.observed_host_id||'Unavailable',true],['Current service',r.service||'Unavailable'],['Current package',r.payload_hash||'Unavailable',true],
         ['Current instance',agent?.runtime_status?.services?.[r.service]?.instance||'Unavailable',true]],view:'process-supervisor',action:'Open processes'},
   ]
   for (const [key,source,label,ic,view,action] of [
@@ -9246,7 +9456,9 @@ function inspectCheck(key){
   const pick=timelineEvents(r,selectedAgent()).find(item=>item.id===key)
   if(!pick||!['local','traffic','public'].includes(key))return
   const facts=routeStatus(r,selectedAgent())
-  const info=facts.stale?'Last known result. Current recovery is unverified.':
+  const earlier=epoch(pick.time)&&pick.time<=(wholeRestartCompletedAt(r)||0)
+  const info=earlier?'Waiting for a check taken after the workload restart. The last result is shown below.':
+    facts.stale?'Last known result. Current recovery is unverified.':
     key==='public'&&facts.progress===1?'Waiting for the second scheduled HTTPS check.':
     key==='local'?pick.detail+' This check runs on the server, separately from requests to '+requestLabel(r)+'.':pick.detail
   sheet(pick.title,`<div id="star-check-detail"><p class="bodycopy">${e(info)}</p><div class="reviewbox">${pairs(pick.pairs)}</div>
@@ -9299,6 +9511,16 @@ function serviceList(agent,r,controlsOnly=false) {
   return `<section class="panel"><div class="sect"><div><h2>${stale?'Last reported processes':'Current processes'}</h2><p>${e(reason)}</p></div>${controlsOnly?'':link('Processes','process-supervisor','arrow-up-right')}</div>
     ${workloadPorts(agent)?'<p class="pad">'+e(workloadPorts(agent))+'</p>':''}${rows||empty('No current process report','The server has not reported current processes.')}</section>`
 }
+function gatewaySummary(agent){
+  if(!permitted('gateway-routes')||!window.ivGatewayRouteReport)return ''
+  const report=window.ivGatewayRouteReport(agent,undefined,reportNow())
+  const route=report.routes[0]
+  const rest=report.routes.length-1
+  const target=route?route.path+(rest>0?' + '+num(rest)+' more':''):'Route unreported'
+  const internal=route&&report.servicePort(route.service)
+  const description=report.enabled?[target,internal?'Internal app port '+internal:'Internal app port unreported'].join(' · '):'No managed listener for this workload.'
+  return `<section class="gateway-line"><div><strong>${e(report.state)}</strong><p>${e(description)}</p></div>${link('Gateway routes','gateway-routes','route')}</section>`
+}
 function renderDetail(s) {
   const target=by('star-lens')
   if(!fleetData&&!records) {
@@ -9340,10 +9562,17 @@ function renderDetail(s) {
     if(bound)html.push(operationPanel(agent,null,null,op,null))
     if(bound)html.push(serviceList(agent,r))
   }
+  if(bound)html.push(gatewaySummary(agent))
   if(!r||!info?.complete)html.push(`<div class="actions">${historyAction(s.id)}</div>`)
   const prior=target.querySelector('.incident-now')?.dataset.state
   draw(target,html.join(''))
   if(info && prior && prior!==info.key && !modal.open)announce(info.title+'. '+info.hint)
+}
+function assignmentSummary(page,visible) {
+  const total=page?.total_items
+  if(!Number.isSafeInteger(total)||total<visible)return 'Assignment count unavailable'
+  const label=num(total)+(total===1?' workload':' workloads')
+  return visible<total?num(visible)+' shown of '+label:label
 }
 function renderServer(s) {
   const server=selectedHost(s.id), agents=list(fleetData?.agents?.items)
@@ -9357,6 +9586,7 @@ function renderServer(s) {
     ${s.kind==='launcher'&&server&&serverPermission()?`<section class="panel scope-actions" aria-label="Server controls">${serverActionRows(server)}</section>`:''}
     <div class="actions">${actions}</div>${reports.filter(r=>!historicalIncident(r)).slice(0,2).map(alertMarkup).join('')}${historicalAlerts(reports.filter(historicalIncident))}
     <section class="panel"><div class="sect"><h2>Assigned workloads</h2>${link('All workloads','deployments','arrow-up-right')}</div>
+    <p class="pad">${e(assignmentSummary(fleetData?.agents?.page,matching.length))}</p>
     ${content||empty('No workload reports','Open the current inventory to check assignments.')}</section>`)
 }
 function incidentDisclosureId(r){return 'ns-history-'+attr(r.agent_id)+'-'+attr(r.request_id)}
@@ -9473,9 +9703,175 @@ function requestDetail(r){
   sheet('Request detail',`<p class="bodycopy">${r.synthetic?'Illustrative gateway observation from this sample workspace. No live request or process action occurred.':'The recorded response and current assignment are separate observations.'}</p>
     <div class="reviewbox">${pairs([['Workload',r.name],['Observed',stamp(r.observed_at)],['Request',requestLabel(r),true],['Request ID',r.request_id,true],
       ['Policy',r.decision||'Unknown'],['HTTP status',r.status],['Upstream',r.upstream_status??'Unknown'],...(r.gateway_observation?[['Gateway report',r.gateway_observation]]:[]),['Observed host',r.observed_host_id||'Unknown',true],
-      ['Current host',r.host_name||'Unassigned'],['Current route service',r.service||'Unknown']])}</div>
-    <div class="footactions">${link('Open gateway requests','network','route','primary')}</div>`,{kind:''})
+      ['Current host',r.host_name||'Unassigned'],['Current server ID',r.host_id||'Unknown',true],['Current route service',r.service||'Unknown']])}</div>
+    <div class="footactions">${permitted('network')&&allowed('logs.read')?btn('Open gateway requests',actionKey('original-request',r.agent_id,r.request_id),'route','primary'):''}</div>`,{kind:''})
 }
+
+// original-request
+// Incident links keep the failed request separate from the recent examples.
+// A retained incident is a summary, never a new request or a volume sample.
+let originalRequest=null, requestJump='', browsingRequests=false, waitingForWorkload=null
+const originalHost=()=>by('gt-original')
+function closeOriginalRequest(){
+  waitingForWorkload=null
+  originalRequest?.pending?.abort()
+  originalRequest=null
+  const host=originalHost()
+  if(host){host.hidden=true;host.removeAttribute('aria-busy');draw(host,'')}
+}
+function matchesOriginal(origin){
+  return !!origin && origin===originalRequest && activeView==='network' &&
+    identity()===origin.scope && selectedRequest===origin.id && scope().kind==='agent' &&
+    scope().id===origin.agent && operating() && allowed('logs.read') && permitted('network')
+}
+function openOriginalRequest(agent,id){
+  const r=selectedReport()
+  if(!agent||!id||r?.request_id!==id||r.agent_id!==agent||scope().kind!=='agent'||scope().id!==agent||
+      !allowed('logs.read')||!permitted('network'))return toast('The request or workload changed. Open the incident again.','error')
+  requestJump=id
+  try{go('network')}finally{requestJump=''}
+}
+function enterRequests({initial,historyNavigation,changed,stale,saved}){
+  const s=scope()
+  const restore=historyNavigation&&!stale?saved?.traffic:null
+  if(activeView!=='network'){closeOriginalRequest();return}
+  if(!initial&&!historyNavigation&&!changed&&!browsingRequests&&!requestJump)return
+  closeOriginalRequest()
+  const url=new URL(location.href)
+  // A fresh document selects the page before the authorized workload is restored.
+  // Preserve its intent only. Never look up that request against the fleet.
+  if(initial&&!stale&&(s.kind!=='agent'||s.id!==url.searchParams.get('target'))&&url.searchParams.get('focus')==='agent'&&
+     url.searchParams.get('view')==='network'&&url.searchParams.get('target')&&locationFromUrl().request){
+    selectedRequest=''
+    waitingForWorkload={agent:url.searchParams.get('target'),id:locationFromUrl().request,ws,revision:ws.revision}
+    return
+  }
+  const fromURL=(initial||historyNavigation)&&!stale&&url.searchParams.get('target')===s.id&&
+    url.searchParams.get('view')==='network'?locationFromUrl().request:''
+  const id=browsingRequests?'':requestJump||fromURL
+  const exact=!!(id&&s.kind==='agent'&&allowed('logs.read')&&permitted('network')&&originalHost())
+  if(browsingRequests){selectedRequest=selectedEvent='';workReturn=null}
+  if(exact)selectedRequest=id
+  if(browsingRequests||exact||historyNavigation||initial)
+    window.ivGatewayVisit?.enter(identity(),restore)
+  if(!exact)return
+  const origin=originalRequest={id,agent:s.id,scope:identity(),ws,revision:ws.revision,pending:null,nextRead:0}
+  showOriginal(origin,'Looking for the original request…','',true)
+}
+function showOriginal(origin,label,body='',busy=false){
+  if(!matchesOriginal(origin))return
+  const host=originalHost()
+  host.hidden=false
+  host.setAttribute('aria-busy',String(busy))
+  draw(host,'<div class="gt-origin-title"><h2>Original request</h2><span role="status">'+e(label)+'</span></div>'+body)
+}
+function restoreOriginalScope(url){
+  const s=scope()
+  const pending=waitingForWorkload
+  waitingForWorkload=null
+  if(!pending||ws!==pending.ws||ws.revision!==pending.revision||
+    s.kind!=='agent'||s.id!==pending.agent||activeView!=='network'||
+    url.searchParams.get('view')!=='network'||url.searchParams.get('target')!==pending.agent||
+    url.searchParams.get('request')!==pending.id)return false
+  enterRequests({initial:true})
+  if(!matchesOriginal(originalRequest))return false
+  if(s.hostId)url.searchParams.set('host',s.hostId)
+  else url.searchParams.delete('host')
+  return true
+}
+function originalFacts(origin,r,detail,stale=false){
+  if(!matchesOriginal(origin))return
+  const code=r.status
+  const policy=String(r.decision||'').toLowerCase()
+  const forwarded=policy==='allow'&&r.upstream_status===code
+  const explanation=forwarded?'The gateway allowed the request. The app returned HTTP '+code+'.':
+    clean(r.gateway_observation)||(
+    policy==='allow'?'The gateway allowed the request. No matching app response was confirmed.':
+    policy==='block'?'The gateway blocked the request.':policy==='ratelimit'||policy==='rate_limit'?'The gateway limited the request.':'')
+  const recorded=epoch(r.observed_at)?stamp(r.observed_at):'Time unavailable'
+  const title=(r.synthetic?'Sample · ':'')+(stale?'Previous summary · refresh failed':detail?'Saved request':'Retained incident summary')
+  // Never substitute the current server for the one that observed this request.
+  const fields='<p class="gt-origin-meta">'+e(recorded)+'</p>'
+  const server=r.observed_host_id?'<details id="gt-origin-server"><summary>Observed server</summary><span class="gt-origin-meta">'+e(r.observed_host_id)+'</span></details>':''
+  const extras=detail?'<details id="gt-origin-details"><summary>Request details</summary><div class="gt-details">'+detail+'</div></details>':
+    '<p class="gt-origin-meta">The full request isn’t in the loaded examples. This summary comes from the incident.</p>'+server
+  showOriginal(origin,title,'<div class="gt-origin-title"><strong class="gt-origin-status">HTTP '+e(code)+'</strong>'+
+    '<span class="gt-origin-path">'+e(requestLabel(r))+'</span></div>'+(explanation?'<p>'+e(explanation)+'</p>':'')+
+    fields+'<p class="gt-origin-meta">Request ID '+e(origin.id)+'</p>'+extras)
+}
+function originalNotice(origin,message){
+  showOriginal(origin,'Details unavailable','<p>'+e(message)+'</p><p class="gt-origin-meta">Request ID '+e(origin.id)+'</p>')
+}
+async function lookupOriginal(origin){
+  if(!matchesOriginal(origin)||origin.pending||performance.now()<origin.nextRead)return
+  const ctl=origin.pending=new AbortController()
+  const stillHere=()=>matchesOriginal(origin)&&origin.pending===ctl&&!ctl.signal.aborted
+  try{
+    const data=await readApi('investigations?'+new URLSearchParams({agent_id:origin.agent,request_id:origin.id}),ctl.signal)
+    if(!stillHere())return
+    const entries=list(data.items),r=entries[0]
+    if(entries.length===1&&r?.agent_id===origin.agent&&r.request_id===origin.id&&
+        Number.isInteger(r.status)&&r.status>=500&&r.status<=599){
+      // Keep only the display fields for a failed refresh, never incident logs or actions.
+      origin.summary={method:r.method,path:r.path,observed_at:r.observed_at,observed_host_id:r.observed_host_id,
+        decision:r.decision,upstream_status:r.upstream_status,status:r.status,gateway_observation:r.gateway_observation,
+        synthetic:!!(data.synthetic||r.synthetic)}
+      originalFacts(origin,origin.summary,'')
+    }else if(!Array.isArray(data.items)||entries.length||data.retention?.read_failures||data.retention?.malformed_rows||data.retention?.scan_truncated){
+      origin.summary=null
+      originalNotice(origin,'The saved evidence was incomplete. Return to the investigation and refresh it.')
+    }else{
+      origin.summary=null
+      originalNotice(origin,'No saved summary matched this request. It may have expired or been cleared. The routes below show other traffic.')
+    }
+  }catch(error){
+    if(!stillHere())return
+    if([401,402,403,404,423].includes(error.status)){
+      origin.summary=null
+      origin.nextRead=Infinity
+    }
+    if(origin.summary)return originalFacts(origin,origin.summary,'',true)
+    originalNotice(origin,error.status===403?'You no longer have permission to read this request.':
+      error.status===404?'This workload is unavailable. Return to the investigation to check the target.':
+      'Couldn’t load the original request. Return to the investigation and try again.')
+  }finally{
+    if(origin.pending===ctl){
+      origin.pending=null
+      // Reuse the visible gateway poll. Never run a separate refresh loop.
+      if(Number.isFinite(origin.nextRead))origin.nextRead=performance.now()+15000
+    }
+  }
+}
+function gatewaySample(find){
+  const origin=originalRequest
+  if(!matchesOriginal(origin))return
+  const result=find?.(origin.agent,origin.id)
+  if(result){
+    origin.pending?.abort()
+    origin.pending=null
+    origin.nextRead=0
+    origin.summary=null
+    originalFacts(origin,result.row,result.detail)
+  }else{
+    if(!origin.nextRead&&!origin.pending)showOriginal(origin,'Checking the saved incident…','',true)
+    void lookupOriginal(origin)
+  }
+}
+window.addEventListener('iv:fleet-scope-change',()=>{
+  // Label refreshes for the same identity do not invalidate the evidence.
+  if(originalRequest&&!matchesOriginal(originalRequest)){
+    const old=originalRequest,s=scope()
+    closeOriginalRequest()
+    // Inventory can correct the host hint after a deep link. Discard the prior
+    // read but keep the workload/request pair for a new authorized read.
+    if(activeView==='network'&&s.kind==='agent'&&s.id===old.agent&&old.ws===ws&&
+        old.revision===ws.revision&&operating()&&allowed('logs.read')&&selectedRequest===old.id){
+      waitingForWorkload={agent:old.agent,id:old.id,ws,revision:ws.revision}
+    }
+  }
+})
+for(const event of ['infraveil:workspace-stale','infraveil:access-paused','infraveil:session-expired'])
+  window.addEventListener(event,closeOriginalRequest)
 
 // intervention
 // Pending writes are not a command queue. Only explicit approval may send one
@@ -9608,12 +10004,13 @@ async function reviewProcess(target,label,request='',choice=null) {
     if(!valid()||(choice&&(!choice.isConnected||!modal.open)))return
     const remaining=serviceRows(agent).filter(([name])=>name!==binding.service).map(([name])=>name)
     const details=[['Workspace',workspace],['Workload',agent.name||binding.agent_id],['Server',host.name||binding.host_id],
+      ['Server ID',binding.host_id,true],
       ['Service',binding.service,true],['Current instance',binding.instance,true],['Package SHA-256',binding.payload_hash,true],['Last report',stamp(agent.runtime_status_at)]]
     const manifest=agent.runtime_status?.manifest
     const routes=manifest?.gateway_enabled===true?list(manifest.routes).filter(route=>route?.service===binding.service&&clean(route.path)):[]
     if(routes.length){
       const examples=routes.slice(0,3).map(route=>String(route.path).split(/[?#]/,1)[0].slice(0,160)).join(', ')
-      details.splice(4,0,['Mapped paths',examples+(routes.length>3?' and '+num(routes.length-3)+' more':''),true])
+      details.splice(5,0,['Mapped paths',examples+(routes.length>3?' and '+num(routes.length-3)+' more':''),true])
     }
     if(request)details.push(['Observed request',request,true])
     const copy='Only the '+binding.service+' process in '+(agent.name||binding.agent_id)+' on '+(host.name||binding.host_id)+
@@ -9699,6 +10096,10 @@ function receiptPairs(receipt) {
   fields.push(['Completed',epoch(receipt.completed_at)?stamp(receipt.completed_at):'Not confirmed'])
   if(epoch(receipt.failed_at))fields.push(['Failed',stamp(receipt.failed_at)])
   if(receipt.late_result==='started')fields.push(['Late report','The agent reported a replacement after the original outcome.'],['Reported',stamp(receipt.late_result_at)])
+  if(process&&receipt.late_result==='failed'&&receipt.late_error)
+    fields.push(['Late report',receipt.late_error],['Reported',stamp(receipt.late_result_at)])
+  if(!process&&receipt.last_source==='timeout'&&receipt.late_launcher_state)
+    fields.push(['Late launcher report',receipt.late_launcher_state],['Reported',epoch(receipt.late_launcher_at)?stamp(receipt.late_launcher_at):'Time unavailable'])
   if(receipt.expected_payload_hash)fields.push(['Requested package SHA-256',receipt.expected_payload_hash,true])
   if(receipt.request_id)fields.push(['Original request',receipt.request_id,true])
   return fields
@@ -9724,27 +10125,31 @@ function receiptProgress(r,op,agent) {
   const phase=phaseOf(r),known=receipt?.status,offered=!!epoch(receipt?.first_offer_at||receipt?.acked_at)
   const now=epoch(records?.server_now)
   const late=receipt?.late_result==='started'
+  const lateFailure=receipt?.late_result==='failed'&&receipt.late_error
+  const later=late||lateFailure
   const replaced=!!receipt?.replacement_instance && (receipt.status==='completed'||late) &&
     receipt.replacement_instance!==receipt.instance && receipt.replacement_instance===agent?.runtime_status?.services?.[receipt.service]?.instance &&
     agent?.runtime_status?.services?.[receipt.service]?.alive===true && agent?.runtime_status?.payload_hash===receipt.expected_payload_hash &&
     receipt.launcher_host_id===agent?.launcher_host_id && agent?.status==='online' && now && epoch(agent.runtime_status_at) &&
     now-agent.runtime_status_at>=-5 && now-agent.runtime_status_at<70 && agent.runtime_status_at>=receipt.issued_at
   const error=receipt?.outcome_unknown||['failed','cancelled','expired'].includes(known)
-  const result=late||known==='completed'?'passed':known==='failed'&&receipt?.last_source==='application-restart'&&offered&&!receipt.outcome_unknown?'failed':
+  const result=late||known==='completed'?'passed':lateFailure||known==='failed'&&receipt?.last_source==='application-restart'&&offered&&!receipt.outcome_unknown?'failed':
     known==='acknowledged'?'pending':'unknown'
   const execution=[['Receipt',op?.command||receipt?.command_id?'passed':'unknown',receipt?.issued_at],
     ['Delivery offered',offered?'passed':known==='queued'?'pending':'unknown',receipt?.first_offer_at||receipt?.acked_at],
-    ['Signed result',result,receipt?.completed_at||receipt?.failed_at],['Replacement',replaced?'passed':'unknown',agent?.runtime_status_at]]
+    ['Signed result',result,later?receipt.late_result_at:receipt?.completed_at||receipt?.failed_at],['Replacement',replaced?'passed':'unknown',agent?.runtime_status_at]]
+  const lateReport=later?`<p>Late report · ${e(stamp(receipt.late_result_at))}. ${e(lateFailure||'The agent reported a replacement after the original command ended.')} The original outcome remains ${e(known)}.</p>`:''
+  const cancellation=known==='cancelled'?(receipt.last_source==='command-superseded'?'Cancelled by a newer command.':'The restart was cancelled.'):''
   if(!r && op){
     const what=op.service||'Process'
     const title=error?(receipt.outcome_unknown?'Command outcome unknown':'Restart '+known):
       !receipt&&!op.command?'Delivery unconfirmed':known==='acknowledged'?'Offered to agent':
       known==='completed'?'Restart completed': 'Command queued'
-    const explanation=receipt?.error||op.message||(known==='completed'?
+    const explanation=receipt?.error||cancellation||op.message||(known==='completed'?
       'The receipt confirms the process restart only.':known==='acknowledged'?
       'A signed result has not arrived.':'Waiting for the agent to confirm the restart.')
     return `<section class="panel recovery ${error?'red':op.terminal?'':'amber'}" aria-label="Process restart"><div class="row"><div>
-      <h2 role="status">${e(what)} · ${e(title)}</h2><p>${e(explanation)}</p></div><div class="actions">
+      <h2 role="status">${e(what)} · ${e(title)}</h2><p>${e(explanation)}</p>${lateReport}</div><div class="actions">
       ${receipt?plain('View receipt',actionKey('receipt',receipt.command_id),'receipt'):''}${op.terminal?'':btn('Check status','refresh','refresh-cw')}</div></div>${commandSteps(execution)}</section>`
   }
   const facts=routeStatus(r,agent,op)
@@ -9757,7 +10162,7 @@ function receiptProgress(r,op,agent) {
     replaced?'Replacement running':'Checking recovery'
   const after=late?epoch(receipt.late_result_at):known==='completed'&&epoch(receipt.completed_at)
   const body=commandSteps([...execution,...afterCommandSteps(r,facts,after)])
-  const status=receipt?.error|| (quiet?facts.hint+(epoch(r.report_at)?' Last service report '+stamp(r.report_at)+'.':'')+(known==='acknowledged'?' A signed result has not arrived.':''):
+  const status=receipt?.error||cancellation|| (quiet?facts.hint+(epoch(r.report_at)?' Last service report '+stamp(r.report_at)+'.':'')+(known==='acknowledged'?' A signed result has not arrived.':''):
     known==='acknowledged'?'The command was offered in a heartbeat response. A signed result has not arrived.':op?.message||
       (replaced && known==='completed'?evidenceSummary():facts.complete?'The route passed all three checks.':facts.hint))
   function evidenceSummary(){
@@ -9768,8 +10173,7 @@ function receiptProgress(r,op,agent) {
   }
   const heading=(receipt?.service||op?.service||'Process')+' · '+(known==='completed'?'Restart completed':title)
   const explanation=known==='completed'?title+' · '+status:status
-  const reference=op&&!receipt?`<p>Attempt <code>${e(op.id)}</code></p>`:
-    late?`<p>Late report · ${e(stamp(receipt.late_result_at))}. The agent reported a replacement after the original command ended. Its recorded outcome remains ${e(receipt.status)}.</p>`:''
+  const reference=op&&!receipt?`<p>Attempt <code>${e(op.id)}</code></p>`:lateReport
   return `<section class="panel recovery ${signal}" aria-label="Recovery evidence"><div class="row"><div>
     <h2 role="status">${e(heading)}</h2><p>${e(explanation)}</p>${reference}</div><div class="actions">
     ${receipt?plain('View receipt',actionKey('receipt',receipt.command_id),'receipt'):''}
@@ -9848,20 +10252,43 @@ function onRoute(op,r,agent){
     op.host===r.host_id&&agent.launcher_host_id===op.host&&op.hash===agent.payload_hash&&op.hash===r.payload_hash&&
     (!op.request||op.request===r.request_id)
 }
+// Inventory and the investigation are separate reads. They can straddle
+// completion of the same command. Keep the investigation's original binding.
+function incidentRestart(agent,r){
+  const cmd=r?.workload_restart
+  return cmd?.command==='restart' && assignedAction(cmd,agent) && r.agent_id===agent.agent_id &&
+    r.host_id===agent.launcher_host_id && agent.payload_hash && agent.payload_hash===r.payload_hash &&
+    cmd.expected_payload_hash===r.payload_hash ? cmd : null
+}
+function withCurrentRestart(agent,r){
+  const bound=incidentRestart(agent,r)
+  if(!bound)return r
+  const result=operationReceipts(agent,r).find(cmd=>cmd.command_id===bound.command_id)
+  return result && result!==bound ? {...r,workload_restart:result} : r
+}
 function operationReceipts(agent,r){
   if(!agent||!allowed('workspace.read'))return []
+  const bound=incidentRestart(agent,r)
   const unique=new Map()
   for(const cmd of [pendingFor(agent.agent_id)?.receipt,r?.receipt,r?.service_restart,r?.workload_restart,
     ...list(r?.changes).map(row=>row?.receipt),...list(fleetData?.receipts?.items),
     agent.current_command_receipt,agent.last_command_receipt]){
     if(!assignedAction(cmd,agent))continue
+    if(bound && cmd.command_id===bound.command_id &&
+      (cmd.command!==bound.command || cmd.expected_payload_hash!==bound.expected_payload_hash))continue
     const old=unique.get(cmd.command_id)
     // Equal timestamps may have different precision. Prefer a terminal
     // result over a concurrent delivery offer. Never merge two receipts.
-    if(!old||actionTime(cmd)>actionTime(old)||actionTime(cmd)===actionTime(old)&&awaitingResult(old)&&!awaitingResult(cmd))
+    if(!old||actionTime(cmd)>actionTime(old)||actionTime(cmd)===actionTime(old)&&(
+      awaitingResult(old)&&!awaitingResult(cmd)||
+      !old.late_result&&!old.late_launcher_state&&(cmd.late_result||cmd.late_launcher_state)))
       unique.set(cmd.command_id,cmd)
   }
-  return [...unique.values()].sort((a,b)=>epoch(b.issued_at)-epoch(a.issued_at)||actionTime(b)-actionTime(a))
+  // Use the assignment's own receipt to break an issuance tie. A late
+  // observation can improve one receipt but never reorder two commands.
+  const latestId=agent.last_command_receipt?.command_id||agent.current_command_receipt?.command_id
+  return [...unique.values()].sort((a,b)=>epoch(b.issued_at)-epoch(a.issued_at)||
+    Number(b.command_id===latestId)-Number(a.command_id===latestId)||actionTime(b)-actionTime(a))
 }
 function currentOperation(agent,r){
   if(!agent||!allowed('workspace.read'))return {}
@@ -9876,6 +10303,9 @@ function currentOperation(agent,r){
   const now=epoch(records?.server_now)||Date.now()/1000
   const cmd=receipts.find(cmd=>(awaitingResult(cmd)||actionTime(cmd)>now-900||cmd.command_id===r?.receipt?.command_id)
     &&(!cmd.expected_payload_hash||cmd.expected_payload_hash===agent.payload_hash))
+  // Keep automatic setup receipts in activity. No server can acknowledge
+  // them in a synthetic workspace or restart its illustrative workload.
+  if(ws.context.synthetic===true&&cmd?.command==='restart'&&['starter-setup','demo-placement'].includes(cmd.issued_by))return {}
   return {cmd}
 }
 function operationWaiting(agent,r){
@@ -10031,7 +10461,7 @@ async function reviewDoctor() {
     const host=await verify()
     const context=selected.kind==='agent'?'Assigned workload · '+(selected.label||selected.id)+'\n':''
     const review=`${workspace}\n${context}Server · ${reviewedName}\n${hostId}\n\nRequest a new diagnostic at the next launcher sync. ${host.status==='online'?'The diagnostic result will arrive separately.':'This server has no current online report. Delivery may be delayed.'}`
-    if(!await ivConfirm(review,{title:'Run Doctor',confirmText:'Request diagnostic'}))return
+    if(!await ivConfirm(review,{title:'Run server diagnostics',confirmText:'Request diagnostic'}))return
     const result=await approvedWrite('launcher/command',{command:'doctor',launcher_host_id:hostId},verify,()=>{sent=true})
     if(result.success!==true||result.command!=='doctor'||!clean(result.command_ids?.[0]))throw Error('Missing diagnostic receipt.')
     if(!currentTarget())return
@@ -10342,6 +10772,14 @@ function modelAdvice(value,connectionName,incident=false) {
   return `<section class="model-advice ${incident?'panel':'activity-advice'}" data-state="${state}" aria-label="Local model advice">${source}${body}${lead}</section>`
 }
 let activityRequest=null,activityTimer=null,activityTab=false,activityLimit=10
+const refreshingConnections=new Set()
+function verifyConnectionChange(id){
+  // Never reopen a pre-save snapshot while the confirmation read is in flight.
+  stopActivity()
+  refreshingConnections.add(id)
+  renderActivity()
+  void refreshActivity()
+}
 function setupActivity() {
   const view=by('view-remediation')
   if(!view || by('star-agent') || !permitted('remediation'))return
@@ -10393,7 +10831,7 @@ async function refreshActivity() {
     const value=await readApi(activityPath,ctl.signal)
     if (ctl.signal.aborted||ctl!==activityRequest)return
     if (!Array.isArray(value.items)||!Array.isArray(value.connections)||!epoch(value.server_now))throw Error('Activity data is incomplete.')
-    ledger=value;activityError=''
+    ledger=value;activityError='';refreshingConnections.clear()
   }catch(error){
     if(!ctl.signal.aborted)activityError=ledger?'Activity refresh failed. The last confirmed results are still shown.':'Activity is unavailable. Use the manual controls while the connection recovers.'
   }finally{
@@ -10405,11 +10843,15 @@ async function refreshActivity() {
   }
 }
 function connectionRow(c) {
+  if(refreshingConnections.has(c.connection_id)){
+    const state=activityError?'Refresh activity to confirm these settings.':'Checking the saved settings…'
+    return `<div class="item worker-item"><span class="named"><b>${e(c.name||'MCP connection')}</b><small role="status">${state}</small></span></div>`
+  }
   const editable=c.can_enable===true
   const stop=c.enabled&&c.can_manage===true
   const enabled=c.enabled===true
   const details=[grantName(c.mode),enabled&&c.allow_restart?'Eligible restart enabled':enabled?'Investigations only':'',
-    enabled?(c.allow_model===true?modelAvailability.get(c.model_state)||'Local model status unavailable':'No model access'):'',
+    enabled&&c.allow_model===true?modelAvailability.get(c.model_state)||'Local model status unavailable':'',
     c.pending?num(c.pending)+' pending':'',epoch(c.last_poll_at)?'Last worker check '+stamp(c.last_poll_at):enabled?'No worker check received':''].filter(Boolean)
   const state=workerName(c.worker_state)
   const setup=editable?btn(enabled?'Review settings':'Enable investigation',actionKey('worker',c.connection_id),'sliders-horizontal'):''
@@ -10449,7 +10891,8 @@ function renderActivity() {
   if(!host)return
   const connections=list(ledger?.connections)
   const rows=list(ledger?.items)
-  const emptyConnections=ledger?empty('No connections yet','Manual investigation remains available. Set up an MCP connection to opt into a worker.',btn('Set up connection','connections','plug-zap')):
+  const opener=modal.open&&dialogOwner&&host.contains(dialogOwner)?dialogOwner.dataset.star:''
+  const emptyConnections=ledger?empty('No connections yet','Manual investigation remains available. Set up an MCP connection to run incident checks on your computer.',btn('Set up connection','connections','plug-zap')):
     empty(activityError?'No connection report':'Reading connection status…','Automatic action is unavailable without confirmed permission.')
   draw(host,`<div class="stack">
     <div class="row activity-heading"><div><h2 id="activity-label">Agent Activity</h2>
@@ -10457,30 +10900,36 @@ function renderActivity() {
       ${btn('Refresh activity','refresh-activity','refresh-cw')}</div>
     ${activityError?note(activityError,'warn'):''}
     <section class="panel"><div class="sect"><div><h2>Incident investigations</h2>
-      <p>Run the bridge on your computer to check qualifying incidents with the dashboard closed. Evidence checks work without a model. Optional Ollama advice requires separate permission and local setup.</p></div>
-      ${btn('Run the worker','instructions','terminal')}</div>
+      <p>Your connected chat can check an incident when you ask. For automatic checks, enable investigation and run the MCP bridge on a computer you control.</p></div>
+      ${btn('Setup instructions','instructions','terminal')}</div>
       ${connections.map(connectionRow).join('')||emptyConnections}</section>
     <section class="panel"><div class="sect"><div><h2>Recent exchanges</h2><p>Redacted Infraveil requests, returned summaries and receipts. External chats, private reasoning and direct SSH activity are outside this history.</p></div></div>
       ${rows.slice(0,activityLimit).map(activityRow).join('')||empty('No exchanges received','Only permitted exchanges recorded by Infraveil appear here.')}
       ${rows.length>activityLimit?'<div class="pad">'+btn('Show more activity','more-activity','chevron-down')+'</div>':''}
     </section></div>`)
+  // Activity refreshes independently while the review sheet remains open.
+  if(opener)dialogOwner=host.querySelector('[data-star="'+CSS.escape(opener)+'"]')||by('star-agent').querySelector('[data-star="activity"]')
 }
 function workerCommand(platform,withModel) {
   if(!Object.hasOwn(workerInstructions,platform))return ''
   return workerInstructions[platform]+(withModel?' --local-model MODEL_NAME':'')
 }
-function instructions(withModel=false) {
+function instructions(withModel) {
+  if(withModel===undefined)return sheet('Set up incident checks',`<p class="bodycopy">Enable investigation on a connection. Start the MCP bridge on the computer where you installed it, and keep that computer running.</p>
+    ${note('When the process connects, Agent Activity shows its status. To stop future checks and cancel pending work, choose Disable on the connection.')}
+    <div class="footactions">${btn('Show startup commands','worker-basic-help','terminal')}</div>`,{lead:workspace})
   const commands=Object.keys(workerInstructions).map(platform=>`<section class="worker-command"><h3>${e(platform)}</h3>
     <pre>${e(workerCommand(platform,withModel))}</pre>${plain(withModel?'Copy template':'Copy command',actionKey('copy-worker',platform,withModel?'ollama':'standard'),'copy')}</section>`).join('')
   const setup=withModel?`<p class="bodycopy">First enable local model advice on this connection. On your own computer, disable Ollama cloud features and use a local GGUF model you already installed. Replace <code>MODEL_NAME</code> with its exact local tag. The worker does not download models.</p>
     <p class="subcopy">The worker sends only selected counts, statuses and relative times to local Ollama. It excludes names, paths, raw logs, URLs, source and credentials. Permitted reviewers can see its structured advice. Manual controls and any separate restart grant keep their own rules.</p>`:
-    `<p class="bodycopy">Install the current MCP bridge on a computer you control and enable investigation on your connection. Run the command below on that computer for evidence checks without a model.</p>`
-  sheet('Run the incident worker',`<div class="worker-modes actions" role="group" aria-label="Investigation method">
+    `<p class="bodycopy">Install the MCP bridge and enable investigation on this connection. On the computer that will run the checks, choose the command for your operating system.</p>`
+  sheet('Run incident checks',`<details class="worker-options" ${withModel?'open':''}><summary>Advanced options${withModel?' · Local advice':''}</summary>
+    <div class="worker-modes actions" role="group" aria-label="Investigation method">
       ${btn('Evidence checks','worker-basic-help','activity','',`aria-pressed="${!withModel}"`)}
-      ${btn('With local Ollama','worker-model-help','cpu','',`aria-pressed="${withModel}"`)}</div>
+      ${btn('With local Ollama','worker-model-help','cpu','',`aria-pressed="${withModel}"`)}</div></details>
     ${setup}${commands}${note('Keep this foreground process running. Ctrl+C stops it. Disabling investigation cancels pending work. Check the original receipt for submitted actions.')}
     <p class="subcopy">A saved connection cannot wake an external chat. Manual controls remain available.</p>`,{kind:'',lead:workspace,
-      focus:withModel?'[data-star="worker-model-help"]':'[data-star="worker-basic-help"]'})
+      focus:withModel?'[data-star="worker-model-help"]':'.worker-options summary'})
 }
 async function copyWorker(platform,withModel=false) {
   const command=workerCommand(platform,withModel)
@@ -10489,52 +10938,71 @@ async function copyWorker(platform,withModel=false) {
 }
 function reviewWorker(id,stop) {
   const c=list(ledger?.connections).find(x=>x.connection_id===id)
-  if(!c || !operating() || (stop?!c.enabled||!c.can_manage:!c.can_enable))return toast('This connection is no longer eligible. Refresh activity.','error')
+  if(!c || refreshingConnections.has(id) || !operating() || (stop?!c.enabled||!c.can_manage:!c.can_enable))return toast('This connection is no longer eligible. Refresh activity.','error')
   const label=stop?'Disable investigation':c.enabled?'Save settings':'Enable investigation'
+  const originalScope=identity(),savedAdvice=c.enabled===true&&c.allow_model===true
   const modelToggle=!stop?`<label class="worker-consent" for="star-allow-model">
-    <input id="star-allow-model" type="checkbox" ${c.enabled&&c.allow_model===true?'checked':''}>
+    <input id="star-allow-model" type="checkbox" ${savedAdvice?'checked':''}>
     <span>Allow read-only advice from my local Ollama model.
       <small>For each qualifying incident, share selected counts, statuses and relative times with a preinstalled local model. Permitted reviewers can see its advice. It cannot authorize changes.</small>
-      <small>Start the worker yourself with <code>--local-model MODEL_NAME</code>. With this option off, evidence checks still work.</small>
+      <small>For local advice, use the optional command in Setup instructions. With this off, investigation still works.</small>
     </span></label>`:''
-  const toggle=!stop&&c.can_restart?`<label class="worker-consent"><input id="star-auto" type="checkbox" ${c.allow_restart?'checked':''}>
+  const toggle=!stop&&c.can_restart===true?`<label class="worker-consent"><input id="star-auto" type="checkbox" ${c.enabled&&c.allow_restart===true?'checked':''}>
     <span>Allow one automatic restart of the affected managed process per eligible incident.<small>Repeated 503s and fresh, failing local and linked public checks are required. Requests may fail briefly. In-memory state can be lost. No source, deployment or host changes.</small></span></label>`:''
   const copy=stop?'Cancel pending work and stop future investigations. Check any existing command receipts separately.':
-    'Allow this customer-run worker to inspect relevant operational evidence for qualifying incidents, including when the dashboard is closed. The worker must be running on a computer you control.'
-  sheet(label+'?',`<p class="bodycopy">${e(copy)}</p><div class="reviewbox">${pairs([['Workspace',workspace],['Connection',c.name],['Existing grant',grantName(c.mode)],['Worker',workerName(c.worker_state)]])}</div>
-    ${modelToggle}${toggle}${!stop?note(c.can_restart?'Restart permission is separate. Model output never triggers an action.':'The worker can investigate only. Other operations keep their existing approvals.'):''}
+    'For new HTTP 503 errors, the MCP bridge reads request details, nearby app logs, recent changes and health checks. Run it on a computer you control. Choose Disable here to stop future checks.'
+  sheet(label+'?',`<p class="bodycopy">${e(copy)}</p><div class="reviewbox">${pairs([['Workspace',workspace],['Connection',c.name],['Existing grant',grantName(c.mode)],['Process',workerName(c.worker_state)]])}</div>
+    ${toggle}${!stop?`<details id="star-worker-advanced" class="worker-options">
+      <summary>Advanced options<span id="star-advice-state"${savedAdvice?'':' hidden'}> · Local advice on</span></summary>
+    </details>`:''}
+    ${!stop?note(c.enabled?'Changing these settings cancels pending checks.':c.can_restart?'Saving will not start the bridge. Restarts require separate permission.':'Saving only grants read access. Start the bridge separately to run checks.'):''}
     <div class="footactions">${btn('Cancel','close')}${btn(label,'apply-worker','fingerprint',stop?'danger':'primary')}</div>`,
-    {kind:'narrow draft',lead:'Worker consent'})
-  modal.querySelector('[data-star="apply-worker"]').onclick=async event=>{
+    {kind:'narrow draft',lead:'Incident checks'})
+  const advanced=modal.querySelector('#star-worker-advanced')
+  if(advanced)advanced.addEventListener('toggle',()=>{
+    if(!advanced.open||!advanced.isConnected||advanced.querySelector('input'))return
+    advanced.insertAdjacentHTML('beforeend',modelToggle)
+    const box=advanced.querySelector('#star-allow-model')
+    box.onchange=()=>{advanced.querySelector('#star-advice-state').hidden=!box.checked}
+    if(modalBusy)busy(true)
+  })
+  const apply=modal.querySelector('[data-star="apply-worker"]')
+  const stillCurrent=()=>operating()&&activityTab&&activeView==='remediation'&&identity()===originalScope&&modal.open&&apply.isConnected
+  apply.onclick=async event=>{
     event.preventDefault();event.stopPropagation()
     if(modalBusy)return
-    const restart=!stop&&c.can_restart===true&&!!by('star-auto')?.checked
-    const model=!stop&&c.can_enable===true&&!!by('star-allow-model')?.checked
+    if(!stop&&c.enabled&&c.allow_restart===true&&c.can_restart!==true)return toast('Restart access changed. Refresh activity before editing.','error')
+    const restart=!stop&&c.can_restart===true&&!!modal.querySelector('#star-auto')?.checked
+    const model=!stop&&c.can_enable===true&&(advanced?.querySelector('#star-allow-model')?.checked??savedAdvice)
     const proposal={connection_id:id,enabled:!stop,allow_restart:restart,allow_model:model}
+    if(!stop&&c.enabled&&restart===(c.allow_restart===true)&&model===(c.allow_model===true)){
+      dismiss();toast('Settings unchanged.');return
+    }
     busy(true)
     let sent=false
     try{
       const guard=async()=>{
-        if(!operating()||!activityTab||activeView!=='remediation')throw Error('Connection context changed. Review again.')
+        if(!stillCurrent())throw Error('Connection context changed. Review again.')
         const response=await readApi(activityPath)
         const fresh=list(response.connections).find(x=>x.connection_id===id)
-        if(!fresh || ['mode','enabled','active','can_enable','can_manage','can_restart','allow_restart','allow_model'].some(k=>c[k]!==fresh[k]))
+        if(!stillCurrent()||!fresh || ['mode','enabled','active','can_enable','can_manage','can_restart','allow_restart','allow_model'].some(k=>c[k]!==fresh[k]))
           throw Error('The grant or connection changed. Refresh activity and review the current settings.')
       }
       const result=await approvedWrite(activityPath,proposal,guard,()=>{sent=true})
+      if(!apply.isConnected)return
       if(result.success!==true||Object.keys(proposal).some(key=>result[key]!==proposal[key]))throw Error('Worker preferences could not be confirmed. Check the current connection settings.')
       busy(false);dismiss()
-      toast(stop?'Investigation disabled. Pending work cancelled.':model?'Local advice permitted. Run the worker with a preinstalled model.':'Investigation enabled. Check worker status for availability.','success')
-      stopActivity()
-      refreshActivity()
+      toast(stop?'Investigation disabled. Pending work cancelled.':model?'Local advice permitted. Run the worker with a preinstalled model.':'Investigation enabled. Open Setup instructions to start checks on your computer.','success')
+      verifyConnectionChange(id)
     }catch(error){
+      if(!apply.isConnected)return
       busy(false)
       if(sent){
-        modal.querySelector('[data-star="apply-worker"]')?.remove()
-        refreshActivity()
+        apply.remove()
+        verifyConnectionChange(id)
       }
       toast(sent&&!error.status?'Change unconfirmed. Close this review and check the current worker settings before retrying.':error.message||'The preference could not be saved.','error')
-    }finally{busy(false)}
+    }finally{if(apply.isConnected)busy(false)}
   }
 }
 
@@ -10921,29 +11389,6 @@ function selectFallback() {
   window.addEventListener('infraveil:workspace-stale',()=>close())
   new MutationObserver(()=>{if(currentList&&!currentList.getClientRects().length)close()}).observe(page,{subtree:true,attributes:true,attributeFilter:['hidden','class']})
 }
-// These fields belong to the active stack. Other pipeline fields already
-// synchronize their editor state in their own input handlers. Keep the
-// scalar values current before a tab switch can render the stack again.
-function installPipelineDraftFields(){
-  const fields={
-    'sec-learn-enabled':'enabled',
-    'sec-learn-mode':'mode',
-    'sec-learn-autoapply':'auto_apply_safe_suggestions',
-    'sec-learn-notes':'notes'
-  }
-  for(const [id,key] of Object.entries(fields)){
-    const field=by(id)
-    if(!field)continue
-    const update=()=>{
-      if(!current() || !allowed('security.manage') || field.matches(':disabled') ||
-          typeof _learningEngine!=='object' || !_learningEngine)return
-      _learningEngine[key]=field.type==='checkbox'?field.checked:field.value
-      window.ivPipelineDraftDirty=true
-    }
-    field.addEventListener('input',update)
-    field.addEventListener('change',update)
-  }
-}
 function installControls(){
   // Some inherited templates render a caption immediately before an input.
   // Bind only unclaimed adjacent labels. Never override an existing ARIA name.
@@ -10959,7 +11404,6 @@ function installControls(){
     reason.textContent='Unavailable on this private host'
     setup.append(reason)
   }
-  installPipelineDraftFields()
   wireRanges(document);installDate();selectFallback()
   new MutationObserver(changes=>{
     for (const change of changes)for(const node of change.addedNodes)if(node.nodeType===1 && (node.matches('input[type=range]')||node.querySelector('input[type=range]')))wireRanges(node)
@@ -11038,6 +11482,7 @@ function activate(control) {
   }
   if(!current())return toast('Access changed. Refresh or select another workspace.','error')
   const fromBrowse=!!control.closest('#ns-modal.directory')
+  const openAlerts=first==='incidents'&&!!control.closest('#ns-modal.notifications')
   // A link in an incident returns to the reader's place. Browse starts
   // a new visit to the workload, so its return starts at the heading.
   if(onOverview())incidentExitScroll=control.closest('#star-lens')?page.scrollTop:0
@@ -11095,7 +11540,17 @@ function activate(control) {
     case 'reset-scope':return setWorkloadFocus(fleetTarget())
     case 'inventory':return window.ivWorkspacePresentation.searchInventory(first,second)
     case 'go':
+      // Only the explicit Open incidents action overrides an existing filter.
+      // Ordinary navigation and refresh preserve the operator's choice.
+      if(openAlerts&&availableItem('incidents')){
+        document.querySelector('[data-ns-incident="open"]')?.click()
+        return go('incidents')
+      }
       if(first==='app-logs'&&control.closest('#star-evidence'))return openOutput(selected,true)
+      if(fromBrowse&&first==='network'){
+        browsingRequests=true
+        try{return browseDestination(first)}finally{browsingRequests=false}
+      }
       return fromBrowse?browseDestination(first):go(first)
     case 'setup':return connectServer()
     case 'operations-tab':return operationDestination(first,true)
@@ -11163,6 +11618,7 @@ function activate(control) {
     }
     case 'logs-at':return openOutput(selected,false)
     case 'request-detail':return requestDetail(selectedReport())
+    case 'original-request':return openOriginalRequest(first,second)
     case 'missing-setup':return reviewSetupReplies()
     case 'receipt':return showReceipt(first)
     case 'monitor':return monitorReview()
@@ -11263,7 +11719,7 @@ function start() {
       workReturn=null
       selectedRequest=selectedEvent=''
       const url=new URL(location.href)
-      url.searchParams.delete('request')
+      if(!restoreOriginalScope(url))url.searchParams.delete('request')
       history.replaceState({...history.state,northStar:null},'',url)
       if(modal.open&&!modalBusy)dismiss(false)
       ++version;inFlight?.abort();inFlight=null
@@ -11274,7 +11730,7 @@ function start() {
     }
     if(modal.open && modal.matches('.work-switch,.incident-report'))dismiss(false)
     renderContext()
-    if(activeView==='security'&&matchesFocus(scope()))window.ivFocusPolicy?.()
+    if(activeView==='security'&&(matchesFocus(scope())||scope().kind==='fleet'))window.ivFocusPolicy?.()
   }))
   installWorkloadHints()
   window.addEventListener('iv:show-map',()=>{
@@ -11296,7 +11752,7 @@ function start() {
   symbols(home);symbols(by('star-chrome'))
   if(initialEditorLink&&permitted('editor'))queueMicrotask(chooseContract)
 }
-window.ivNorthStar=Object.freeze({guideNavigate:go,showConnection,beginServerRegistration,serverRegistered,connectServer,openOperations,openWorkspaceChooser,update,refresh,investigateIncident,observationLabel,isWorkloadPage,replacingFocus,reviewProcess,reviewDoctor,addressForm,submitAddress,changeAddress,viewChanged,destination,restore,remember,openMap,notifications,confirmDiscard,refreshDate})
+window.ivNorthStar=Object.freeze({gatewaySample,closeOriginalRequest,guideNavigate:go,showConnection,beginServerRegistration,serverRegistered,connectServer,openOperations,openWorkspaceChooser,update,refresh,investigateIncident,observationLabel,isWorkloadPage,replacingFocus,reviewProcess,reviewDoctor,addressForm,submitAddress,changeAddress,viewChanged,destination,restore,remember,openMap,notifications,confirmDiscard,refreshDate})
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true})
 else start()
 })();

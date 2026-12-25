@@ -1,23 +1,23 @@
 <section id="view-process-supervisor" class="view-section hidden ns-workspace" aria-label="Process supervisor">
   <section id="process-supervisor-grid" class="ns-panel ns-procs">
     <header class="ns-head">
-      <div><h2>Process supervisor</h2></div>
+      <div><h2>Process supervisor</h2><p>The agent supervises app processes, including workers. The gateway routes requests to the app.</p></div>
       <div class="ns-actions"><button class="ns-link" type="button" onclick="switchView('app-logs')">Open app logs <i data-lucide="arrow-right"></i></button></div>
     </header>
     <div id="process-supervisor-summary" class="ns-strip"></div>
     <div class="ns-tools">
       <div class="ns-segment" role="group" aria-label="Process details">
-        <button type="button" data-ns-process="services" aria-pressed="true">Services</button>
+        <button type="button" data-ns-process="services" aria-pressed="true">Processes</button>
         <button type="button" data-ns-process="manifests" aria-pressed="false">Runtime manifests</button>
       </div>
       <div class="ns-actions" id="ns-process-filters">
-        <select id="process-supervisor-filter" aria-label="Filter services" onchange="renderProcessSupervisor(window.__latestStatusPayload || {})" class="ink-input">
-<option value="all">All services</option>
+        <select id="process-supervisor-filter" aria-label="Filter processes on this page" onchange="renderProcessSupervisor(window.__latestStatusPayload || {})" class="ink-input">
+<option value="all">All processes</option>
 <option value="unhealthy">Unhealthy only</option>
 <option value="restarted">Restarted only</option>
 <option value="stopped">Stopped only</option>
 </select>
-<select id="process-supervisor-sort" aria-label="Sort services" onchange="renderProcessSupervisor(window.__latestStatusPayload || {})" class="ink-input">
+<select id="process-supervisor-sort" aria-label="Sort workload groups on this page" onchange="renderProcessSupervisor(window.__latestStatusPayload || {})" class="ink-input">
 <option value="health">Sort by health</option>
 <option value="restarts">Sort by restarts</option>
 <option value="name">Sort by name</option>
@@ -25,7 +25,7 @@
       </div>
     </div>
     <section data-ns-process-list="services">
-      <div class="ns-frame ns-scroll" tabindex="0" role="region" aria-label="Processes"><div class="ns-row-head" aria-hidden="true"><span>Workload</span><span>State</span><span>Process ID</span><span>Restarts</span><span>Failed checks</span><span>Actions</span></div><div id="process-supervisor-service-list" class="ns-rows"><p class="ns-empty" role="status">Loading processes…</p></div></div>
+      <div class="ns-frame ns-scroll" tabindex="0" role="region" aria-label="Processes by workload and server"><div class="ns-row-head" aria-hidden="true"><span>Process</span><span>State</span><span>Process ID</span><span>Restarts</span><span>Failed checks</span><span>Details</span></div><div id="process-supervisor-service-list" class="ns-rows"><p class="ns-empty" role="status">Loading processes…</p></div></div>
     </section>
     <section class="ns-manifests" data-ns-process-list="manifests" hidden>
       <p id="process-manifest-status" class="ns-pad" role="status"></p>

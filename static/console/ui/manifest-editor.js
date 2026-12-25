@@ -95,44 +95,7 @@ function createController({ document, refreshIcons, publishValidation }) {
     if (raw && raw !== "Loading runtime contract from server...") {
       try {
         parsed = JSON.parse(editor.value);
-        if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("The contract root must be a JSON object.");
-        if (!Array.isArray(parsed.services) || parsed.services.length === 0) throw new Error('"services" must contain at least one service.');
-        if (parsed.routes !== undefined && !Array.isArray(parsed.routes)) throw new Error('"routes" must be an array.');
-        if (Array.isArray(parsed.services)) {
-          const names = new Set();
-          parsed.services.forEach((service, index) => {
-            if (!service || typeof service !== "object" || Array.isArray(service)) throw new Error(`services[${index}] must be an object.`);
-            if (typeof service.name !== "string" || !service.name.trim()) throw new Error(`services[${index}].name must be a non-empty string.`);
-            if (typeof service.runtime !== "string" || !service.runtime.trim()) throw new Error(`services[${index}].runtime must be a non-empty string.`);
-            const name = String(service.name).trim();
-            if (names.has(name)) throw new Error(`Service name "${name}" is duplicated.`);
-            names.add(name);
-            if (String(parsed.mode || "process") === "external-process") {
-              if (service.runtime !== "external" || service.manager !== "systemd") throw new Error(`services[${index}] must use runtime=external and manager=systemd in external-process mode.`);
-              if (!/^[A-Za-z0-9_.@-]{1,128}\.service$/.test(String(service.unit || ""))) throw new Error(`services[${index}].unit must name a systemd .service unit.`);
-              if (!String(service.working_directory || "").startsWith("/") || String(service.working_directory).includes("\0")) throw new Error(`services[${index}].working_directory must be an absolute server path.`);
-              if (!window.InfraveilUI.isLocalHealthPath(service.health)) throw new Error(`services[${index}].health must be a local absolute path.`);
-              if (service.port === undefined) throw new Error(`services[${index}].port is required for external observation.`);
-              if (service.start || service.install || service.build) throw new Error(`External service ${name} cannot contain executable commands.`);
-            } else if (typeof service.start !== "string" || !service.start.trim()) throw new Error(`services[${index}].start is required for a managed process.`);
-            else if (service.health !== undefined && service.health !== "" && !window.InfraveilUI.isLocalHealthPath(service.health))
-              throw new Error(`services[${index}].health must be a local path such as /health.`);
-            if (service.port !== undefined && !isPort(service.port)) {
-              throw new Error(`services[${index}].port must be an integer from 1 to 65535.`);
-            }
-          });
-          (parsed.routes || []).forEach((route, index) => {
-            if (!route || typeof route !== "object" || Array.isArray(route) || (!String(route.path || "").startsWith("/") && route.path !== "*")) throw new Error(`routes[${index}].path must start with / or be *.`);
-            if (!window.InfraveilUI.isLocalRoute(route.path)) throw new Error(`routes[${index}].path must be a local route such as /api/* or *.`);
-            if (!names.has(String(route.service || ""))) throw new Error(`routes[${index}] must target a declared service.`);
-          });
-          if (parsed.gateway?.enabled !== false && parsed.gateway?.listen !== undefined) {
-            const port = Number(parsed.gateway.listen);
-            if (!isPort(parsed.gateway.listen)) throw new Error("gateway.listen must be an integer from 1 to 65535.");
-            if (parsed.services.some((service) => Number(service.port) === port)) throw new Error("Gateway and app service ports must be different.");
-          }
-          if (parsed.mode === "external-process" && parsed.gateway?.enabled !== false && parsed.gateway?.bind_host !== undefined && !["127.0.0.1", "::1"].includes(parsed.gateway.bind_host)) throw new Error("External-process gateway must bind to loopback.");
-        }
+        validateStructure(parsed);
         state = "valid";
         heading = "Local structure checks passed";
         message = "Contract structure passed local checks. Commands, files, ports and runtime health still need verification on the target server.";
@@ -294,13 +257,58 @@ function createController({ document, refreshIcons, publishValidation }) {
   };
 }
 
+  // Both the raw editor and the guided review check the complete candidate.
+  function validateStructure(parsed) {
+    if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("The contract root must be a JSON object.");
+    if (!Array.isArray(parsed.services) || parsed.services.length === 0) throw new Error('"services" must contain at least one service.');
+    if (parsed.routes !== undefined && !Array.isArray(parsed.routes)) throw new Error('"routes" must be an array.');
+    if (Array.isArray(parsed.services)) {
+      const names = new Set();
+      parsed.services.forEach((service, index) => {
+        if (!service || typeof service !== "object" || Array.isArray(service)) throw new Error(`services[${index}] must be an object.`);
+        if (typeof service.name !== "string" || !service.name.trim()) throw new Error(`services[${index}].name must be a non-empty string.`);
+        if (typeof service.runtime !== "string" || !service.runtime.trim()) throw new Error(`services[${index}].runtime must be a non-empty string.`);
+        const name = String(service.name).trim();
+        if (names.has(name)) throw new Error(`Service name "${name}" is duplicated.`);
+        names.add(name);
+        if (String(parsed.mode || "process") === "external-process") {
+          if (service.runtime !== "external" || service.manager !== "systemd") throw new Error(`services[${index}] must use runtime=external and manager=systemd in external-process mode.`);
+          if (!/^[A-Za-z0-9_.@-]{1,128}\.service$/.test(String(service.unit || ""))) throw new Error(`services[${index}].unit must name a systemd .service unit.`);
+          if (!String(service.working_directory || "").startsWith("/") || String(service.working_directory).includes("\0")) throw new Error(`services[${index}].working_directory must be an absolute server path.`);
+          if (!window.InfraveilUI.isLocalHealthPath(service.health)) throw new Error(`services[${index}].health must be a local absolute path.`);
+          if (service.port === undefined) throw new Error(`services[${index}].port is required for external observation.`);
+          if (service.start || service.install || service.build) throw new Error(`External service ${name} cannot contain executable commands.`);
+        } else if (typeof service.start !== "string" || !service.start.trim()) throw new Error(`services[${index}].start is required for a managed process.`);
+        else if (!window.InfraveilUI.isLocalHealthPath(service.health, false))
+          throw new Error(`services[${index}].health must be a local path such as /health.`);
+        if (service.port !== undefined && !isPort(service.port)) {
+          throw new Error(`services[${index}].port must be an integer from 1 to 65535.`);
+        }
+      });
+      (parsed.routes || []).forEach((route, index) => {
+        if (!route || typeof route !== "object" || Array.isArray(route) || (!String(route.path || "").startsWith("/") && route.path !== "*")) throw new Error(`routes[${index}].path must start with / or be *.`);
+        if (!window.InfraveilUI.isLocalRoute(route.path)) throw new Error(`routes[${index}].path must be a local route such as /api/* or *.`);
+        if (!names.has(String(route.service || ""))) throw new Error(`routes[${index}] must target a declared service.`);
+      });
+      if (parsed.gateway?.enabled !== false && parsed.gateway?.listen !== undefined) {
+        const port = Number(parsed.gateway.listen);
+        if (!isPort(parsed.gateway.listen)) throw new Error("gateway.listen must be an integer from 1 to 65535.");
+        if (parsed.services.some((service) => Number(service.port) === port)) throw new Error("Gateway and app service ports must be different.");
+      }
+      if (parsed.mode === "external-process" && parsed.gateway?.enabled !== false && parsed.gateway?.bind_host !== undefined && !["127.0.0.1", "::1"].includes(parsed.gateway.bind_host)) throw new Error("External-process gateway must bind to loopback.");
+    }
+  }
+
   const isPort = value => (typeof value === "number" || typeof value === "string" && /^\d+$/.test(value)) &&
     Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 65535;
   window.InfraveilUI = window.InfraveilUI || {};
   window.InfraveilUI.isLocalRoute = value => typeof value === "string" && (value === "*" ||
     value.startsWith("/") && !value.startsWith("//") && value.length <= 240 && !/[?#\\\s\0]/.test(value) &&
     (!value.includes("*") || value.endsWith("/*") && !value.slice(0,-1).includes("*")));
-  window.InfraveilUI.isLocalHealthPath = value => typeof value === "string" && value.startsWith("/") &&
+  window.InfraveilUI.isLocalHealthPath = (value, required = true) =>
+    (!required && (value === undefined || value === "")) ||
+    typeof value === "string" && value.startsWith("/") &&
     !value.startsWith("//") && !value.includes("://") && !/[\\\s\0]/.test(value) && value.length <= 256;
+  window.InfraveilUI.validateManifestStructure = validateStructure;
   window.InfraveilUI.manifestEditor = { createController };
 })();

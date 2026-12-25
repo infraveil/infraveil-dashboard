@@ -17,12 +17,13 @@
     <button class="ns-choice" type="button" data-next="standard"><strong>Use a sample workspace</strong><span>Explore for one hour. No installation or payment required.</span></button>
   </div>
   <div data-choice="standard" hidden>
+    <button type="button" id="ns-entry-back" hidden>← Back</button>
     <h1 tabindex="-1">Where would you like to start?</h1>
     <p>Both paths open the same Normal sample. Practice quarantine, freeze and host approval with sample data.</p>
     <button type="button" class="ns-choice" data-demo-experience="standard"><strong>Normal preview</strong><span>Start with servers, applications and their health.</span></button>
     <button type="button" class="ns-choice" data-demo-experience="standard" data-demo-protected="true"><strong>Start in Protected Workloads</strong><span>Explore isolation and network access in the Normal preview.</span></button>
   </div>
-  <div class="ns-choice-nav"><button type="button" id="ns-entry-back" hidden>← Back</button><button type="button" id="ns-entry-skip">Skip to Normal preview</button></div>
+  <div class="ns-choice-nav"><button type="button" id="ns-entry-skip">Skip to Normal preview</button></div>
   <noscript>Enable JavaScript to create a sample workspace.</noscript>
 </section>
 {% endblock %}
