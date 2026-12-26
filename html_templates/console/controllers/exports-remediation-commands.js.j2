@@ -766,10 +766,10 @@ function launcherReview(command, count) {
           const retryAt = !applicationOnly && kind==="workload" && verb==="Restart" ?
             ids.reduce((latest,id)=>Math.max(latest,workloadRetryAt(selected.get(id))),0) : 0;
           const waiting = retryAt > Date.now();
-          const impact = kind !== "workload" ? "" : verb === "Restart" ? targetSummary+(ids.length===1?"The whole workload restarts.":"Each workload restarts.")+" All services and gateway traffic may be interrupted." : verb === "Stop" ? "Services and traffic may remain offline until you restart the workload." : verb === "Diagnose" ? "Request a diagnostic report. Open Recent operations for this workload to check the result." : "";
+          const impact = kind !== "workload" ? "" : verb === "Restart" ? targetSummary+(ids.length===1?"The whole workload restarts.":"Each workload restarts.")+" All services and gateway traffic may be interrupted." : verb === "Stop" ? "Services and traffic may remain offline until you restart the workload." : verb === "Diagnose" ? "Check for stopped processes, recent crashes and paused starts. No restart or test requests. Open the app for results." : "";
           const appImpact = oneApp && ({"Restart":resume?"Start all services using the assigned release. Requests may fail until startup finishes.":"All services in this app restart. Requests can fail briefly.",
             "Stop":"All services in this app stop. Requests will fail until the app starts again.",
-            "Diagnose":"Ask the server to check this app. Look for the result in Activity."})[verb];
+            "Diagnose":"Check whether this app is running, crashed or paused. No restart or test traffic. Results appear on the app."})[verb];
           const boundary = oneApp && APP_STATE.demo_mode && !role?.context?.synthetic ? "Connected test · This affects your server. " : "";
           dialog.querySelector("#fleet-action-detail").textContent = serverReview?.[1] || detail || appImpact && boundary+appImpact || impact || `Review ${ids.length} ${kind}${ids.length === 1 ? "" : "s"} before continuing.`;
           dialog.querySelector("#fleet-action-targets").replaceChildren(...ids.map(id => {

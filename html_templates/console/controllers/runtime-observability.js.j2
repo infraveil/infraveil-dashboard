@@ -2488,6 +2488,11 @@ const starTraffic = (() => {
                 <div><div class="text-sm text-white font-semibold">${escapeHtml(e.name || e.agent_id || "workload")}</div><div class="text-[11px] mt-1" style="color: var(--text-muted)">${escapeHtml(report.state)} · ${escapeHtml(e.host_label||e.host_name||"Server name unavailable")}</div></div>
                 <div class="text-[10px] uppercase tracking-widest px-2 py-1 rounded-full border border-white/10" style="color: var(--text-subtle)">${reportedRouteCount === "-" ? "Routes not reported" : `${reportedRouteCount} ${Number(reportedRouteCount)===1?"route":"routes"}`}</div>
               </div>
+              ${e.agent_id&&e.launcher_host_id&&n.length&&window.ivWorkspace?.allowed?.("logs.read")?
+                `<button type="button" class="ns-small mt-3" data-star="test-endpoints" aria-haspopup="dialog"
+                 data-endpoint-app="${escapeHtml(e.agent_id)}" data-endpoint-host="${escapeHtml(e.launcher_host_id)}"
+                 data-endpoint-sample="${e.synthetic===true}" data-endpoint-hash="${escapeHtml(e.payload_hash||"")}"
+                 data-endpoint-name="${escapeHtml(e.name||"")}" data-endpoint-server="${escapeHtml(e.host_label||e.host_name||"")}">Test endpoints</button>`:""}
               <div class="space-y-2 mt-4">${n.filter((n) => {
                 const o = r.get(String(n.service || "")) || {},
                   i = `${e.name || ""} ${n.path || ""} ${n.service || ""} ${o.runtime || ""}`.toLowerCase();

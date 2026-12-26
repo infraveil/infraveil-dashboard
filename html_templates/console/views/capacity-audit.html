@@ -13,7 +13,7 @@
                   <div id="capacity-guidance" class="text-sm mt-1">Compare available capacity reports below.</div>
 {% if app_config.demo_mode %}                  <details class="text-sm mt-2"><summary>Example capacity report · sample data</summary>
                     <p>Example · A server estimates 21 workloads with low confidence. A placement limit of 10 still caps assignments at 10. Workspace limits and required labels can reduce eligibility.</p>
-                  </details>{% endif %}{% if not app_config.demo_mode %}<details class="text-sm mt-2"><summary>How to read capacity</summary><p>Compare the placement limit, the estimated steady total and the running count. A healthy resource report can still leave little room for growth.</p></details>{% endif %}
+                  </details>{% endif %}{% if not app_config.demo_mode %}<details class="text-sm mt-2"><summary>How to read capacity</summary><p>Estimates help plan growth. Since they are not reserved capacity, check the placement limit and current load before assigning another app.</p></details>{% endif %}
                 </div>
                 <div class="grid sm:grid-cols-2 gap-3 lg:w-[460px]">
                   <label>Report status<select id="capacity-audit-filter" onchange="ivQueueFleetInventoryQuery('capacity-audit',fleetSurfaceViewState('capacity-audit').query)" class="ink-input w-full text-xs rounded-lg px-3 py-2">

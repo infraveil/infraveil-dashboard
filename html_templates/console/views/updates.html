@@ -47,6 +47,10 @@
           role="switch" aria-checked="false" disabled onclick="toggleAutoUpdate()" class="relative shrink-0 w-12 h-7 rounded-full transition">
           <span id="upd-auto-knob" class="absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform"></span>
         </button>
+        <details id="ns-server-notes" hidden><summary>What changed in the server software?</summary>
+          <p>Infraveil publishes these notes for each version. A server can still be running an earlier version.</p>
+          <div id="upd-changelog" role="region" aria-label="Runtime release history"></div>
+        </details>
       </div>
     </details>
     {% endif %}
@@ -56,6 +60,6 @@
   <div hidden inert aria-hidden="true" id="iv-update-observations">
     <span id="upd-version"></span><span id="upd-status-pill"></span><span id="upd-fleet-line"></span>
     <span id="upd-rollout-title"></span><span id="upd-rollout-copy"></span><span id="upd-rollout-pill"></span>
-    <div id="upd-rollout-details"></div><div id="upd-changelog"></div>
+    <div id="upd-rollout-details"></div>
   </div>
 </section>

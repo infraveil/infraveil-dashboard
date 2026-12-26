@@ -7,6 +7,8 @@
           if(choice)choice.disabled=true;
           document.getElementById("nav-updates-dot")?.classList.add("hidden");
           document.getElementById("upd-changelog")?.replaceChildren();
+          const notes=document.getElementById("ns-server-notes");
+          if(notes){notes.open=false;notes.hidden=true;}
         });
         function esc(s) {
           return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -52,7 +54,7 @@
           }
           const latest=history.get(pub) || {
             version:pub,title:"Published runtime · release notes unavailable in this session",provisional:true,
-            notes:["Check Approvals → History for reported runtime versions. Reload Releases to check for updated notes."]
+            notes:["Reload Releases to check for updated notes."]
           };
           history.delete(pub);
           return { pub: pub, L: L, A: A, behind: L.behind + A.behind,
@@ -148,7 +150,9 @@
           }
           var cl = document.getElementById("upd-changelog");
           if (cl) {
-            cl.innerHTML = s.changelog.map(function (rel) {
+            var historyPanel = document.getElementById("ns-server-notes");
+            if(historyPanel)historyPanel.hidden=!s.changelog.length;
+            var markup = s.changelog.map(function (rel) {
               var current = rel.version === s.pub;
               var notes = (rel.notes || []).map(function (n) {
                 return '<li style="display:flex;gap:8px;margin-top:6px"><span style="color:#60a5fa">·</span><span>' + esc(n) + "</span></li>";
@@ -157,11 +161,12 @@
                 (current ? "rgba(96,165,250,0.45)" : "var(--panel-border)") + '">' +
                 '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
                 '<span style="font-size:15px;font-weight:600;color:var(--text-main)">' + esc(versionLabel(rel.version)) + "</span>" +
-                (current ? '<span style="padding:2px 8px;border-radius:99px;font-size:10px;font-weight:700;background:rgba(37,99,235,0.18);color:#93c5fd">CURRENT</span>' : "") +
+                (current ? '<span style="padding:2px 8px;border-radius:99px;font-size:10px;font-weight:700;background:rgba(37,99,235,0.18);color:#93c5fd">CURRENT PUBLICATION</span>' : "") +
                 '<span style="margin-left:auto;font-size:12px;color:var(--text-subtle)">' + esc(rel.date) + "</span></div>" +
                 '<div style="margin-top:4px;font-size:13px;color:var(--text-muted)">' + esc(rel.title) + "</div>" +
                 '<ul style="margin-top:8px;font-size:13px;color:var(--text-muted);line-height:1.45">' + notes + "</ul></div>";
             }).join("");
+            if(cl._notesMarkup!==markup||!cl.childElementCount){cl.innerHTML=markup;cl._notesMarkup=markup;}
           }
         };
         window.toggleAutoUpdate = function () {

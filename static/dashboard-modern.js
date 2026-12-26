@@ -3748,7 +3748,9 @@ function starGatewayRisk(records){
     const params=new URLSearchParams({kinds,page:"1",limit:String(limit),q:query,sort:query?"match":sort,scope_kind:selected.kind,
       scope_id:selected.id||"",scope_host_id:selected.hostId||"",scope_ids:(selected.ids||[]).join(","),scope_host_ids:(selected.hostIds||[]).join(","),scope_selection_type:selected.selectionType||"agent"});
     if(selected.kind==="agent" && selected.id)params.set("resolve_agent_host","1");
-    if(query||kinds==="agents,hosts"&&viewName==="updates")params.set("include_host_names","1");
+    if(query||kinds==="agents,hosts"&&viewName==="updates"||
+        kinds==="agents,hosts,receipts"&&["agent","launcher"].includes(selected.kind))
+      params.set("include_host_names","1");
     const response=await fetch("/client/api/fleet/resources?"+params,{cache:"no-store",signal,priority});
     if(!response.ok)throw Error("Inventory unavailable");
     const payload=await response.json();
@@ -6919,6 +6921,10 @@ function viewChanged(name,historyNavigation) {
   incidentExitScroll=0
   if(resourceChanged||name!=='incidents'){sourcePage=routePage=1;incidentLimit=5}
   restoring=historyNavigation
+  const tests=by('app-response-tests')
+  if(tests)tests.hidden=name!=='reliability'||scope().kind!=='agent'||!scope().hostId||!allowed('logs.read')
+  const gatewayTests=by('network-response-tests')
+  if(gatewayTests)gatewayTests.hidden=name!=='network'||scope().kind!=='agent'||!scope().hostId||!allowed('logs.read')
   visited=true;activeView=name;selectionToken=prior
   if (next||resourceChanged) {
     selectedRequest=scope().kind==='agent' && !stale ? next?.request||'' : ''
@@ -7628,7 +7634,7 @@ function serverActionRows(h){
   }
   const line=(symbol,name,info,buttons,kind='')=>`<section class="action-line ${kind}">${glyph(symbol)}
     <div class="action-who"><h3>${e(name)}</h3><p>${e(info)}</p></div><div class="actions">${buttons}</div></section>`
-  const more=btn('Diagnose','server-doctor','stethoscope','','aria-haspopup="dialog" data-work-hint="Request connection diagnostics for this server."')
+  const more=btn('Diagnose','server-doctor','stethoscope','','aria-haspopup="dialog" data-work-hint="Check this server’s connection, local files and startup lock. No restart."')
   const status=(h.status==='online'?'':'Last report unavailable · ')+assignmentText(h)
   const primary=line('server','Connection to '+server,blocked?why:status,more+action('restart')+action('stop'),'launcher-controls')
   return primary+
@@ -7711,6 +7717,15 @@ function operationDestination(key='activity',focus=false){
     if(focus)requestAnimationFrame(()=>{
       if(activeView!=='trust-receipts'||operationTab!==key||!permitted('trust-receipts')||document.querySelector('dialog[open]'))return
       if((key==='setup'||key==='review')&&!allowed('release.manage'))return
+      // A short screen can only fit the heading or the guide. During the
+      // guided check, the decision and next action come first in page order.
+      const guide=by('north-star-follow')
+      if(key==='review'&&guide?.dataset.stage==='review'){
+        guide.tabIndex=-1
+        guide.focus({preventScroll:true})
+        by('dashboard-page-scroll').scrollTop=0
+        return
+      }
       // The picker mounts separately and is disabled while the inventory loads.
       // Keep focus in setup and let Tab advance naturally when the read finishes.
       const picker=by('setup-target-server')
@@ -8286,20 +8301,25 @@ function alertList() {
       <h2>${e(name)} stopped reporting</h2><p>${e(message)}</p></div>
       ${arrow(offline.length>1?'Check servers':'Open server',offline.length>1?'go:launcher':actionKey('launcher',outage.host_id,'',name),'primary large','arrow-right')}</section>`
   }
-  if(!html && issues.length && focused.kind==='fleet'){
+  if(!html && issues.length && focused.kind==='fleet' && !awaitingRequests()){
 
     const first=issues[0], target=first.agent_id?actionKey('agent',first.agent_id,first.host_id,first.name):first.host_id?actionKey('launcher',first.host_id,'',first.name):'go:incidents'
     html=`<section class="alertbar amber"><span class="liveicon">${icon('triangle-alert')}</span><div class="alertwords">
       <h2>${e(first.name||'Fleet observation')}</h2><p>${e(observationLabel(first))}</p></div>${arrow('Investigate',target,'primary large','arrow-right')}</section>`
   }
-  html+=historicalAlerts(historical)
+  // The primary incident and its secondary links arrive on independent
+  // reads. Updating a count must not detach a button under a finger.
+  const alerts=html
+  html=historicalAlerts(historical)
   if(!rollup && (matches.length>2 || records?.has_more || records?.source_page?.has_next))html+=plain('All incidents','go:incidents','list')
   if(!rollup&&focused.kind==='fleet'&&issues.length&&matches.length) {
     const related=issues.filter(x=>!matches.some(r=>x.agent_id===r.agent_id)&&!(outage&&x.host_id===outage.host_id&&x.signal==='server_offline'))
     if(related.length)html+=plain(num(related.length)+' additional fleet observation'+(related.length===1?'':'s'),'notifications','bell')
   }
-  box.hidden=!html
-  draw(box,html)
+  box.hidden=!html&&!alerts
+  const primary=by('star-alerts'),links=by('star-alert-links')
+  primary.hidden=!alerts;links.hidden=!html
+  draw(primary,alerts);draw(links,html)
   by('iv-issue-indicator').dataset.alert=String(matches.some(item=>phaseOf(item)!=='recovered'))
 }
 function meter(label,value) {
@@ -9340,7 +9360,7 @@ function appTools(agent,r,info={}){
   let controls='',message=''
   if(sample){
     controls=practiceAction(agent,r,true)
-    message=practiceStory(agent,r)
+    message=practiceState(agent,r)?practiceStory(agent,r):'<p>Diagnose shows an example from app logs. Both actions are simulated.</p>'
   }else if(agent?.operator_stopped===true&&!workloadBlock(agent,s,r,fleetData,true)){
     controls=wholeButton('Start app','restart','play',agent,r,'primary')
     message='<p>Start all services on the assigned server using the same release.</p>'
@@ -9351,7 +9371,7 @@ function appTools(agent,r,info={}){
     const diagnose=wholeButton('Diagnose','doctor','stethoscope',agent,r)
     controls=restart+diagnose
     if(failing)message='<p>'+e((ws.context.demo?'Connected test · ':'')+
-      'Restart briefly interrupts all services in '+(agent.name||'this app')+'.')+'</p>'
+      'Restart briefly interrupts all services in '+(agent.name||'this app')+'.')+' Diagnose checks for stopped or crashing processes without interrupting traffic.</p>'
   }
   return `<div class="incident-next"><div class="actions">${controls}${links.join('')}</div>${message}</div>`
 }
@@ -9797,9 +9817,10 @@ function renderDetail(s) {
     if(services.urgent&&(!r||services.otherFailed))html.splice(html.length-(r?1:0),0,services.urgent)
     const configure=permitted('editor')?plain('Configure','contract','sliders-horizontal','aria-haspopup="dialog"'):''
     const requests=allowed('logs.read')?link('Requests','network','route'):''
+    const tests=allowed('logs.read')?plain('Test endpoints','test-endpoints','activity','aria-haspopup="dialog"'):''
     const deploy=releaseActions(agent,selectedHost(agent.launcher_host_id),{compact:true})
     const stop=mayControl()&&!workloadBlock(agent,s,r)?wholeButton('Stop','stop','square',agent,r,'plain small'):''
-    html.push(`<section class="app-links"><div class="actions">${configure}${deploy}${requests}${stop}${historyAction(s.id)}</div>
+    html.push(`<section class="app-links"><div class="actions">${configure}${deploy}${requests}${tests}${stop}${historyAction(s.id)}</div>
       ${services.urgent&&r&&!services.otherFailed?'<details class="app-services" id="app-service-detail"><summary>Service and routes</summary>'+serviceList(agent,r,true)+gatewaySummary(agent)+'</details>':services.other}</section>`)
   }
   const prior=target.querySelector('.incident-now')?.dataset.state
@@ -9841,6 +9862,7 @@ function renderServer(s) {
     <h1 id="star-detail-title" tabindex="-1">${e(title)}</h1><p>${server?'Last report · '+e(stamp(server.last_sync)):'Filtered fleet · Checked rows for commands remain separate.'}</p></div></div>
     ${disconnected?note('No recent connection to '+title+'. Apps can still report separately. Check the server and its network before retrying an action.','warn'):''}
     ${server?`<div class="actions">${reconnect}${validCount(server.max_apis)?'<span class="micro">Placement limit · '+num(server.max_apis)+' apps</span>':''}</div>`:''}
+    ${server?serverDiagnostic(server):''}
     <div class="actions">${actions}</div>${reports.filter(r=>!historicalIncident(r)).slice(0,2).map(alertMarkup).join('')}${historicalAlerts(reports.filter(historicalIncident))}
     <section class="panel"><div class="sect"><h2>Apps on this server</h2>${link('Manage apps','deployments','arrow-up-right')}</div>
     <p class="pad">${e(assignmentSummary(fleetData?.agents?.page,matching.length))}</p>
@@ -9913,7 +9935,8 @@ function workloadBlock(agent,s,r,inventory=fleetData,restart=false){
 }
 function wholeButton(label,verb,ic,agent,r,cls=''){
   return btn(label,actionKey('work-command',verb,agent.agent_id,agent.launcher_host_id),ic,cls,
-    'aria-haspopup="dialog" data-binding="'+e(workBinding(agent,r))+'"')
+    'aria-haspopup="dialog" data-binding="'+e(workBinding(agent,r))+'"'+
+      (verb==='doctor'?' data-work-hint="Check whether this app is running, crashed or paused. No restart or test requests."':''))
 }
 function workloadCommands(agent,s,r){
   const reason=workloadBlock(agent,s,r)
@@ -9923,7 +9946,7 @@ function workloadCommands(agent,s,r){
   const gateway=agent.runtime_status?.gateway_alive||agent.runtime_status?.manifest?.gateway_enabled
   const detail=(ws.context.demo?'Connected test · ':'')+'Restart affects '+num(total)+' service'+(total===1?'':'s')+(gateway?' and gateway traffic':'')+'.'
   return `<section class="action-line whole-workload">${glyph('box')}
-    <div class="action-who"><h3>All services</h3><p>${e(detail)}</p></div>
+    <div class="action-who"><h3>All services</h3><p>${e(detail)} Diagnose checks for stopped or crashing processes.</p></div>
     <div class="actions">${command('Diagnose','doctor','stethoscope')}${command('Restart app','restart','rotate-cw')}${mayControl()?command('Stop app','stop','square','danger'):''}</div>
   </section>`
 }
@@ -10663,6 +10686,64 @@ function runningAfterRestart(agent,cmd){
     runtime.payload_hash===agent.payload_hash&&runtime.payload_detached_ok===true&&
     Object.values(runtime.services||{}).some(s=>s?.alive===true))
 }
+// A successful diagnostic action does not establish app or route health.
+// Only a report with the same command, assignment and release can explain it.
+function diagnosticPanel(target,cmd,server=false){
+  const name=target.name||(server?'Server':'App')
+  const id=server?target.host_id:target.launcher_host_id
+  const report=target.diagnostic
+  const state=workloadPhase(cmd),waiting=awaitingResult(cmd)
+  const now=epoch(fleetData?.server_time)||epoch(records?.server_now)||Date.now()/1000
+  const done=epoch(cmd.completed_at)
+  const matches=state==='Completed'&&!cmd.outcome_unknown&&cmd.command_id&&cmd.command_id===report?.command_id&&
+    cmd.launcher_host_id===id&&report.host_id===id&&!!done&&done===epoch(report.at)&&now>=done&&now-done<900&&
+    (server?cmd.target_type==='launcher'&&cmd.target_id===id:
+      assignedAction(cmd,target)&&report.agent_id===target.agent_id&&cmd.expected_payload_hash===target.payload_hash)
+  let tone=waiting?'blue':'amber',title='Diagnostic report unavailable'
+  let detail=state==='Completed'?'The check finished without a matching report. Check runtime logs before retrying.':
+    'The server did not confirm a result. Check its connection before trying again.'
+  let facts=''
+  if(waiting){
+    title='Checking '+name+'…'
+    detail='Waiting for the server report. No restart or test traffic was requested.'
+  }else if(matches&&server){
+    const checks=[['Connection',report.control_plane_online],['Local writes',report.state_writable],
+      ['Process lock',report.lock_present],['Installed version',report.source_hash_present],['Server identity',report.host_fingerprint_present]]
+    const missing=checks.filter(([,ok])=>ok!==true)
+    tone=missing.length?'amber':''
+    title=missing.length?name+' needs attention':name+' passed its local checks'
+    detail=missing.length?'Check '+missing.map(([label])=>label.toLowerCase()).join(', ')+' on this server.':
+      'The connection and local files were available. Check each app separately.'
+    facts=checks.map(([label,ok])=>label+' · '+(ok?'Available':'Not confirmed')).join(' / ')
+  }else if(matches&&typeof report.running==='boolean'&&Number.isSafeInteger(report.crashes)&&report.crashes>=0){
+    const paused=epoch(report.suspended_until)>now
+    const crashed=report.crashes>0
+    title=paused?'Automatic starts paused':!report.running?'No running process found for '+name:
+      crashed?name+' · '+num(report.crashes)+' process crash'+(report.crashes===1?'':'es')+' reported':'A process was running for '+name
+    detail=paused?'Check the crash log before the next attempt at '+stamp(report.suspended_until)+'.':
+      !report.running?'Check app logs for a startup error before restarting.':
+      crashed?'The server found a running process. Check app logs for repeated exits, then test the route.':
+      'No recent process crashes were reported. Check a new request to verify the route.'
+    facts='Process · '+(report.running?'Running':'Stopped')+' / Crashes · '+num(report.crashes)+
+      ' / Local copy · '+(report.cached?'Present':'Not found')+'. A saved copy cannot verify a request.'
+    tone=!report.running||crashed||paused?'amber':''
+  }
+  const controls=(waiting||!matches?btn('Check status','refresh','refresh-cw'):'')+
+    (!waiting&&allowed('logs.read')&&permitted('console')?link('Runtime logs','console','terminal'):'')
+  return `<section class="panel recovery ${tone}" aria-label="Diagnostic report">
+    <div class="row"><div><h2 role="status">${e(title)}</h2><p>${e(detail)}</p></div>
+    <div class="actions">${controls}</div></div>
+    ${facts?'<details class="action-progress"><summary>What was checked · '+e(stamp(done))+'</summary><p>'+e(facts)+'</p></details>':''}
+    ${workloadSteps(cmd)}</section>`
+}
+function serverDiagnostic(server){
+  if(!server?.host_id||!allowed('workspace.read'))return ''
+  const cmd=[server.current_command_receipt,...list(fleetData?.receipts?.items)].filter(command=>
+    command?.target_type==='launcher'&&command.target_id===server.host_id&&command.launcher_host_id===server.host_id)
+    .sort((a,b)=>epoch(b.issued_at)-epoch(a.issued_at))[0]
+  if(cmd?.command!=='doctor'||(!awaitingResult(cmd)&&actionTime(cmd)<(epoch(fleetData?.server_time)||Date.now()/1000)-900))return ''
+  return diagnosticPanel(server,cmd,true)
+}
 function operationPanel(agent,r,info,op,other){
   const {tracked,cmd}=currentOperation(agent,r)
   if(tracked){
@@ -10676,6 +10757,7 @@ function operationPanel(agent,r,info,op,other){
   if(other&&!other.terminal)return receiptProgress(null,other,agent)
   if(cmd?.command==='restart'&&r?.workload_restart?.command_id===cmd.command_id)
     return workloadRestart(agent,r,info)
+  if(cmd?.command==='doctor')return diagnosticPanel(agent,cmd)
   if(cmd&&cmd.command!=='restart-app'){
     const state=workloadPhase(cmd),waiting=awaitingResult(cmd)
     const restarted=runningAfterRestart(agent,cmd)
@@ -10685,7 +10767,7 @@ function operationPanel(agent,r,info,op,other){
     const name=agent.name||'The app'
     const restart=cmd.command==='restart'
     const title=restart&&waiting?'Restarting '+name+'…':restart&&done?(restarted?name+' restarted':'Restart reported'):
-      cmd.command==='doctor'&&waiting?'Checking '+name+'…':actionName(cmd)+' · '+state
+      actionName(cmd)+' · '+state
     const message=earlierLimit?'A previous action was rate limited. A newer app report is available.':
       cmd.outcome_unknown?'The server has not confirmed the result. Check again before retrying.':
       waiting?'Waiting for the server to report the result.':
@@ -10694,7 +10776,6 @@ function operationPanel(agent,r,info,op,other){
     return `<section class="panel recovery ${tone}" aria-label="Workload action"><div class="row"><div>
       <h2 role="status">${e(title)}</h2><p>${e(message)}</p></div>
       <div class="actions">${plain('Details',actionKey('receipt',cmd.command_id),'list')}
-      ${cmd.command==='doctor'&&state==='Completed'?link('Runtime logs','console','terminal'):''}
       ${waiting?btn('Check status','refresh','refresh-cw'):''}</div></div>${workloadSteps(cmd)}</section>`
   }
   const process=info?.receipt||op?.receipt
@@ -10704,6 +10785,337 @@ function operationPanel(agent,r,info,op,other){
     return receiptProgress(null,{receipt:cmd,service:cmd.service,terminal:!awaitingResult(cmd)},agent)
   if(!r&&op)return receiptProgress(null,op,agent)
   return ''
+}
+
+// response-checks
+// Review the server-owned list. Never turn a discovered URL into a browser request.
+const checkRuns=new Map()
+const checkReason={
+  parameters:'Needs a path value. Tests never guess parameters.',
+  access_or_effects:'May require sign-in or change data.',
+  intentional_error:'Intentionally triggers an error.',
+  read_only_required:'May change data. Only approved reads can run.',
+  unconfirmed_path:'Private, incomplete or ambiguous path.',
+  link_required:'Link an authorized read-only HTTPS check for this path.',
+  link_changed:'Check the current HTTPS link, service and release.',
+  starter_unconfirmed:'Waiting for a verified starter, running process and gateway port.',
+  starter_not_supported:'This server has not reported support for on-demand checks. Use the terminal test and check recent requests.',
+  report_required:'Refresh the app and server. The running release is unconfirmed.',
+  paused:'Check workspace access, app state and Reliability settings.',
+  access_required:'Ask an owner or admin to run these checks.',
+  unexpected_status:'Check app logs and the expected status.',
+  response_too_slow:'Check slow dependencies and the response time limit.',
+  unexpected_body:'The reply did not match the starter. Check the app logs.',
+  destination_or_redirect_refused:'Destination or redirect refused. Review the HTTPS monitor.',
+  observer_capacity:'Check capacity is busy. Try again later.',
+  no_response:'No response. Check the server and gateway.',
+  connection_failed:'Connection failed. Check the HTTPS monitor and certificate.',
+  observer_error:'Result unavailable. Review the monitor before retrying.'
+}
+function responseTarget(control){
+  if(!operating()||!allowed('workspace.read')||!allowed('logs.read'))return
+  const selected=scope()
+  const starter=window.ivEvaluation?.starter?.()
+  if(activeView==='gateway-routes'&&control.dataset.endpointApp){
+    const app=control.dataset.endpointApp,host=control.dataset.endpointHost
+    const live=[...document.querySelectorAll('#gateway-route-list [data-endpoint-app]')].find(item=>
+      item.dataset.endpointApp===app&&item.dataset.endpointHost===host)
+    if(!live||!host||live.dataset.endpointHash!==control.dataset.endpointHash)return
+    return {id:app,host,hash:live.dataset.endpointHash,name:live.dataset.endpointName,server:live.dataset.endpointServer,
+      sample:live.dataset.endpointSample==='true'}
+  }
+  const app=selected.kind==='agent'&&onOverview()&&!isFleetPage()?selectedAgent():null
+  if(app){
+    if(app.agent_id!==selected.id||app.launcher_host_id!==selected.hostId||refreshError||detailError)return
+    return {id:app.agent_id,host:app.launcher_host_id,name:app.name,hash:app.payload_hash,
+      server:selectedHost(app.launcher_host_id)?.name||app.host_label,sample:app.synthetic===true}
+  }
+  if(control.id==='evaluation-responses'&&onOverview()&&starter?.verified)
+    return {id:starter.id,host:starter.hostId,name:starter.name,hash:starter.release}
+  if(['network','reliability','api-reference'].includes(activeView)){
+    if(selected.kind==='agent'&&selected.hostId)return {id:selected.id,host:selected.hostId,name:selected.label}
+    if(activeView==='api-reference'&&starter?.verified)return {id:starter.id,host:starter.hostId,name:starter.name,hash:starter.release}
+  }
+}
+function sampleChecks(target){
+  const checks=['/api/status','/health','/api/products','/api/slow'].map(path=>({path,method:'GET',expected:200,limit_ms:500,skip:''}))
+  return {name:target.name,server:target.server,agent_id:target.id,host_id:target.host,source:'sample',review:'sample',
+    routes:[...checks,{method:'POST',path:'/api/orders',skip:'read_only_required'},
+      {method:'GET',path:'/api/users/:id',skip:'parameters'},{method:'GET',path:'/private',skip:'access_or_effects'}]}
+}
+function showResponseTests(control){
+  const target=responseTarget(control)
+  if(!target?.host||!target.id){
+    toast('Open one app to check its endpoints. Refresh if the assignment changed.','info')
+    return
+  }
+  const sample=ws.context.synthetic===true
+  const local=ws.context.demo===true&&!sample
+  const active=activeView,token=identity(),workspaceId=ws.id
+  const key=JSON.stringify([workspaceId,ws.revision,target.id,target.host])
+  const query=new URLSearchParams({agent_id:target.id,host_id:target.host})
+  const path='reliability/responses'
+  const controller=new AbortController()
+  let timer,plan,run,busyRead=false,writing=false
+  const currentTarget=()=>{
+    const now=responseTarget(control)
+    return !controller.signal.aborted&&modal.open&&token===identity()&&active===activeView&&ws.id===workspaceId&&
+      now?.id===target.id&&now.host===target.host&&now.hash===target.hash&&
+      sample===(ws.context.synthetic===true)&&local===(ws.context.demo===true&&!sample)
+  }
+  const mayRun=()=>currentTarget()&&allowed('workloads.control')&&allowed('fleet.manage')&&
+    (!sample||target.sample&&(records?.synthetic===true||active==='gateway-routes'))
+  sheet('Test endpoints',`
+    <div id="response-checks">
+      <h3 id="response-target">${e(target.name||'Selected app')}</h3>
+      <p id="response-scope" class="bodycopy"></p>
+      <p id="response-status" tabindex="-1" role="status" aria-live="polite">Reading the available checks…</p>
+      <div class="actions">
+        <button type="button" class="btn primary" id="response-run" hidden></button>
+        <button type="button" class="btn" id="response-refresh" hidden>Refresh results</button>
+        <button type="button" class="btn" id="response-review" hidden>Review again</button>
+        <button type="button" class="btn primary" id="response-history" hidden>Check recent requests</button>
+        <button type="button" class="btn" data-star="close" id="response-close">Cancel</button>
+      </div>
+      <div id="response-list"></div>
+    </div>`,{kind:'response-check-sheet',lead:sample?'Simulation only':local?'Connected test':'Private workspace',
+        trigger:control,focus:'#response-close',exit(){controller.abort();clearTimeout(timer)}})
+  const status=by('response-status'),description=by('response-scope'),rows=by('response-list')
+  const launch=by('response-run'),again=by('response-review'),update=by('response-refresh'),close=by('response-close')
+  const history=by('response-history')
+  const scoped=()=>readApi(path+'?'+query,controller.signal,'high')
+  const count=()=>plan.routes.filter(row=>!row.skip).length
+  function unavailable(message){
+    if(controller.signal.aborted)return
+    clearTimeout(timer)
+    status.textContent=message
+    launch.hidden=true;update.hidden=true;again.hidden=true;history.hidden=true
+    rows.replaceChildren()
+    close.textContent='Close'
+  }
+  function paint(items=[],state='ready'){
+    const checked=Boolean(run?.at)&&!sample?' Requested '+new Date(run.at*1000).toLocaleTimeString()+'.':''
+    const results=new Map(items.map(entry=>[entry.path,entry]))
+    const waiting=state==='waiting'||state==='running'
+    const complete=state==='complete'
+    const order=row=>row.skip?2:results.get(row.path)?.reason==='expected_response'?1:0
+    const ordered=complete?[...plan.routes].sort((a,b)=>order(a)-order(b)):plan.routes
+    let passedCount=0
+    const outcomes=ordered.map(row=>{
+      const result=!row.skip&&results.get(row.path)
+      const measured=Number.isFinite(result?.latency_ms)&&result.latency_ms>=0
+      const code=result?.status_code
+      const passed=result?.reason==='expected_response'&&code===row.expected&&measured&&result.latency_ms<=row.limit_ms
+      if(passed)passedCount++
+      const line=(row.method||'')+' '+row.path
+      const address=row.destination||line
+      const label=row.skip?'Skipped':!result?(waiting?'Waiting':state==='ready'?'Ready':'Unconfirmed'):
+        result.reason==='response_too_slow'?'Slow':passed?'Passed':!code?'No result':'Failed'
+      const metric=result?[(Number.isInteger(code)?'HTTP '+code:''),measured?Math.round(result.latency_ms)+' ms':''].filter(Boolean).join(' · '):''
+      const help=row.skip?checkReason[row.skip]||'Not authorized for a safe read.':result?
+        passed?'':result.reason==='response_too_slow'?'Over '+row.limit_ms+' ms. Check slow dependencies.':
+        checkReason[result.reason]||'Check app logs.':state==='ready'?
+        row.destination?'GET · Expect HTTP '+row.expected+' within '+row.limit_ms+' ms':'':waiting?'':'No matching result was received.'
+      const tone=row.skip?'dim':!result?'':passed?'green':!code||result.reason==='response_too_slow'?'amber':'red'
+      const options=state==='ready'&&!local&&!sample&&mayRun()&&list(row.options).length?
+        `<details><summary>Link an existing check</summary>
+        <p>Confirm this address serves ${e(plan.name)} on ${e(plan.server)}. Its scheduled results will also inform recovery. Linking sends no new request.</p>
+        ${row.options.map((m,index)=>`<button type="button" class="btn" data-check-link="${plan.routes.indexOf(row)}" data-option="${index}">Approve link to ${e(m.url)}</button>`).join('')}</details>`:''
+      return `<li><div><strong>${e(address)}</strong>${metric?'<p>'+e(metric)+'</p>':''}${help?'<small>'+e(help)+'</small>':''}${options}</div><span class="${tone}">${e(label)}</span></li>`
+    })
+    const summary=complete?passedCount+' of '+count()+' checks passed.':''
+    const skipped=plan.routes.length-count()
+    const additional=skipped?' '+skipped+' skipped.':''
+    if(complete){
+      status.textContent=summary+additional+(sample?' Simulated results.':local?' Check recent requests separately.':' From one HTTPS location.')+checked
+      description.textContent=sample?'Example only. No requests were sent.':local?
+        'Local gateway on port '+plan.gateway_port+' · HTTP 200 expected within 2 seconds.':
+        'One GET per linked monitor. Scheduled history is unchanged.'
+    }
+    else if(waiting)status.textContent=(state==='waiting'?'Waiting for the server… ':'Testing… ')+items.length+' of '+count()+' results.'
+    else if(state==='ready')status.textContent=plan.blocked?checkReason[plan.blocked]||'Checks are unavailable.':
+      !count()?(plan.routes.length?'No eligible endpoints. Review the skipped paths.':'No known app routes. Review the gateway configuration.'):
+      plan.retry_after?'Wait '+plan.retry_after+' seconds before another run.':count()+' safe reads.'+additional
+    else status.textContent='Some results are unconfirmed. Refresh results before trying again.'
+    draw(rows,'<ul>'+outcomes.join('')+'</ul>')
+    if(state!=='ready')close.textContent='Close'
+  }
+  async function observe(){
+    if(busyRead||!run||sample||controller.signal.aborted)return
+    clearTimeout(timer)
+    if(!currentTarget())return unavailable('The selection changed. Reopen the current app.')
+    busyRead=true;update.disabled=true
+    try{
+      const answer=await readApi(path+'?'+query+'&request_id='+run.id,controller.signal)
+      if(!currentTarget()||answer.request_id!==run.id||answer.review!==plan.review||answer.state==='changed')
+        return unavailable('The app, release or checks changed. Review the current app.')
+      if(!Array.isArray(answer.results)||!Number.isFinite(answer.at)||answer.at<=0||
+          !['waiting','running','unconfirmed','complete'].includes(answer.state)||
+          new Set(answer.results.map(row=>row?.path)).size!==answer.results.length||
+          answer.state==='complete'&&answer.results.length!==count()||
+          !answer.results.every(item=>plan.routes.some(row=>!row.skip&&item?.path===row.path)))throw Error()
+      run.at=answer.at
+      paint(answer.results,answer.state)
+      if(local&&Number.isFinite(answer.at)){
+        window.ivEvaluation?.requested?.(target,answer.at)
+        history.hidden=answer.state!=='complete'||control.id!=='evaluation-responses'
+      }
+      if(['waiting','running'].includes(answer.state)){
+        if(Date.now()-run.started<55000)timer=setTimeout(observe,1400)
+        else paint(answer.results,'unconfirmed')
+        update.hidden=false
+      }else{
+        again.hidden=false
+        update.hidden=answer.state==='complete'
+      }
+    }catch(error){
+      if(controller.signal.aborted)return
+      status.textContent='Results are unavailable. Refresh to look for this run without sending more tests.'
+      update.hidden=false
+      again.hidden=Date.now()-run.started<60000
+    }finally{busyRead=false;update.disabled=false}
+  }
+  async function reviewPlan(reset=false){
+    clearTimeout(timer)
+    launch.hidden=again.hidden=update.hidden=history.hidden=true
+    rows.replaceChildren()
+    status.textContent='Checking this app and its safe reads…'
+    try{
+      plan=sample?sampleChecks(target):await scoped()
+      if(!currentTarget()||plan.agent_id!==target.id||plan.host_id!==target.host||
+        !plan.review||!Array.isArray(plan.routes)||plan.source!==(sample?'sample':local?'starter':'https')||
+        target.hash&&!sample&&plan.payload_hash!==target.hash)
+        return unavailable('The app, server or release changed. Reopen the app before testing.')
+      by('response-target').textContent=[plan.name,plan.server].filter(Boolean).join(' on ')
+      description.textContent=sample?'Simulation only. No requests will be sent. Expect HTTP 200 within 500 ms.':
+        local?'Send new GET requests through this server’s local gateway'+(plan.gateway_port?' on port '+plan.gateway_port:'')+'. Expect HTTP 200 within 2 seconds.':
+        'Send one new GET per authorized HTTPS check linked to this app. No credentials or redirects. Scheduled history stays separate.'
+      const previous=!reset&&!sample&&checkRuns.get(key)
+      if(previous&&previous.review===plan.review&&Date.now()-previous.started<900000){
+        run=previous
+        return observe()
+      }
+      paint()
+      if(!mayRun()){
+        description.textContent='Read-only review. No requests have been sent.'
+        status.textContent=checkReason.access_required
+        close.textContent='Close'
+        return
+      }
+      launch.hidden=!!plan.blocked||!count()||!!plan.retry_after
+      launch.disabled=false
+      launch.textContent=sample?'Simulate checks':'Send '+count()+(count()===1?' test request':' test requests')
+      again.hidden=!launch.hidden
+      close.textContent=launch.hidden?'Close':'Cancel'
+    }catch{
+      unavailable('Could not load current endpoints. Close and reopen the app to try again.')
+    }
+  }
+  rows.addEventListener('click',async event=>{
+    const link=event.target.closest('[data-check-link]')
+    if(!link||writing||!mayRun()||sample||local||plan?.blocked)return
+    const row=plan.routes[Number(link.dataset.checkLink)]
+    const monitor=row?.options?.[Number(link.dataset.option)]
+    if(!monitor||row.method!=='GET'||!row.skip)return
+    const guard=async()=>{
+      if(!mayRun()||(await scoped()).review!==plan.review||!mayRun())throw Error()
+    }
+    const body={agent_id:target.id,host_id:target.host,service:monitor.service,payload_hash:plan.payload_hash,
+      method:'GET',path:row.path,monitor_id:monitor.id,revision:monitor.revision,confirm:true}
+    writing=true;launch.disabled=true;link.disabled=true
+    status.textContent='Confirm this link with your passkey.'
+    try{
+      const reply=await approvedWrite('investigations/monitor',body,guard)
+      if(!mayRun()||reply?.success!==true||reply.monitor_id!==monitor.id)throw Error()
+      await reviewPlan(true)
+      if(currentTarget()){
+        status.focus({preventScroll:true})
+        modal.scrollTop=0
+      }
+    }catch{
+      if(!controller.signal.aborted){
+        unavailable('Link unconfirmed. Check the current monitor before trying again.')
+        again.hidden=false
+      }
+    }finally{writing=false}
+  })
+  history.onclick=()=>{
+    if(!currentTarget()||history.hidden||!local)return
+    dismiss()
+    by('evaluation-check')?.click()
+  }
+  launch.onclick=async()=>{
+    if(writing||launch.hidden||launch.disabled||!mayRun()||plan.blocked||!count()||plan.retry_after)return
+    launch.disabled=true
+    writing=true
+    let sent=false
+    const guard=async()=>{
+      if(!mayRun())throw Error()
+      const current=await scoped()
+      if(!mayRun()||current.review!==plan.review||current.blocked||current.retry_after)throw Error()
+    }
+    const begin=()=>{
+      sent=true
+      launch.hidden=true
+      paint([],'waiting')
+      modal.scrollTop=0
+      close.focus({preventScroll:true})
+      if(!sample){
+        checkRuns.set(key,run)
+        if(checkRuns.size>16)checkRuns.delete(checkRuns.keys().next().value)
+        timer=setTimeout(observe,1200)
+      }
+    }
+    try{
+      if(sample){
+        begin()
+        const items=[]
+        for(const row of plan.routes.filter(row=>!row.skip)){
+          await new Promise(done=>setTimeout(done,220))
+          if(!mayRun())return unavailable('The sample selection changed.')
+          const slow=row.path==='/api/slow',failed=row.path==='/health'&&practiceState(selectedAgent(),selectedReport())!==4
+          items.push({path:row.path,status_code:failed?503:200,latency_ms:slow?920:failed?48:26,
+            reason:failed?'unexpected_status':slow?'response_too_slow':'expected_response'})
+          paint(items,items.length===count()?'complete':'running')
+        }
+        again.hidden=false
+        return
+      }
+      run={review:plan.review,id:crypto.randomUUID().replaceAll('-',''),started:Date.now()}
+      const body={agent_id:target.id,host_id:target.host,confirm:true,review:plan.review,request_id:run.id}
+      status.textContent=local?'Checking the selected starter…':'Confirm this action with your passkey.'
+      let answer
+      if(local){
+        await guard()
+        begin()
+        const response=await fetch('/client/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
+          redirect:'error',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000),body:JSON.stringify(body)})
+        if(!response.ok)throw apiError(response.status,'Check refused')
+        answer=await response.json()
+      }else answer=await approvedWrite(path,body,guard,begin)
+      if(!currentTarget()||answer?.accepted!==true||answer.request_id!==run.id||answer.review!==plan.review)throw Error()
+      if(local&&Number.isFinite(answer.at))window.ivEvaluation?.requested?.(target,answer.at)
+      await observe()
+    }catch(error){
+      if(controller.signal.aborted)return
+      clearTimeout(timer)
+      launch.hidden=true
+      if(sent&&![400,401,402,403,404,409,423,429].includes(error.status)){
+        status.textContent='Sending is unconfirmed. Check this run before trying again.'
+        update.hidden=false
+      }else{
+        if(sent)checkRuns.delete(key)
+        again.hidden=false
+        status.textContent=error.name==='NotAllowedError'?'Approval cancelled. No tests were sent.':
+          error.status===429?'Please wait before requesting another check.':
+          [401,402,403,423].includes(error.status)?'Access was refused. Check your role and workspace.':
+          'The app, access or endpoints changed. Review again before sending.'
+      }
+    }finally{writing=false}
+  }
+  again.onclick=()=>{if(!writing&&!busyRead)reviewPlan(true)}
+  update.onclick=observe
+  reviewPlan()
 }
 
 // doctor
@@ -10796,12 +11208,12 @@ async function reviewDoctor() {
     }
     const host=await verify()
     const context=selected.kind==='agent'?'Assigned workload · '+(selected.label||selected.id)+'\n':''
-    const review=`${workspace}\n${context}Server · ${reviewedName}\n${hostId}\n\nRequest a new diagnostic at the next launcher sync. ${host.status==='online'?'The diagnostic result will arrive separately.':'This server has no current online report. Delivery may be delayed.'}`
+    const review=`${workspace}\n${context}Server · ${reviewedName}\n${hostId}\n\nCheck the connection, local files and startup lock. This does not restart apps or send test traffic. ${host.status==='online'?'The diagnostic result will arrive separately.':'This server has no current online report. Delivery may be delayed.'}`
     if(!await ivConfirm(review,{title:'Run server diagnostics',confirmText:'Request diagnostic'}))return
     const result=await approvedWrite('launcher/command',{command:'doctor',launcher_host_id:hostId},verify,()=>{sent=true})
     if(result.success!==true||result.command!=='doctor'||!clean(result.command_ids?.[0]))throw Error('Missing diagnostic receipt.')
     if(!currentTarget())return
-    toast('Diagnostic queued for '+reviewedName+'. Check the receipt in Recent operations after the next sync.','success')
+    toast('Checking '+reviewedName+'. Open the server for results.','success')
     window.updateDashboardData?.()
   }catch(error){
     if(!current())return
@@ -11859,6 +12271,7 @@ function activate(control) {
       return refresh(true)
     case 'notifications':return notifications()
     case 'hosting':return hostingDetail()
+    case 'test-endpoints':return showResponseTests(control)
     case 'fleet-summary':return openFleetSummary()
     case 'fleet-go':if(permitted(first))return toScope('fleet','','Entire fleet','',first);return
     case 'practice-release':

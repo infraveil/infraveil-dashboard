@@ -9,7 +9,7 @@
             .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }).catch(function () { return { ok: r.ok, status: r.status, data: {} }; }); });
         }
         var enrollmentChallenge = "", approvalPending = [], bulkTokenUrl = "";
-        let reviewRead=null, reviewUnavailable="Checking…";
+        let reviewRead=null, reviewUnavailable="Checking…", reviewAssignments=new Map(), reviewApps=[];
         function readReleaseReview(read){
           const response=fetch("/client/api/release-approval/pending",{method:"GET",cache:"no-store",
             headers:{Accept:"application/json"},credentials:"same-origin",signal:read.signal})
@@ -51,15 +51,66 @@
             ws.id===window.APP_CONFIG?.client_id && !ws.context?.synthetic &&
             !window.ivDashboardAccess?.paused && !window.APP_STATE?.workspace_locked && !window.APP_STATE?.payment_required;
         }
-        function showSigningPath(path) {
-          const panel=el("ra-signing-path");
-          if(!panel)return;
-          for(const b of panel.querySelectorAll("[data-ra-path]")){
-            const active=b.dataset.raPath===path;
-            b.setAttribute("aria-pressed",String(active));
-            el(b.getAttribute("aria-controls")).hidden=!active;
+        function reviewState(){
+          const current=!!confirmedAt && !reviewUnavailable && !reviewRead && window.ivWorkspace?.allowed("release.manage") &&
+            !window.ivWorkspace.stale && !window.ivWorkspace.checkingAccess && !window.ivDashboardAccess?.paused &&
+            !window.APP_STATE?.workspace_locked && !window.APP_STATE?.payment_required;
+          const starter=window.ivEvaluation?.starter?.();
+          const exact=starter?.verified&&starter.release&&reviewApps.filter(a=>a.id===starter.id).length===1&&
+            reviewApps.some(a=>a.id===starter.id&&a.host===starter.hostId&&a.release===starter.release);
+          const elsewhere=!!(current&&exact&&approvalPending.length&&
+            approvalPending.every(hash=>{
+              const names=reviewAssignments.get(hash);
+              return names?.length&&names.every(row=>row.host&&
+                row.agent!==starter.id&&(row.host!==starter.hostId||!!row.agent));
+            }));
+          return {current:!!current,loading:!!reviewRead,count:current?approvalPending.length:null,elsewhere};
+        }
+        function reviewProgress(){
+          const state=reviewState(), pending=el("ra-pending"),control=el("ra-continue");
+          const valid=state.current,any=valid&&state.count>0;
+          const preview=window.ivWorkspace?.context?.synthetic;
+          const intro=el("ra-review-intro");
+          if(intro){
+            intro.hidden=!any;
+            if(any)intro.textContent=preview?"Sample changes only. No release will be signed or installed.":
+              state.elsewhere?"These changes affect other targets. You can continue checking your starter.":
+              "Approval lets the change run on the listed servers.";
           }
-          el("ra-copy-result").hidden=true;
+          if(pending){
+            pending.setAttribute("aria-busy",String(state.loading));
+            if(!any&&!valid&&!pending.querySelector(".ns-change")){
+              pending.replaceChildren();
+              if(state.loading){
+                const loading=document.createElement("p");
+                loading.className="ns-empty";loading.textContent="Checking pending changes…";
+                pending.append(loading);
+              }
+            }
+          }
+          if(control){
+            const connected=!preview&&window.ivEvaluation;
+            control.hidden=!valid||any&&!state.elsewhere||!window.ivWorkspace?.canView?.("overview");
+            control.textContent=connected?"Continue to starter check":"Continue to Apps";
+            control.onclick=()=>{
+              const result=reviewState();
+              if(!result.current||result.count&&!result.elsewhere||!window.ivWorkspace.canView("overview"))return;
+              if(connected)return window.ivEvaluation?.openCheck();
+              window.ivNorthStar?.guideNavigate("overview");
+            };
+          }
+          if(el("ra-approve-all-count"))el("ra-approve-all-count").hidden=!any;
+          if(el("ra-change-heading"))el("ra-change-heading").textContent=any?"Changes to review":"Approval status";
+          for(const name of ["ra-scope","ra-review-total","ra-filter-tools"])
+            if(el(name))el(name).hidden=!(any&&(state.count>1||el("ra-find")?.value||serverFilter));
+          if(el("ra-refresh")){
+            el("ra-refresh").disabled=state.loading;
+            el("ra-refresh").setAttribute("aria-busy",String(state.loading));
+          }
+          if(el("ra-after-signing"))el("ra-after-signing").hidden=!any&&!state.loading;
+          const help=el("ra-how-title");
+          if(help)help.textContent=any?"How to review these changes in Trust Console":"Trust Console and approval options";
+          window.dispatchEvent(new Event("infraveil:release-review"));
         }
         function renderSigningPath(enrolled) {
           const panel=el("ra-signing-path"),setup=el("ra-signing-setup");
@@ -67,14 +118,30 @@
           const permitted=signingAvailable() && !reviewUnavailable && typeof enrolled==="boolean";
           panel.hidden=!permitted || !enrolled;
           setup.hidden=!permitted || enrolled;
-          if(panel.hidden)showSigningPath("once");
+          if(panel.hidden){
+            panel.open=false;
+            if(el("ra-copy-result"))el("ra-copy-result").hidden=true;
+            for(const child of panel.querySelectorAll("details"))child.open=false;
+          }
+        }
+        async function refreshFromGuide(){
+          const guide=el("north-star-follow");
+          await refreshPending();
+          if(!guide||guide.dataset.stage!=="review"||el("north-star-follow")!==guide||
+              el("release-approval-panel")?.hidden||!signingAvailable())return;
+          // Only an explicit refresh should return focus to the new decision.
+          // Periodic reads must never scroll someone away from the release.
+          requestAnimationFrame(()=>{
+            if(!guide.isConnected||guide.dataset.stage!=="review"||el("release-approval-panel")?.hidden||
+                !el("view-trust-receipts")?.classList.contains("active"))return;
+            const next=guide.querySelector("[data-follow-action]");
+            if(next&&!next.disabled)next.focus({preventScroll:true});
+            el("dashboard-page-scroll").scrollTop=0;
+          });
         }
         function bindSigningHelp() {
           const panel=el("ra-signing-path");
           if(panel){
-            for(const b of panel.querySelectorAll("[data-ra-path]")){
-              b.addEventListener("click",()=>showSigningPath(b.dataset.raPath));
-            }
             el("ra-copy-console").addEventListener("click",async()=>{
               if(panel.hidden||!signingAvailable()||reviewUnavailable||!window.APP_STATE?.release_approval_enrolled)return;
               const note=el("ra-copy-result"),ws=window.ivWorkspace;
@@ -85,10 +152,26 @@
               note.hidden=false;
             });
           }
-          el("ns-review-guide")?.addEventListener("click",()=>{
-            const heading=el("ns-approve-here");
-            heading?.focus({preventScroll:true});
-            heading?.scrollIntoView({block:"center",behavior:"instant"});
+          el("ra-after-signing")?.addEventListener("click",async()=>{
+            const button=el("ra-after-signing");
+            if(button.disabled||button.hidden||!signingAvailable())return;
+            button.disabled=true;
+            try{await refreshPending();}
+            finally{button.disabled=false;}
+            if(!signingAvailable())return;
+            const target=document.querySelector('#north-star-follow[data-stage="review"] [data-follow-action]')||
+              (reviewState().current&&!reviewState().count&&!el("ra-continue")?.hidden?el("ra-continue"):el("ra-approve-all-title"));
+            if(target){
+              if(target.tagName==="H2")target.tabIndex=-1;
+              target.focus({preventScroll:true});target.scrollIntoView({block:"nearest"});
+            }
+          });
+          el("setup-maintenance")?.addEventListener("click",()=>{
+            const control=el("setup-maintenance"), generate=el("trust-console-download");
+            if(control.hidden||!generate||!setupAccessAllowed())return;
+            generate.hidden=!generate.hidden;
+            control.setAttribute("aria-expanded",String(!generate.hidden));
+            control.textContent=generate.hidden?"Show installation options":"Hide installation options";
           });
         }
         function setEnrollmentState(d) {
@@ -178,7 +261,7 @@
             if(!row.hidden)visible++;
           }
           if(reset)list.scrollTop=0;
-          if(el("ra-scope"))el("ra-scope").textContent=serverFilter?"Showing changes for the selected server":"All servers · Workspace-wide review"+(outside?" · Open review outside your selection":"");
+          if(el("ra-scope"))el("ra-scope").textContent=serverFilter?"Showing changes for the selected server":"All servers"+(outside?" · Open review outside your selection":"");
           const guidance=window.ivWorkspace?.context?.synthetic?"Sample only · no signature needed":window.APP_CONFIG?.release_approval_enrolled?"Sign locally in Trust Console":"Register the release key during server setup first";
           total.textContent=!rows.length?"No changes to review":!visible?"No matches. Try another app or server.":`${visible} ${visible===1?"change":"changes"}${term||serverFilter?" of "+rows.length:""} · ${guidance}`;
         }
@@ -215,6 +298,8 @@
             add(a.runtime_source_hash,{name,agent:a.agent_id,kind:"App runtime update",server,host:a.launcher_host_id,from:a.runtime_version,to:a.target_runtime_version});
           }
           for(const h of d.launchers||[])add(h.runtime_source_hash,{name:String(h.name||h.launcher_host_id||"Unnamed server"),kind:"Server update",host:h.launcher_host_id,from:h.runtime_version,to:h.target_runtime_version});
+          reviewAssignments=labels;
+          reviewApps=d.agents.map(a=>({id:a.agent_id,host:a.launcher_host_id,release:a.payload_hash}));
           const sortKey=hash=>{const item=labels.get(hash)?.[0];return [item?.server||item?.name,item?.name,item?.kind].join(" ");};
           approvalPending.sort((a,b)=>sortKey(a).localeCompare(sortKey(b),"en",{numeric:true}));
           window.ivWorkspacePresentation?.requested(approvalPending.map(hash=>labels.get(hash)||[]));
@@ -314,7 +399,11 @@
             if(pend.children[index]!==card)pend.insertBefore(card,pend.children[index]||null);
           });
           for(const child of [...pend.children])if(!keep.has(child))child.remove();
-          if(!approvalPending.length)pend.append(make("div","ns-empty","No changes are waiting for approval."));
+          if(!approvalPending.length){
+            const clear=make("div","ns-empty","No changes are waiting for approval.");
+            clear.setAttribute("role","status");
+            pend.append(clear);
+          }
           pend.setAttribute("aria-busy","false");
           filterChanges(false,true);
           window.lucide?.createIcons();
@@ -326,11 +415,13 @@
             reviewUnavailable=window.ivWorkspace?.allowed("release.manage")?"Unavailable":"Owner access required";
             approvalPending=[];confirmedAt=0;renderSigningPath(null);updateBulkApprovalState();
             pend?.setAttribute("aria-busy","false");
-            pend?.replaceChildren();reviewNotice("Release access is unavailable for this workspace.");
+            reviewRead=null;
+            pend?.replaceChildren();reviewNotice("Release access is unavailable for this workspace.");reviewProgress();
             return;
           }
           const read=reviewRead=new AbortController();
           pend?.setAttribute("aria-busy","true");
+          reviewProgress();
           read.result=readReleaseReview(read).then(res=>{
             if(request!==reviewSequence||window.ivWorkspace?.stale||window.ivDashboardAccess?.paused)return;
             if(!window.ivWorkspace?.allowed("release.manage"))return resetReleaseReview();
@@ -359,7 +450,7 @@
             if(el("ra-last-confirmed"))el("ra-last-confirmed").textContent="Checked "+new Date(confirmedAt).toLocaleTimeString();
             return refreshSetupReport();
           }).catch(()=>{if(request===reviewSequence)pendingError();})
-            .finally(()=>{if(reviewRead===read)reviewRead=null;});
+            .finally(()=>{if(reviewRead===read){reviewRead=null;reviewProgress();}});
           return read.result;
         }
         // Opening Approvals and the guide can race a routine refresh. A read
@@ -375,6 +466,8 @@
         }
         var ra = {
           readyForReview,
+          state:reviewState,
+          refreshFromGuide,
           refresh: refreshPending,
           challenge: function () {
             var pk = (el("ra-pubkey").value || "").trim().toLowerCase();
@@ -494,8 +587,14 @@
           setupEpoch += 1;
           setupCommand = null;
           setupReport = null;
-          const generate=el("trust-console-download");
+          const generate=el("trust-console-download"),maintenance=el("setup-maintenance");
+          if(maintenance){
+            maintenance.hidden=true;
+            maintenance.setAttribute("aria-expanded","false");
+            maintenance.textContent="Show installation options";
+          }
           if(generate){
+            generate.hidden=false;
             delete generate.dataset.setupAction;
             generate.classList.add("btn-primary");generate.classList.remove("btn-secondary");
             if(!generate.disabled)generate.textContent="Get setup command";
@@ -512,7 +611,7 @@
           // must never survive while waiting for the first launcher report.
           const report={hostId:current.hostId,workspaceId:current.workspaceId,issuedAt:current.issuedAt,
             expires:current.expires,phase,name:name||current.name||"The selected server",lastSync,reportedAt:current.reportedAt};
-          const message=phase==="connected"?report.name+" is connected. Check workload health separately. Only reinstall if needed.":
+          const message=phase==="connected"?report.name+" is connected. Check app health separately in Apps.":
             phase==="used"?report.name+" used this command. Waiting for a fresh launcher report. Check app health after the server connects.":
             phase==="unconfirmed"?report.name+" last reported a connection. Check Servers for a current report before reinstalling.":
             "The download window has ended. If setup never ran, get a new command. Otherwise check the server report.";
@@ -523,6 +622,11 @@
             generate.dataset.setupAction=phase==="used"?"Get another setup command":"Get reinstall command";
             generate.classList.remove("btn-primary");generate.classList.add("btn-secondary");
             generate.textContent=generate.dataset.setupAction;
+            const maintenance=el("setup-maintenance");
+            if(maintenance&&phase==="connected"){
+              maintenance.hidden=false;
+              generate.hidden=true;
+            }
           }
         }
         function observeSetupHost(host,initial=false,serverNow){
@@ -684,8 +788,8 @@
         function resetReleaseReview(){
           reviewRead?.abort();
           reviewRead=null;
-          reviewSequence++;confirmedAt=0;approvalPending=[];
-          serverFilter="";reviewUnavailable="Unavailable";renderSigningPath(null);updateBulkApprovalState();
+          reviewSequence++;confirmedAt=0;approvalPending=[];reviewAssignments.clear();reviewApps=[];
+          serverFilter="";reviewUnavailable="Unavailable";renderSigningPath(null);updateBulkApprovalState();reviewProgress();
           el("ra-pending")?.replaceChildren();
           el("ra-pending")?.setAttribute("aria-busy","false");
           if(el("ra-review-total"))el("ra-review-total").textContent="Unavailable";

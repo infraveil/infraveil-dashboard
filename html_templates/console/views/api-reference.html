@@ -1,6 +1,7 @@
 <section id="view-api-reference" class="view-section hidden" aria-labelledby="starter-title">
 <header class="iv-page-head"><div><h2 id="starter-title">Starter API</h2><p>{% if app_config.workspace_context.synthetic %}Example routes for the starter application in this simulated workspace.{% else %}The starter Node application serves these routes after it starts on your evaluation server.{% endif %}</p></div></header>
-<div class="iv-pane"><h3>Starter routes</h3><dl class="starter-routes">
+<div class="iv-pane"><h3>Starter routes</h3>
+{% if not app_config.workspace_context.synthetic %}<button type="button" class="iv-button" data-star="test-endpoints" aria-haspopup="dialog" data-capability="logs.read">Test endpoints</button>{% endif %}<dl class="starter-routes">
 {% for method,route,description in [('GET','/health','Check application liveness.'),('GET','/api/status','Read the running application identity.'),('GET','/api/data','Read sample event records.'),('GET','/api/products','Read the starter catalog.'),('GET','/api/users','Read example users.'),('POST','/api/orders','Submit a sample order.'),('POST','/api/auth/login','Try the sample sign-in response.'),('GET','/api/headers','Inspect the reported request metadata.'),('GET','/api/slow','Observe a delayed sample response.'),('GET','/api/demo-error','Observe a deliberate sample application error.')] %}
 <div data-starter-route="{{ method }} {{ route }}"><dt><code>{{ method }} {{ route }}</code></dt><dd>{{ description }}
 {% if method=='POST' %}

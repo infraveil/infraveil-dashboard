@@ -7856,7 +7856,7 @@ a.btn {text-decoration:none}
 #star-empty {margin-bottom:18px}
 .star-summary {border-top:1px solid var(--line);padding:12px var(--pad);color:var(--dim);font-size:.8125rem;flex-wrap:wrap;gap:8px 16px}
 #star-snapshot {font-size:.75rem}
-#star-incidents:has(.alertbar + .alertbar) {display:grid;gap:12px}
+#star-alerts:has(.alertbar + .alertbar) {display:grid;gap:12px}
 .alertbar > .alertwords {flex:1}
 .alertbar > .alertwords .inline {flex-wrap:wrap}
 .alertbar .btn {white-space:normal}
@@ -9918,6 +9918,53 @@ body.iv-signed .journey-follow-veil[hidden]{display:none!important}
   #north-star-guide .journey-title {margin-top:12px}
   #north-star-guide .journey-details:not(:empty) {gap:6px;margin-block-start:12px}
 }
+/* One check button in the guide and in ordinary browsing. */
+body.iv-signed:has(#north-star-follow[data-stage="verify"]) #evaluation-check,
+body.iv-signed:has(#north-star-follow[data-stage="review"]) #ra-continue,
+.iv-northstar .ns-starter [hidden] {display:none!important}
+.iv-northstar #dashboard-page-scroll #evaluation-selection:not([hidden]){
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-block:0 14px;font-size:14px;color:var(--text-muted)
+}
+.iv-northstar #dashboard-page-scroll #evaluation-target{
+  min-width:0;max-width:100%;color:var(--text-main);background:var(--panel-bg);
+  min-height:44px;padding-inline:12px;border:1px solid var(--panel-border);border-radius:7px;font:inherit
+}
+.iv-northstar #evaluation-test {overflow-wrap:anywhere;white-space:normal}
+.iv-northstar #dashboard-page-scroll .ns-starter-details > summary {min-height:44px}
+@media(max-width:680px){
+  .iv-northstar #dashboard-page-scroll .ns-starter .ns-head:has(#evaluation-next[hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
+  .iv-northstar #dashboard-page-scroll #evaluation-selection:not([hidden]) {gap:6px}
+  .iv-northstar #dashboard-page-scroll #evaluation-target {width:100%}
+  .iv-northstar #dashboard-page-scroll #evaluation-selection label {font-size:13px}
+}
+html[data-iv-material] body.iv-signed #ns-modal.response-check-sheet {
+  width:min(720px,calc(100% - 24px));max-width:100%;overflow:auto;max-height:calc(100dvh - 28px)
+}
+html[data-iv-material] body.iv-signed #ns-modal.response-check-sheet .sheetcontent {max-height:none;overflow:visible}
+#response-checks {display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
+#response-checks [hidden] {display:none!important}
+#response-checks .actions {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#response-checks button {min-height:44px}
+#response-checks ul {list-style:none;padding:0;margin:0}
+#response-checks li {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:12px;padding:14px 0;border-top:1px solid var(--panel-border)}
+#response-checks li strong {font:500 .87rem/1.45 var(--mono)}
+#response-checks :is(small,li p) {display:block;color:var(--text-muted);font-size:.85rem;line-height:1.5;margin:3px 0 0}
+#response-checks :is(.green,.red,.amber,.dim) {font-size:.875rem;font-weight:550}
+#response-checks .green {color:var(--signal-healthy)}
+#response-checks .red {color:var(--signal-critical)}
+#response-checks .amber {color:var(--signal-warning)}
+#response-checks .dim {color:var(--text-muted)}
+#response-checks li details {margin-top:8px}
+#response-checks li details summary {cursor:pointer;color:var(--text-main);align-content:center;min-height:36px}
+#response-checks li details button {max-width:100%;overflow-wrap:anywhere;white-space:normal;text-align:left;margin-top:10px}
+#ns-modal.response-check-sheet {overflow-anchor:none}
+/* Keep the guide with its page, especially at 200% zoom. */
+html[data-iv-material] body.iv-signed #dashboard-page-scroll > #north-star-follow {
+  overflow:visible;max-height:none;width:100%;max-width:var(--max,1480px);
+  margin:0 auto 16px;padding:0 0 14px;
+}
+#north-star-follow .journey-follow-buttons {min-width:0}
+#north-star-follow button {white-space:normal;overflow-wrap:anywhere}
 /* Native task instructions are an explicitly opened contextual drawer.
    Immersive first-run orientation keeps its existing full-window presentation. */
 html[data-iv-material] body.iv-signed.iv-northstar #dashboard-page-scroll #workspace-tour:not([hidden]) {
@@ -9988,16 +10035,6 @@ html[data-iv-material] body.iv-signed #dashboard-page-scroll {
   & :is(.ns-signing-head,.ns-signing-command,.ns-signing-setup,.ns-package-outcome){
     display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;
   }
-  & .ns-signing-head h4{font-size:15px;line-height:1.4;margin:0;color:var(--text-main);font-weight:600}
-  & .ns-signing-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  & .ns-signing-options button{
-    background:transparent;color:var(--text-muted);font:inherit;font-size:14px;
-    border:1px solid var(--panel-border);border-radius:7px;padding:8px 12px;cursor:pointer;min-height:40px;
-  }
-  & .ns-signing-options button[aria-pressed=true] {
-    color:var(--text-main);border-color:var(--focus-color);box-shadow:inset 0 -2px var(--accent);
-  }
-  & .ns-signing-options button:hover{color:var(--text-main);border-color:var(--text-muted)}
   & .ns-signing-command{justify-content:flex-start}
   & #ra-local-command{
     flex:1 1 320px;display:block;min-width:0;padding:12px;
@@ -10006,7 +10043,16 @@ html[data-iv-material] body.iv-signed #dashboard-page-scroll {
   }
   & #ra-copy-console{background:var(--accent);border:1px solid var(--accent);color:white;min-height:44px;padding:8px 16px;font-weight:600}
   & :is(.ns-signing-path,.ns-update-help,.ns-package-outcome) p{margin:0;line-height:1.5;color:var(--text-muted)}
-  & #ra-signing-instructions>div{display:grid;gap:8px}
+  & #ra-signing-path {display:block;margin:0;border-top:1px solid var(--panel-border);border-bottom:0;padding-block:0}
+  & #ra-signing-path[open] {padding-bottom:16px}
+  & #ra-signing-path[open] > * + *, & #ra-signing-path details[open] > * + * {margin-top:12px}
+  & :is(#ns-approval-guide,#ra-signing-path) summary {cursor:pointer;min-height:44px;align-content:center;color:var(--text-main)}
+  & #ra-review-intro {font-size:14px;line-height:1.5;color:var(--text-muted);padding-bottom:12px}
+  & #ra-pending {max-height:none;overflow:visible}
+  & #ra-continue {min-height:44px}
+  & #ns-review-pending .ns-foot {flex-wrap:wrap;gap:12px}
+  & #ns-review-pending .ns-empty {text-align:left;color:var(--text-main);padding:12px var(--ns-inset,24px)}
+  & #ns-approval-guide:not([open]) > :not(summary),& #ra-signing-path:not([open])>:not(summary){display:none!important}
   & :is(.ns-signing-path,.ns-update-help) :is(strong,b,code){color:var(--text-main)}
   & .ns-signing-path kbd {font:600 13px/1.6 var(--mono);color:var(--text-main)}
   & #ra-how-auto .ns-sign-warning{border-left:2px solid var(--signal-warning);padding-left:12px;color:var(--text-main)}
@@ -10033,6 +10079,13 @@ html[data-iv-material] body.iv-signed #dashboard-page-scroll {
   body.iv-signed #dashboard-page-scroll .ns-signing-options button{font-size:13px;min-height:44px;padding:8px}
   body.iv-signed #dashboard-page-scroll #ra-copy-console{width:100%}
 }
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & #release-approval-panel .ns-review-side { order:1 }
+  & #release-approval-panel .ns-review-list > .ns-head {display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+  & #release-approval-panel #ra-approve-all-title {flex:1 1 auto;min-width:0;width:auto}
+  & #release-approval-panel #ra-pending {max-height:none!important;overflow:visible!important}
+}
+body.iv-signed:has(#north-star-follow[data-stage="review"]) #release-approval-panel:has(.ns-change) #ra-refresh {display:none!important}
 /* Workload focus chooses the editor target. Shared groups retain an independent review. */
 html[data-iv-material] body.iv-signed.iv-northstar #dashboard-page-scroll #view-security {
   --protection-panel-width:100%;

@@ -14,6 +14,7 @@
         </details>
       </div>
       <div class="gt-head">
+        {% if not app_config.workspace_context.synthetic %}<button type="button" id="network-response-tests" data-star="test-endpoints" data-capability="logs.read" aria-haspopup="dialog" hidden>Test endpoints</button>{% endif %}
         <button type="button" id="gt-failures" aria-pressed="false" aria-controls="network-feed">5xx failures</button>
         <div id="network-summary-bar" data-ns-log-counts></div>
         <div class="gt-switch" role="group" aria-label="Request view">

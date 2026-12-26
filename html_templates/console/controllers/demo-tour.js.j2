@@ -42,7 +42,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     return el
   }
   let dialog, layer, ring, card, active, invoker, bound, currentTarget, resize, moveFrame
-  let guidedServer="", host, service, decision, step=-1, leaveView, steps=[], revision=0
+  let guidedServer="", guidedApp="", host, service, decision, step=-1, leaveView, steps=[], revision=0
   let pending, delayTimer, priorDisclosure
   const guideKey=()=>['infraveil','northstar','tour','v1',bound.id,bound.context.role].join('.')
   const sample=()=>bound?.context.synthetic===true
@@ -52,8 +52,9 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
   const canManage=()=>can('trust-receipts') && bound.allowed('release.manage')
   const current=version=>version===revision && !!dialog?.open && allowed()
   function writeState(value){
-    // Save only the sample selection. Always read the current package and
-    // health again, and never restore an approval from browser storage.
+    // Store navigation only. Both experiences must read the current package
+    // and health again. No approval or success is restored from storage.
+    if(!sample()&&value.at&&value.serverId&&guidedApp)value={...value,agentId:guidedApp}
     if(sample()&&value.at&&host&&service)
       value={...value,revision:bound.revision,serverId:host.host_id,agentId:service.agent_id}
     try{sessionStorage.setItem(guideKey(),JSON.stringify(value))}catch{}
@@ -160,7 +161,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     host=service=decision=bound=null;step=-1
   }
   // The modal is intentionally inert outside its spotlight. While the operator
-  // uses the real controls, keep the same step in the shell above the scroller.
+  // uses the controls, put the active decision at the start of the page.
   // Only the existing controllers may submit, approve or verify anything.
   let companion=null
   function follow(at,serverId='',restore=false,destination=''){
@@ -213,7 +214,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     }
     const key=['infraveil','northstar','tour','v1',ws.id,ws.context.role].join('.')
     const save=running=>{
-      try{sessionStorage.setItem(key,JSON.stringify({seen:true,at,following:running,revision:rev,serverId,destination:walk>=0?stops[walk][0]:""}))}catch{}
+      try{sessionStorage.setItem(key,JSON.stringify({seen:true,at,following:running,revision:rev,serverId,agentId:guidedApp,destination:walk>=0?stops[walk][0]:""}))}catch{}
     }
     const control=new AbortController(),{signal}=control
     const dock=create('aside','journey-follow')
@@ -223,27 +224,14 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     const title=create('strong',''),hint=create('span',''),buttons=create('div','journey-follow-buttons')
     hint.setAttribute('role','status')
     const next=action('',()=>{if(live()){relight();perform?.()}},'primary')
-    const test=action('Copy test command',async()=>{
-      const app=evidence?.app
-      if(!live()||at!=='verify'||!app?.subject)return
-      const copied=await window.ivEvaluation.copyTest(app.subject)
-      if(!live()||evidence?.app?.subject!==app.subject)return
-      if(copied){
-        label(test,'Copy test command · Copied')
-        setTimeout(()=>{if(live()&&evidence?.app?.subject===app.subject)label(test,'Copy test command')},2200)
-      }
-      else if(ws.canView('overview')){
-        window.ivNorthStar.guideNavigate('overview')
-        requestAnimationFrame(()=>{if(live())showControl(by('evaluation-test'))})
-      }
+    const tour=action('Back',()=>{
+      if(!live())return
+      const index=indexOf(at)
+      if(index>0)return resume(steps[index-1].id)
+      stop();open(false)
     },'quiet')
-    const request=action('View matching request',()=>{
-      if(live()&&verified&&verified===evidence?.app?.subject)window.ivEvaluation.openRequest(verified)
-    },'quiet')
-    test.hidden=request.hidden=true
-    const tour=action('Steps',()=>{if(live())resume(at)},'quiet')
-    tour.setAttribute('aria-label','Return to the guided tour')
-    const skip=action('Skip',()=>stop(true,true),'quiet')
+    tour.setAttribute('aria-label','Back to the previous guide step')
+    const skip=action('Skip',()=>{at=null;stop(true,true)},'quiet')
     skip.setAttribute('aria-label','Skip tour')
     next.dataset.followAction=''
     skip.dataset.followExit=''
@@ -251,8 +239,10 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     previous.hidden=true
     const more=action('Tour the tools',()=>navigateStop(0),'quiet')
     more.hidden=true
-    text.append(title,hint);buttons.append(previous,test,next,request,more,tour,skip);line.append(mark(),text,buttons)
-    dock.append(line);page.before(dock)
+    text.append(title,hint);buttons.append(previous,next,more,tour,skip);line.append(mark(),text,buttons)
+    dock.append(line)
+    if(at==='verify'||at==='review')page.prepend(dock)
+    else page.before(dock)
     let frame=0,highlight=null,perform=null,cancel=null,evidence=null,checking=false,checkId=0,verified='',verifiedText='',error=''
     const watch=new MutationObserver(scheduleUpdate)
     const live=()=>!signal.aborted&&owns()
@@ -346,10 +336,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       if(at==='server'){ns.beginServerRegistration();centerForm('#ns-register')}
       if(at==='setup')ns.connectServer(serverId)
       if(at==='review')ns.openOperations('review')
-      if(at==='verify'){
-        if(serverId&&window.getFleetScope?.()?.id!==serverId)ns.connectServer(serverId)
-        else ns.guideNavigate('deployments')
-      }
+      if(at==='verify')window.ivEvaluation?.openCheck(serverId&&guidedApp?{hostId:serverId,id:guidedApp}:null)
       if(at==='focus')by('choose-workload')?.click()
       scheduleUpdate()
     }
@@ -363,25 +350,38 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     }
     function observe(data){
       if(!live())return
+      if(data?.busy){
+        checking=true;verified=error=''
+        scheduleUpdate()
+        return
+      }
+      checking=false
       const selected=window.getFleetScope?.()
       const focused=selected?.kind==='launcher'?selected.id:selected?.kind==='agent'?selected.hostId||selected.launcher_host_id:''
-      const match=data?.host&&(!serverId||serverId===data.host.id)&&(!focused||focused===data.host.id)
+      const chosenApp=data?.app?.id||data?.context?.appId
+      const match=data?.host&&(!serverId||serverId===data.host.id)&&(!focused||focused===data.host.id)&&
+        (at!=='verify'||!guidedApp||!chosenApp||chosenApp===guidedApp)
       if(!match||!data?.app?.subject||data.app.subject!==evidence?.app?.subject){
         verified=''
-        label(test,'Copy test command')
       }
       if(verified&&verifiedText!==data?.currentRequest)verified=''
       evidence=match?data:null
-      if(match&&at==='verify'&&data?.route&&data.app?.subject&&checking)verifiedText=data.route
-      error=data?.reportError||data?.error||(!match&&data?.host?'The current report belongs to another server. Return to the server selected for this guide.':data?.fault||'')
-      if(!match){++checkId;checking=false}
+      if(match&&at==='verify'&&data.app?.subject&&data.currentEndpoint==='GET /api/status'&&data.currentRequest){
+        verified=data.app.subject;verifiedText=data.currentRequest
+      }
+      if(match&&data.app?.id&&(!serverId||!guidedApp)){
+        serverId=data.host.id;guidedApp=data.app.id;save(true)
+      }
+      error=data?.reportError||data?.error||(!match&&data?.host?'Another server is selected. Return to the starter you chose.':
+        data?.fault||(data?.failed&&!verified?data.reason:''))
+      if(!match)++checkId
       scheduleUpdate()
     }
     function subscribe(){
       cancel?.();evidence=null;verified=error='';checking=false;++checkId
       cancel=(at==='setup'||at==='verify')?window.ivEvaluation?.watch(observe,true):null
     }
-    async function checkGateway(){
+    async function checkGateway(advance=false){
       const subject=evidence?.app?.subject
       if(!subject||checking||!live())return
       const request=++checkId
@@ -392,6 +392,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         if(result?.host&&result.app?.subject===subject&&result.route&&
           (!serverId||result.host.id===serverId)&&evidence?.app?.subject===subject){
           verified=subject;verifiedText=result.route
+          if(advance===true)return resume('focus')
         }else{
           if(result?.reportError)evidence={...evidence,lastKnown:true}
           error=result?.reportError||result?.error||result?.reason||'No matching request yet.'
@@ -399,16 +400,19 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       }catch{if(live()&&request===checkId)error='Verification failed. Check again.'}
       finally{if(live()&&request===checkId){checking=false;render()}}
     }
-    function nsReturn(){
-      if(serverId)window.ivNorthStar.connectServer(serverId)
-      else window.ivNorthStar.guideNavigate('launcher')
-      window.ivEvaluation?.render()
+    async function nsReturn(){
+      const host=serverId,id=guidedApp
+      window.ivEvaluation?.openCheck(host&&id?{hostId:host,id}:null)
+      const fresh=await window.ivEvaluation?.render()
+      if(live()&&host&&id&&host===serverId&&id===guidedApp&&fresh?.app?.gatewayPort&&
+          fresh.host?.id===host&&fresh.app.id===id&&fresh.app.subject===evidence?.app?.subject)
+        await checkGateway()
     }
     function render(){
       cancelAnimationFrame(frame);frame=0
       if(!live()){stop();return}
       previous.hidden=walk<1
-      test.hidden=request.hidden=true
+      tour.hidden=walk>0
       more.hidden=at!=='focus'||walk>=0||window.getFleetScope?.()?.kind!=='agent'
       if(walk>=0){
         const [name,heading,selector,copy]=stops[walk]
@@ -433,7 +437,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         },place)
       }
       const index=indexOf(at)
-      label(title,steps[index].label+' · '+(index+1)+' of '+steps.length)
+      label(title,at==='verify'?'Check starter':at==='review'?'Release review':steps[index].label+' · '+(index+1)+' of '+steps.length)
       dock.dataset.stage=at
       if(at==='server'){
         const field=by('launcher-host-name'),submit=by('ns-register')?.querySelector('button[onclick]')
@@ -446,7 +450,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         const pick=by('setup-target-server'),copy=by('trust-console-copy'),generate=by('trust-console-download')
         const connect=by('ns-server-created')?.querySelector('button')
         if(evidence?.host&&(!serverId||serverId===evidence.host.id))
-          return display('Launcher report received. Review the release for this server.','See releases',()=>resume('release'))
+          return display(evidence.host.name+' is connected. Check whether a release needs approval.','Next · Release review',()=>resume('review'))
         if(!visible(pick))return display(serverId?'Connect the registered server’s launcher.':'Choose a server and install its launcher.',
           'Show setup',jump,connect)
         if(pick.getAttribute('aria-busy')==='true')return display(by('trust-console-download-status').textContent,'Loading…',null,pick)
@@ -461,33 +465,55 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         return display('Get the setup command below, then run it in the server’s terminal.','Find command',()=>showControl(generate),generate)
       }
       if(at==='review'){
-        if(!visible(by('ns-review-pending')))return display('Match the package to its server before approving it.','Show review',jump)
+        if(!visible(by('ns-review-pending')))return display('See whether a release needs approval.','Show release review',jump)
+        const review=window.ivApproval?.state?.()
+        if(review?.loading)return display('Reading the latest changes…','Checking…',null)
+        if(!review?.current)return display('Could not confirm pending changes.','Refresh changes',()=>window.ivApproval?.refresh())
         if(!enrolled())return display(firstKey,'Show setup',()=>resume('setup'),by('ra-signing-setup'))
-        return display(reviewKey,'Check health',()=>resume('verify'),by('ra-signing-path'))
+        if(review.count&&!review.elsewhere){
+          const help=by('ra-signing-path')
+          if(help&&!help.open)return display('Check the listed apps and servers before approving.','Show terminal steps',()=>{
+            help.open=true
+            showControl(by('ra-how-title'))
+            scheduleUpdate()
+          })
+          return display('Approve only the changes you recognize in Trust Console.','Refresh after approval',()=>window.ivApproval.refresh())
+        }
+        return display(review.elsewhere?'Only other apps or servers have pending changes.':'Nothing needs approval. Check your starter on its current server.','Next · Check starter',()=>resume('verify'))
       }
       if(at==='verify'){
         const selected=window.getFleetScope?.()
         const focused=selected?.kind==='launcher'?selected.id:selected?.kind==='agent'?selected.hostId||selected.launcher_host_id:''
-        if(serverId&&focused&&focused!==serverId){
+        const choice=window.ivEvaluation?.context?.()
+        if((serverId&&focused&&focused!==serverId)||(guidedApp&&choice?.appId&&choice.appId!==guidedApp)||
+          (serverId&&choice?.hostId&&choice.hostId!==serverId)){
           verified=''
-          return display('Your focus moved to another server. Return to the server selected for this guide.','Return to server',()=>nsReturn())
+          return display('The selection changed. Return to recheck recent requests for the original starter.','Return to starter',nsReturn)
         }
         if(evidence?.host?.assigned_count===0){
           verified=''
           return display('This server has no assigned apps. In Placement, choose this server for each starter app, then save server settings and assignments.','Open Placement',()=>window.ivNorthStar.guideNavigate('rollout'))
         }
-        if(checking)return display('Checking the same server, release and request.','Checking…',null)
+        if(!visible(by('evaluation-title')))return display('Return to the starter check to continue.','Show starter',jump)
+        if(checking)return display('Reading recent GET /api/status requests. No traffic is sent.','Checking history…',null)
+        if(by('evaluation-refresh')?.getAttribute('aria-busy')==='true')
+          return display('Reading your app and server reports.','Refreshing…',null)
         if(verified&&verified===evidence?.app?.subject){
-          request.hidden=!evidence.requestId||!ws.canView('network')
-          return display([evidence.app.name,verifiedText].filter(Boolean).join(' · '),'Next',()=>resume('focus'))
+          return display(evidence.app.name+' on '+evidence.host.name+' · HTTP 200 verified','Next',()=>checkGateway(true))
         }
-        if(!evidence?.host && error)return display(error,'Check now',()=>window.ivEvaluation?.render())
-        if(!evidence?.host)return display(error||'Choose a registered server and wait for its launcher report.','Show server',nsReturn)
-        if(!evidence.app?.subject)return display(error||'Waiting for a healthy starter on this server.','Check now',()=>window.ivEvaluation?.render())
-        if(evidence.lastKnown)return display(evidence.app.name+' · '+error.trim(),'Verify response',checkGateway)
-        if(!evidence.app.gatewayPort)return display('Waiting for the gateway port for '+evidence.app.name+'.','Check now',()=>window.ivEvaluation?.render())
-        test.hidden=false
-        return display([error,evidence.app.name+' · Run GET /api/status on '+evidence.host.name+' in a second terminal. Check for HTTP 200 within 15 minutes.'].filter(Boolean).join(' '),'Verify response',checkGateway)
+        const state=window.ivEvaluation?.context?.()
+        if((state?.needsChoice||state?.missing)&&visible(by('evaluation-target')))
+          return display('Select the starter to continue.','Choose starter',()=>showControl(by('evaluation-target')))
+        if(!evidence?.host||!evidence.app?.subject){
+          if(!state&&!error)return display('Reading the selected server and starter…','Checking…',null)
+          return display(state?.registered&&!state.unavailable?'Waiting for a current health report.':error||by('evaluation-evidence')?.textContent||'Waiting for a fresh server report.',
+            'Refresh status',()=>window.ivEvaluation?.refreshNow())
+        }
+        if(!evidence.app.gatewayPort)return display(evidence.reason||'Waiting for the gateway port.','Refresh status',()=>window.ivEvaluation?.refreshNow())
+        const subject=evidence.app.name+' on '+evidence.host.name
+        return display(error?subject+' · '+error:
+          subject+' · Look for a recent GET /api/status 200.',
+          error?'Check again':'Check recent requests',checkGateway)
       }
       if(at==='focus'){
         if(window.getFleetScope?.()?.kind==='agent')return display('Workload focused. Choose Tour the tools to explore Browse, logs, traffic and policies.','Finish tour',()=>{at=null;stop(true,true)})
@@ -496,7 +522,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     }
     function registered(id){
       if(!live()||at!=='server'||!ws.allowed('fleet.manage')||!id||indexOf('setup')<0)return
-      serverId=id;at='setup';save(true);subscribe();render();centerForm('#ns-server-created')
+      serverId=id;guidedApp='';at='setup';save(true);subscribe();render();centerForm('#ns-server-created')
     }
     // Let opening any permitted destination in Browse select its guide stop.
     document.addEventListener('click',event=>{
@@ -508,6 +534,15 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       if(index<1)return
       walk=index;save(true);scheduleUpdate()
     },{capture:true,signal})
+    window.addEventListener('infraveil:starter-selected',event=>{
+      if(at!=='verify'||!live())return
+      serverId=event.detail.hostId
+      guidedApp=event.detail.id
+      save(true)
+      evidence=null;verified=error='';checking=false;++checkId
+      scheduleUpdate()
+    },{signal})
+    window.addEventListener('infraveil:release-review',scheduleUpdate,{signal})
     companion={registered,stop}
     const end=event=>stop(event.type!=='pagehide')
     for(const event of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired','infraveil:demo-deadline','pagehide'])
@@ -516,14 +551,15 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     for(const event of ['click','input','toggle'])document.addEventListener(event,scheduleUpdate,{capture:true,signal})
     document.addEventListener('change',event=>{
       if(at==='setup'&&event.target.id==='setup-target-server'){
-        serverId=event.target.value;save(true);subscribe()
+        serverId=event.target.value;guidedApp='';save(true);subscribe()
       }
       scheduleUpdate()
     },{signal})
-    for(const el of document.querySelectorAll('.view-section,#ns-register,#ns-register button,#ns-server-setup,#trust-console-download,#trust-console-copy,#setup-target-server,[data-server-operation-panel]'))
+    for(const el of document.querySelectorAll('.view-section,#ns-register,#ns-register button,#ns-server-setup,#trust-console-download,#trust-console-copy,#setup-target-server,#evaluation-refresh,[data-server-operation-panel]'))
       watch.observe(el,{attributes:true,attributeFilter:['class','hidden','open','disabled','aria-busy','data-setup-action']})
-    save(true);subscribe()
+    save(true)
     if(!restore)jump()
+    subscribe()
     render();scheduleUpdate()
   }
   function abandon(){exit({reset:true,restore:false})}
@@ -534,7 +570,11 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     bound=window.ivWorkspace
     if(!allowed()||!window.ivNorthStar)return
     const state=readState()
-    guidedServer=sample()?'':serverId||(state?.revision===bound.revision&&typeof state.serverId==='string'?state.serverId:'')
+    const target=!sample()&&window.ivEvaluation?.starter?.()
+    guidedServer=sample()?'':serverId||target?.hostId||(state?.revision===bound.revision&&typeof state.serverId==='string'?state.serverId:'')
+    const returning=(serverId||auto&&state?.following)&&state?.revision===bound.revision&&
+      state.serverId===guidedServer&&typeof state.agentId==='string'
+    guidedApp=sample()?'':returning?state.agentId:target?.hostId===guidedServer?target.id:''
     if(auto&&state?.seen){
       if((!sample()||state.at==='focus')&&state.following&&state.revision===bound.revision){
         steps=itinerary()
@@ -609,17 +649,27 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     scene.setAttribute('aria-hidden','true')
     scene.append(create('i','journey-orbit'),create('i','journey-orbit second'),mark())
     card.append(signature,scene)
+    const started=()=>!preview&&(window.ivEvaluation?.context?.()?.registered||window.ivEvaluation?.recheckingHost?.()||window.ivEvaluation?.milestone?.()>=1)
     const h=title('Welcome to North Star',canManage()
-      ?preview?'Connect a sample server, review a release and check the running app.':'Connect your Linux server, review what will run and verify the starter API.'
+      ?preview?'Connect a sample server, review a release and check the running app.':'Check your starter app, see a gateway response and find your way around.'
       :'Follow a workload from its server to its latest activity. You’ll see the tools available to your role.')
     const controls=create('div','journey-welcome-actions')
     const resume=steps.findIndex(s=>s.id===state?.at&&state.revision===bound.revision)
     // A restored tour always re-reads its context and never reuses a decision.
-    const enter=action(resume>=0?'Resume tour':'Take the tour',()=>{
+    const enter=action(resume>=0?'Resume tour':'Take the tour',async()=>{
       if(preview&&resume>=0){
         if(state.revision!==bound.revision||!state.serverId||!state.agentId)return show(0)
         host={host_id:state.serverId}
         service={agent_id:state.agentId}
+      }
+      if(!preview&&canManage()){
+        const version=revision
+        enter.disabled=true
+        try{await window.ivEvaluation?.render?.()}finally{enter.disabled=false}
+        if(!current(version)||step!==-1)return
+        const index=steps.findIndex(item=>item.id==='verify')
+        if(index>=0&&(started()||!window.ivEvaluation?.context?.()||enrolled())&&
+          (resume<0||['setup','server','verify'].includes(steps[resume]?.id)))return show(index)
       }
       show(resume>=0?resume:0)
     },'primary')
@@ -634,7 +684,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
   }
   const enrolled=()=>!!(window.APP_STATE?.release_approval_enrolled??window.APP_CONFIG?.release_approval_enrolled)
   const firstKey='Run setup on your Linux server to register the release key. A dashboard passkey confirms your request. Trust Console signs releases locally. Wait for the server report.'
-  const reviewKey='Open Trust Console on the computer holding your release key. Under manual policy, choose 3. Confirm the named apps and servers before signing. Then check the running versions.'
+  const reviewKey='Check the named changes. Use Trust Console on the computer that holds your release key.'
   function itinerary(){
     const sc=[]
     if(can('launcher')&&canManage())sc.push({id:'server',label:'Server',page:'launcher',selector:'#launcher-host-grid',title:sample()?'Choose a sample server':'Connect your server',next:sample()?'Connect sample server':'See server setup',
@@ -727,6 +777,21 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     if(index<0){intro(null);return}
     if(index>=steps.length||!allowed()){exit({finished:true});return}
     const state=steps[index]
+    if(!sample()&&canManage()){
+      const context=window.ivEvaluation?.context?.()
+      if(context?.registered&&enrolled()&&['server','setup','release'].includes(state.id)){
+        if(state.id==='release')return intro(null)
+        return show(steps.findIndex(entry=>entry.id==='verify'))
+      }
+      if(['verify','review'].includes(state.id)){
+        const target=window.ivEvaluation?.starter?.()
+        const id=guidedServer||target?.hostId
+        if(!guidedApp&&target?.hostId===id)guidedApp=target?.id||''
+        exit({restore:false})
+        follow(state.id,id)
+        return
+      }
+    }
     const version=++revision;pending?.abort();clearPosition()
     pending=new AbortController();const signal=pending.signal
     step=index;writeState({seen:true,at:state.id,serverId:guidedServer,revision:bound.revision})
@@ -862,14 +927,6 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         if(state.id!=='server'||bound.allowed('fleet.manage'))content.append(use)
         note.textContent='The guide stays with you while you use the controls.'
       }
-      if(state.id==='verify' && !sample() && canManage()){
-        const check=action('Verify the starter connection',()=>{
-          const scope=window.getFleetScope?.()
-          exit({restore:false})
-          follow('verify',guidedServer||(scope?.kind==='launcher'?scope.id:''))
-        },'secondary')
-        content.append(check)
-      }
       if(state.id==='focus'){
         const choose=action('Choose a workload',()=>{
           const interactive=!sample()
@@ -885,11 +942,8 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         },'secondary'))
       }
       if(!current(version))return
-      // Connected verification advances only through follow() after its scoped
-      // fresh gateway check. Merely viewing an empty or stale inventory is not
-      // a successful verification and cannot unlock the final tour step.
-      next.disabled=state.id==='verify'&&!sample()&&canManage()
-      if(next.disabled)next.textContent='Verify starter first'
+      // The connected verification step owns its live controls in follow().
+      next.disabled=false
       currentTarget=()=>{
         if(state.id==='review'&&sample())return releaseTarget()?.querySelector('summary')||releaseTarget()
         if(state.id==='server'&&host){
@@ -931,6 +985,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     }}
   }
   window.ivNorthStarGuide=Object.freeze({
+    starter:()=>{if(window.ivEvaluation&&window.ivWorkspace?.allowed("release.manage"))open(false,"verify")},
     practiceRelease:()=>{if(window.ivWorkspace?.context?.synthetic&&window.ivWorkspace.allowed('release.manage'))open(false,'release','',true)},
     open:()=>open(false),welcome:()=>open(true),registered:id=>companion?.registered(id),paused
   })
@@ -1242,6 +1297,11 @@ window.ivWorkspaceTour = (() => {
     }
     menuRefresh=()=>{
       reason.textContent=first.goal;
+      if(first.id==="connect"&&window.ivNorthStarGuide?.starter&&window.ivEvaluation?.context?.()?.registered){
+        heading.textContent="Check your starter";
+        reason.textContent="Check the selected server, the running release and the latest GET /api/status.";
+        startFirst.textContent="Open starter check";
+      }
       if(first.id!=="fleet" || saved)return;
       const empty=inventory && (!inventory.hosts || !inventory.agents);
       const hadFocus=document.activeElement===startFirst;
@@ -1494,6 +1554,10 @@ window.ivWorkspaceTour = (() => {
   function start(id,resume){
     if(!accessible())return close(false);
     ensure();const task=tracks.find(t=>t.id===id);if(!task||!permitted(task))return choose();
+    if(id==="connect"&&window.ivNorthStarGuide?.starter&&window.ivEvaluation?.context?.()?.registered){
+      close(false);
+      return window.ivNorthStarGuide.starter();
+    }
     endConnection();
     if(!invoker || panel.hidden)invoker=document.activeElement;
     track=task;position=resume?.position||0;answers=resume?.answers?.slice(0,position)||[];

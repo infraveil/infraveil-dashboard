@@ -3,6 +3,7 @@
   <header class="iv-rel-header">
     <h2 class="iv-rel-sr" id="reliability-title">HTTPS checks</h2>
     <div class="iv-rel-actions">
+      {% if not app_config.demo_mode %}<button type="button" class="btn-secondary iv-rel-action" id="app-response-tests" data-star="test-endpoints" data-capability="logs.read" aria-haspopup="dialog" hidden>Test endpoints</button>{% endif %}
       <button type="button" class="btn-secondary iv-rel-action" id="reliability-refresh">Refresh</button>
       <button type="button" class="btn-primary iv-rel-action" id="reliability-add" aria-controls="reliability-editor" aria-describedby="reliability-add-reason" aria-expanded="false" disabled><span aria-hidden="true">+</span> Add monitor</button>
     </div>

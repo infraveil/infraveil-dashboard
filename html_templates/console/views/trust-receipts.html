@@ -2,7 +2,7 @@
 <div class="ns-operation-nav" role="group" aria-label="Recent operations sections">
   <button type="button" data-star="operations-tab:activity" aria-pressed="true" aria-controls="ns-review-history">Recent activity</button>
   <button type="button" data-star="operations-tab:review" aria-pressed="false" aria-controls="release-approval-panel" data-capability="release.manage">Release review</button>
-  <button type="button" data-star="operations-tab:setup" aria-pressed="false" aria-controls="ns-server-setup" data-capability="release.manage">Connect a server</button>
+  <button type="button" data-star="operations-tab:setup" aria-pressed="false" aria-controls="ns-server-setup" data-capability="release.manage">Server setup</button>
 </div>
 <p class="ns-operation-access" id="ns-operation-access" hidden>Your role can inspect activity. Ask a workspace owner to connect servers or review releases.</p>
 <section data-server-operation-panel="activity" class="ns-panel ns-operations-activity" aria-labelledby="ns-activity-title">
@@ -47,6 +47,7 @@
         <div class="ns-pad ns-setup-body"><p id="ns-connection-target" class="ns-connection-target" role="status">Choose the registered server below.</p>
           <p>{% if app_config.workspace_context.synthetic %}This sample shows how you would connect a server. No installer is available here.{% else %}Run setup as your regular Linux user. Trust Console is saved at <code class="ns-setup-path">./infraveil-control/infraveil.py</code>.{% if app_config.workspace_context.demo %} Keep setup open. For later approvals, open a second terminal on this server.{% endif %}{% endif %}</p>
           {% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('trust-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
+<button type="button" id="setup-maintenance" class="ns-small" aria-controls="trust-console-download" aria-expanded="false" hidden>Show installation options</button>
 <button id="trust-console-download" type="button" onclick="ivTrustConsole.command()" class="btn-primary w-full px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Get setup command</button>
 <button id="trust-console-copy" type="button" onclick="ivTrustConsole.copy()" disabled class="btn-secondary w-full px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy command</button>
 <details id="trust-console-command-details"><summary class="text-xs cursor-pointer" style="color: var(--text-muted)">View command</summary><pre class="iv-trust-command mt-2" style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow: auto"><code id="trust-console-command" tabindex="0"></code></pre></details>
@@ -61,65 +62,55 @@
     <div class="ns-stack ns-review-main">
       <section class="ns-panel ns-review-list">
         <header class="ns-head">
-          <h2 class="ns-title" id="ra-approve-all-title">Release review <span id="ra-approve-all-count" class="ns-count" aria-live="polite">Checking</span></h2>
+          <h2 class="ns-title" id="ra-approve-all-title"><span id="ra-change-heading">Approval status</span> <span id="ra-approve-all-count" class="ns-count" aria-live="polite">Checking</span></h2>
+          <button type="button" id="ra-refresh" class="ns-small" onclick="ivApproval.refreshFromGuide()"><i data-lucide="refresh-cw"></i>Refresh</button>
 
         </header>
         <div id="ns-review-pending">
+          <div id="ra-list-message" role="status" class="ns-review-notice" hidden></div>
+          <div id="ra-review-intro" class="ns-pad" hidden></div>
+          <div class="ns-tools" id="ra-filter-tools" hidden>
+            <label class="ns-search"><i data-lucide="search"></i><input type="search" id="ra-find" placeholder="Search changes" aria-label="Search pending changes" autocomplete="off"></label>
+            <button type="button" class="ns-link" id="ra-match-server" hidden>Selected server only</button>
+          </div>
+          <div id="ra-pending" tabindex="-1" role="region" aria-labelledby="ra-approve-all-title"><p class="ns-empty">Loading pending changes…</p></div>
+          <div class="ns-foot">
+            <span id="ra-scope" hidden></span><span id="ra-review-total" hidden></span>
+            <span id="ra-last-confirmed"></span>
+            <button type="button" id="ra-continue" class="iv-button primary" hidden>Continue to Apps</button>
+          </div>
           {% if not app_config.workspace_context.synthetic and 'release.manage' in app_config.workspace_context.capabilities %}
-          <section id="ra-signing-path" class="ns-signing-path" aria-labelledby="ra-how-title" hidden>
-            <div class="ns-signing-head">
-              <h4 id="ra-how-title">Trust Console instructions</h4>
-              <div class="ns-signing-options" role="group" aria-label="Signing instructions">
-                <button type="button" data-ra-path="once" aria-pressed="true" aria-controls="ra-how-once">Batch review</button>
-                <button type="button" data-ra-path="watch" aria-pressed="false" aria-controls="ra-how-watch">Watch</button>
-                <button type="button" data-ra-path="auto" aria-pressed="false" aria-controls="ra-how-auto">Auto-sign</button>
-              </div>
-            </div>
-            <p>On the computer with your release key, run this from the folder where you ran setup.</p>
+          <details id="ra-signing-path" class="ns-signing-path" hidden>
+            <summary id="ra-how-title">How to review in Trust Console</summary>
+            <p>On the computer with your release key, open a terminal in the original setup folder.</p>
             <div class="ns-signing-command">
               <code id="ra-local-command" tabindex="0" aria-label="Open Trust Console">python3 -I ./infraveil-control/infraveil.py --menu</code>
-              <button id="ra-copy-console" type="button" class="ns-small">Copy menu command</button>
-            </div>
-            <div id="ra-signing-instructions" aria-live="polite">
-              <div id="ra-how-once">
-                <p>With <strong>Policy</strong> set to <strong>manual</strong>, choose <kbd>3</kbd>. Check the server and apps, then confirm the list once. No IDs to paste.</p>
-                <p class="ns-sign-secondary">Dashboard filters don’t limit what the console signs.</p>
-              </div>
-              <div id="ra-how-watch" hidden>
-                <p>With <strong>Policy</strong> set to <strong>manual</strong>, choose <kbd>4</kbd>. Keep the terminal open to review each new batch as it arrives.</p>
-                <p class="ns-sign-secondary">Press Ctrl+C to stop watching.</p>
-              </div>
-              <div id="ra-how-auto" hidden>
-                <p class="ns-sign-warning"><strong>Workspace-wide.</strong> Once enabled, the watcher signs pending and future releases across all servers without review.</p>
-                <p>In Trust Console choose <kbd>5</kbd>, enter <kbd>auto</kbd>, then type <kbd>AUTO</kbd> to start. To stop, choose <kbd>5</kbd> and enter <kbd>manual</kbd>.</p>
-              </div>
+              <button id="ra-copy-console" type="button" class="ns-small">Copy command</button>
             </div>
             <p id="ra-copy-result" role="status" hidden></p>
-          </section>
+            <p id="ra-how-once">Select <strong>Review waiting changes</strong>. Check the server and apps before confirming the list. Return here and refresh to see what cleared.</p>
+            <button type="button" id="ra-after-signing" class="iv-button" hidden>Refresh after approval</button>
+            <details id="ra-how-watch"><summary>Stay open for new requests</summary>
+              <p>Select <strong>Watch for new changes</strong>. Leave the terminal open and decide on each release. Back ends this watch.</p>
+            </details>
+            <details id="ra-how-auto"><summary>Automatically approve future releases</summary>
+              <p class="ns-sign-warning">This signs waiting and future changes for <strong>every server</strong> without asking you first. Closing the menu leaves Auto running.</p>
+              <p>In Trust Console select <strong>Automatic approval</strong> and confirm only if you want that scope. Choose <strong>Stop Auto</strong> to return to manual review.</p>
+            </details>
+            <p>These are instructions. Only Trust Console can show or change its local policy. Dashboard filters do not change what it signs.</p>
+          </details>
           <div id="ra-signing-setup" class="ns-signing-setup" hidden>
             <span>Register your release key before signing.</span>
             <button type="button" class="ns-small" data-star="connect-server">Set up Trust Console</button>
           </div>
           {% endif %}
-          <div class="ns-foot"><span id="ra-scope">All servers · Workspace-wide review</span>
-            <button type="button" class="ns-link" id="ra-match-server" hidden>Selected server only</button>
-            <span id="ra-last-confirmed"></span></div>
-          <div class="ns-tools">
-            <label class="ns-search"><i data-lucide="search"></i><input type="search" id="ra-find" placeholder="Search changes" aria-label="Search pending changes" autocomplete="off"></label>
-            <button type="button" class="ns-small" onclick="ivApproval.refresh()"><i data-lucide="refresh-cw"></i>Refresh</button>
-          </div>
-          <div id="ra-list-message" role="status" class="ns-review-notice" hidden></div>
-          <div id="ra-pending" class="ns-scroll" tabindex="0" role="region" aria-labelledby="ra-approve-all-title"><p class="ns-empty">Loading pending changes…</p></div>
-          <div class="ns-foot"><span id="ra-review-total">Review each change in Trust Console on the computer with your release key.</span>
-            <button type="button" class="ns-link" id="ns-review-guide">Next steps <i data-lucide="arrow-down"></i></button>
-          </div>
         </div>
       </section>
-      <section class="ns-panel ns-walk" id="ns-approval-guide" aria-labelledby="ns-approve-here" data-capability="release.manage">
-        <header class="ns-head"><h3 id="ns-approve-here" tabindex="-1">After review</h3></header>
+      <details class="ns-panel ns-walk" id="ns-approval-guide" data-capability="release.manage">
+        <summary class="ns-pad" id="ns-approve-here">After approval and advanced options</summary>
         <div class="ns-pad ns-steps">
-          <div><i data-lucide="refresh-cw"></i><div><h4>{{ "Sample changes" if app_config.workspace_context.synthetic else "Refresh this list" }}</h4><p id="ra-machine-guidance">Check that the changes you approved have cleared. A newer package needs its own review.</p></div></div>
-          <div><i data-lucide="activity"></i><div><h4>Check the running API</h4><p>Open the app to check its running version. Try a new request and check the result.</p>
+          <div><i data-lucide="refresh-cw"></i><div><h4>{{ "Sample changes" if app_config.workspace_context.synthetic else "Refresh this list" }}</h4><p id="ra-machine-guidance">Check that the approved changes cleared. A newer release needs its own review.</p></div></div>
+          <div><i data-lucide="activity"></i><div><h4>Check the running app</h4><p>Check its version and the result of a new request.</p>
             <button type="button" class="ns-small ns-release-link" data-star="go:deployments" data-capability="workspace.read">Manage apps</button></div></div>
         </div>
         <details id="ra-advanced-details" class="iv-technical-details">
@@ -127,13 +118,13 @@
 <div class="iv-detail-grid">
 <p class="iv-section-copy">Setup generates the private Ed25519 approval key locally and proves possession automatically. Only its public key and signatures reach Infraveil. The downloaded bootstrap is bound to the selected server, expires after five minutes, and can be used once. Launcher installation remains locked until this verification succeeds, including in the interactive demo.</p>
 <p class="iv-section-copy">Basic setup keeps the approval console and launcher on the same Linux server. It is convenient but shares that machine's security boundary. For the strongest independent release veto, use the separate admin-workstation arrangement and its existing key instead. A fresh console must not replace a workspace's previously registered key.</p>
-<p class="iv-section-copy">To limit unattended approvals to specific releases, choose <strong>5</strong> in Trust Console and select <code>allowlist</code>. Add only independently verified SHA-256 values to <code>approved-hashes.txt</code>. Run the watcher with option <strong>4</strong> to check for matches.</p>
+<p class="iv-section-copy">For specific preapproved releases, open <strong>Approval choices</strong> in Trust Console and select <strong>Use an approved list</strong>. Add only independently verified SHA-256 values to <code>approved-hashes.txt</code>. Use <code>--watch</code> to check against the list.</p>
 <p class="iv-section-copy">Already in the <code>infraveil-control</code> folder? This shortcut runs your current policy once. In auto mode it immediately signs every pending change in the workspace.</p>
 <button type="button" onclick="runtimeCopy('python3 infraveil.py --once', 'Trust Console command')" class="btn-secondary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy current-policy command</button>
 <a href="https://infraveil.com/tools/infraveil.py" target="_blank" rel="noopener" class="btn-secondary block text-center px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Inspect public setup source</a>
 </div>
 </details>
-      </section>
+      </details>
     </div>
     <details class="ns-review-side"><summary>Release key and approval policy</summary>
       <section class="ns-panel">
