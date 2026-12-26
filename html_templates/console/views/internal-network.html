@@ -2,12 +2,27 @@
             id="view-internal-network"
             class="view-section hidden operator-log-page flex flex-col w-full px-6 xl:px-8"
           >
+            <section id="outbound-intro">
+              <div class="ns-spread">
+                <p>{% if app_config.workspace_context.synthetic %}<strong>Simulated examples.</strong> No server sent these requests.{% else %}Inspect what the selected apps and servers sent to Infraveil.{% endif %}</p>
+                <div class="ns-actions">
+                  <button type="button" id="outbound-download" data-capability="exports.read" class="btn-primary" onclick="downloadOutbound(this)">Download redacted JSON</button></div>
+              </div>
+              <p data-report-status role="status"></p>
+              <details><summary>Coverage and files on your server</summary>
+                <p>Each download covers the selected scope and source page. It includes up to 100 recent requests and 200 runtime events. An app selection excludes the server’s own calls. Select the server or the first page of all apps to include both senders.</p>
+                <p>Routine reports are sampled. Fast control polls and failed connections may only appear on the server. Request headers reflect what arrived here, including any proxy changes. Durations measure processing at Infraveil.</p>
+                <p>Credentials, cookies, query values, private names and free text are withheld. Logs contain event types, levels and safe measurements. Some plans omit request fields. Numbers in brackets stand for hidden field names. App output is separate.</p>
+                <p>On an updated Linux server, open <code>inspection/</code> in the private <code>.infraveil</code> folder beside the launcher. The server owner can read <code>launcher-*.jsonl</code> and one <code>agent-*.jsonl</code> per app with a text editor. Each contains outbound attempts and runtime log events. Each sender keeps up to two 2 MiB files. The older one ends in <code>.1</code>.</p>
+                <p>Local times cover a request through its final response, before signature checks. A prepared request may never arrive. A file can be missing or incomplete after a crash, a write failure or rotation. These files exclude app traffic, third-party calls and setup downloads. Clearing dashboard history leaves the server files in place. The server owner can remove them locally.</p>
+              </details>
+            </section>
             <div id="control-read-state" role="status" class="p-4" hidden><span></span> <button class="btn-secondary px-3 py-2" onclick="fetchInternalNetworkLogs()">Retry</button></div>
             <div class="ns-log-tools">
               <div class="ns-log-filters">
                 <div class="ns-find-request">
                   <label class="ns-search"><i data-lucide="search" aria-hidden="true"></i><input id="internal-network-search" aria-label="Search control traffic" type="search"
-                    placeholder="Search internal route, payload, call..."
+                    placeholder="Search requests, headers or fields"
                     class="ink-input text-xs font-mono-cli rounded px-3 py-2 w-64"
                     oninput="renderInternalNetwork()"
                   /></label>
@@ -46,7 +61,7 @@
                     ></div>
                     <span
                       class="text-[10px] uppercase tracking-widest text-blue-400 font-bold"
-                      >Live</span
+                      >Retained</span
                     >
                   </div>
                 </div>
@@ -66,7 +81,7 @@
               >
                 <div class="w-40">Timestamp</div>
                 <div class="w-24">Source</div>
-                <div class="flex-1">Service Call</div>
+                <div class="flex-1">Request</div>
                 <div class="w-8"></div>
               </div>
               <div

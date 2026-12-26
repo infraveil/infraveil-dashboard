@@ -2,21 +2,19 @@
             id="view-remediation"
             class="view-section hidden w-full px-6 xl:px-8 space-y-8"
           >
-            <div class="operator-page-header">
-              <div><h2 class="text-xl font-light">MCP Control</h2><p class="text-sm mt-2" style="color:var(--text-muted)">Connect an AI client to inspect your fleet and request supported operations. Each connection has defined permissions, scope, and an expiration.</p></div>
-              <button type="button" class="btn-secondary px-4 py-2 rounded-lg" onclick="ivOpenFeatureGuide('remediation')">How it works</button>
-            </div>
             <div class="iv-mcp-layout grid xl:grid-cols-2 gap-6">
               <section class="acrylic-panel p-6 rounded-2xl space-y-4">
-                <h3 class="text-lg">Connect your AI agent</h3>
-                <p class="text-sm" style="color:var(--text-muted)">Give your agent a scoped connection to this workspace. Choose its client and permissions, approve access, then let the agent complete setup.</p>
+                <div class="ns-spread">
+                  <h3 class="text-lg">Add a connection</h3>
+                  <button type="button" class="ns-link" onclick="ivOpenFeatureGuide('remediation')">How it works</button>
+                </div>
                 <p id="mcp-preview-note" hidden class="iv-mcp-preview-note text-sm" role="note">No workspace is connected to this local dashboard. <a href="https://portal.infraveil.com/dashboard" target="_blank" rel="noopener" class="underline">Open your signed-in dashboard</a> to manage real connections. Setup is available only with active workspace access.</p>
                 <ol class="iv-mcp-progress" aria-label="Agent onboarding progress">
                   <li id="mcp-progress-client"><span>1</span>Client</li><li id="mcp-progress-permissions"><span>2</span>Permissions</li><li id="mcp-progress-connect"><span>3</span>Setup</li><li id="mcp-progress-verify"><span>4</span>Verify</li>
                 </ol>
                 <div id="mcp-intro" class="iv-mcp-stage space-y-4">
-                  <p class="text-sm" style="color:var(--text-muted)">Works with Codex, Claude Desktop, Cursor and other MCP clients. Read-only access is the starting point; you decide whether to allow supported control operations.</p>
-                  <button id="mcp-start" type="button" onclick="ivMcpStartOnboarding()" class="btn-primary px-4 py-3 rounded-lg">Connect agent</button>
+                  <p class="text-sm" style="color:var(--text-muted)">Works with Codex, Claude Desktop, Cursor and other MCP clients. Start with read-only access. You choose which actions to allow.</p>
+                  <button id="mcp-start" type="button" onclick="ivMcpStartOnboarding()" class="btn-primary px-4 py-3 rounded-lg">{{ "Preview permissions" if app_config.demo_mode else "Connect client" }}</button>
                 </div>
                 <div id="mcp-client-stage" hidden class="iv-mcp-stage space-y-4">
                 <h4 id="mcp-client-heading" tabindex="-1" class="text-base">Choose your agent's client</h4>

@@ -6,12 +6,12 @@
 </div>
 <p class="ns-operation-access" id="ns-operation-access" hidden>Your role can inspect activity. Ask a workspace owner to connect servers or review releases.</p>
 <section data-server-operation-panel="activity" class="ns-panel ns-operations-activity" aria-labelledby="ns-activity-title">
-<header class="ns-head"><div><h2 id="ns-activity-title">Recent activity</h2><p>Command requests, runtime results and identity reports. A request is separate from execution.</p></div></header>
+<h2 id="ns-activity-title" class="sr-only">Recent activity</h2>
         <div id="ns-review-history">
           <div id="trust-receipts-grid">
-            <div class="ns-head"><h3>Recent actions</h3></div>
-            <div id="trust-receipt-list" class="ns-scroll ns-history" role="region" aria-label="Action receipts" tabindex="0"><div class="ns-empty">Waiting for action receipts.</div></div>
-            <details class="ns-identity-archive"><summary id="ns-identity-heading">Identity reports and audit exports</summary>
+
+            <div id="trust-receipt-list" class="ns-scroll ns-history" role="region" aria-label="App and server actions" tabindex="0"><div class="ns-empty">Loading recent actions.</div></div>
+            <details class="ns-identity-archive"><summary id="ns-identity-heading">Export activity and check server identity</summary>
           <p class="iv-caption">These downloads include all workloads and servers, even with one workload in focus. The audit covers the current snapshot and up to 40 recent actions. The proof packet adds operations and release details. Use Export this receipt on a row for a single action.</p>
           <div id="trust-export-actions" class="ns-tools">
             <button type="button" onclick="exportAuditEvidence(this)" class="ns-small"><i data-lucide="download"></i>Export workspace audit</button>
@@ -51,7 +51,8 @@
 <button id="trust-console-copy" type="button" onclick="ivTrustConsole.copy()" disabled class="btn-secondary w-full px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Copy command</button>
 <details id="trust-console-command-details"><summary class="text-xs cursor-pointer" style="color: var(--text-muted)">View command</summary><pre class="iv-trust-command mt-2" style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow: auto"><code id="trust-console-command" tabindex="0"></code></pre></details>
 <div id="trust-console-download-status" role="status" aria-live="polite" class="text-[11px]" style="color: var(--text-muted)">Select your server, then get its command. It expires after five minutes. Keep it private.</div>
-          <div id="ra-enrollment-status" class="ns-hint" role="status">Waiting for setup.</div>
+          <div id="ra-enrollment-status" class="ns-hint" role="status">Checking release key…</div>
+          <p id="ra-server-report" class="ns-hint" hidden>Key registration doesn’t confirm a connection. Check Servers for the latest launcher report.</p>
         </div>
       </details>
 
@@ -118,8 +119,8 @@
         <header class="ns-head"><h3 id="ns-approve-here" tabindex="-1">After review</h3></header>
         <div class="ns-pad ns-steps">
           <div><i data-lucide="refresh-cw"></i><div><h4>{{ "Sample changes" if app_config.workspace_context.synthetic else "Refresh this list" }}</h4><p id="ra-machine-guidance">Check that the changes you approved have cleared. A newer package needs its own review.</p></div></div>
-          <div><i data-lucide="activity"></i><div><h4>Check the running API</h4><p>In Workloads, compare the assigned and reported package. Check the app’s health and try its endpoint.</p>
-            <button type="button" class="ns-small ns-release-link" data-star="go:deployments" data-capability="workspace.read">Open Workloads</button></div></div>
+          <div><i data-lucide="activity"></i><div><h4>Check the running API</h4><p>Open the app to check its running version. Try a new request and check the result.</p>
+            <button type="button" class="ns-small ns-release-link" data-star="go:deployments" data-capability="workspace.read">Manage apps</button></div></div>
         </div>
         <details id="ra-advanced-details" class="iv-technical-details">
 <summary>Advanced setup and signing policy</summary>
@@ -134,7 +135,7 @@
 </details>
       </section>
     </div>
-    <aside class="ns-stack ns-review-side">
+    <details class="ns-review-side"><summary>Release key and approval policy</summary>
       <section class="ns-panel">
         <header class="ns-head"><h3>Release key</h3><span id="ra-enforcement" role="status" class="ns-state">Checking</span></header>
         <div class="ns-pad">
@@ -149,6 +150,6 @@
         </div>
       </section>
       <div class="ns-note" id="ra-key-reminder"><i data-lucide="key-round"></i><div><strong>Can’t find infraveil.py?</strong><p>Use your original setup account. If you’re already in the <code>infraveil-control</code> folder, run <code>python3 -I infraveil.py --menu</code>.</p></div></div>
-    </aside>
+    </details>
   </div>
 </section>

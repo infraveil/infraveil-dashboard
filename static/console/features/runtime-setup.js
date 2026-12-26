@@ -6,7 +6,7 @@
 
   function createController({
     document, readEditorFiles, readCurrentTab, isDemo, readTarget = () => "Selected workload",
-    readTargetId = readTarget,
+    readTargetId = readTarget, readPortReport = () => null,
     readEditorValue = () => readEditorFiles()["infraveil.json"] || "", closeMenus = () => {},
     syncCurrentEditorFile, switchEditorTab, showRawRuntimeJson, ensureManifestFile,
     applyDraftText, showToast, escapeCodeHtml, refreshIcons, requestSave,
@@ -764,14 +764,28 @@ if (document.body?.classList?.contains("iv-signed")) {
       const automatic = config.port_allocation?.mode === "automatic";
       const listener = el("div","","iv-wiring-listener"), disabled = gateway.enabled === false;
       listener.dataset.disabled = String(disabled);
-      listener.append(el("small","Gateway listener"),el("strong",disabled ? "Disabled in contract" : port ? "Port " + port : "Port unspecified"));
+      const assignment = readPortReport(readTargetId());
+      const {agent,report} = assignment || {};
+      const ports = agent?.runtime_status?.port_allocation?.ports;
+      const reported = agent?.runtime_status;
+      const assigned = report?.listener;
+      const assignedLabel = report?.stale ? "Last assignment" : "Assigned";
+      listener.append(el("small","Gateway listener"),el("strong",disabled ? "Disabled in contract" :
+        port ? (automatic ? "Preferred port " : "Configured port ") + port : "Port unspecified"));
+      const observation = report?.stale ? "Current listener unconfirmed" : !assigned ? "Listener unconfirmed" :
+        report?.listening ? "Listening" : reported?.gateway_alive===true ? "Gateway reported running · Listener unconfirmed" : reported?.gateway_alive===false ? "Not listening" : "Listener unconfirmed";
+      listener.append(el("span", (assigned ? assignedLabel+" port "+assigned : "No assignment reported")+" · "+observation));
+      if (agent?.runtime_status_at) listener.append(el("span","Server report · "+new Date(agent.runtime_status_at*1000).toLocaleString()));
       if (!disabled && (gateway.bind_host || automatic)) listener.append(el("span",[gateway.bind_host,automatic ? "Automatic port allocation" : ""].filter(Boolean).join(" · ")));
       map.append(listener);
       const outputs = el("ul","","iv-wiring-branches");
       outputs.setAttribute("aria-label","Routes and local services");
       function application(service, name) {
         const app = el("div","","iv-wiring-app");
-        app.append(el("small","Local application"),el("strong",service ? (name || "Unnamed service") + (service.port ? " · port " + service.port : "") : name ? name + " · service not defined" : "Destination unspecified"));
+        app.append(el("small","Local application"),el("strong",service ? (name || "Unnamed service") + (service.port ? (automatic ? " · preferred port " : " · configured port ") + service.port : "") : name ? name + " · service not defined" : "Destination unspecified"));
+        const assignedApp = service && ports?.["service:"+name]?.assigned;
+        if (Number.isInteger(assignedApp) && assignedApp>0 && assignedApp<=65535)
+          app.append(el("span",assignedLabel+" port "+assignedApp));
         if (service) app.append(el("span",service.health ? "Health check " + service.health : "No health path declared"));
         return app;
       }

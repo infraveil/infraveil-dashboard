@@ -1,5 +1,5 @@
 {% extends 'teams/base.html' %}
-{% block title %}Choose an evaluation{% endblock %}
+{% block title %}Explore the dashboard{% endblock %}
 {% block intro %}{% endblock %}
 {% block content %}
 <section class="ns-intro" aria-label="Explore Infraveil">
@@ -11,19 +11,19 @@
     <p role="status">Your previous demo is unavailable. When a connected evaluation ends, its launcher is asked to stop the starter and agents. Check the test server to confirm they stopped. You can start another demo without signing in or <a href="/client/login">sign in to an existing account</a>.</p>
   {% endif %}
   <div data-choice="start">
-    <h1 tabindex="-1">Have a Linux server for testing?</h1>
-    <p>Run a starter API on your Linux server and check its isolation, or explore a sample workspace.</p>
-    <a class="ns-choice" href="/demo?tour=production"><strong>Yes, I have a test server</strong><span>Use Linux with Python 3, venv and Node.js LTS. Review setup before anything runs. After eight hours, Infraveil asks the launcher to stop the demo apps and agents.</span></a>
-    <button class="ns-choice" type="button" data-next="standard"><strong>Use a sample workspace</strong><span>Explore for one hour. No installation or payment required.</span></button>
+    <h1 tabindex="-1">Explore the dashboard</h1>
+    <p>No account, server or payment needed for the sample.</p>
+    <button class="ns-choice" type="button" id="ns-entry-skip"><strong>Open sample workspace</strong><span>Investigate a failed request and practice recovery. Everything in this one-hour sample is simulated.</span></button>
+    <button class="ns-choice" type="button" data-next="standard"><strong>Take a guided tour</strong><span>Follow a sample release or try the isolation controls step by step.</span></button>
+    <a class="ns-choice" href="/demo?tour=production"><strong>Connect a Linux test server</strong><span>Run real starter apps on a disposable server you control. This test lasts eight hours. VM controls stay simulated.</span></a>
   </div>
   <div data-choice="standard" hidden>
     <button type="button" id="ns-entry-back" hidden>← Back</button>
     <h1 tabindex="-1">Where would you like to start?</h1>
-    <p>Both paths open the same Normal sample. Practice quarantine, freeze and host approval with sample data.</p>
-    <button type="button" class="ns-choice" data-demo-experience="standard"><strong>Normal preview</strong><span>Start with servers, applications and their health.</span></button>
+    <p>Both tours use the same simulated workspace. Nothing runs on your server.</p>
+    <button type="button" class="ns-choice" data-demo-experience="standard"><strong>Normal preview</strong><span>Connect a sample server, review a release and check the app.</span></button>
     <button type="button" class="ns-choice" data-demo-experience="standard" data-demo-protected="true"><strong>Start in Protected Workloads</strong><span>Explore isolation and network access in the Normal preview.</span></button>
   </div>
-  <div class="ns-choice-nav"><button type="button" id="ns-entry-skip">Skip to Normal preview</button></div>
   <noscript>Enable JavaScript to create a sample workspace.</noscript>
 </section>
 {% endblock %}

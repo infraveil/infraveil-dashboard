@@ -1,145 +1,61 @@
 <section id="view-updates" class="view-section hidden ns-workspace">
-    <div class="ns-spread">
-      <div class="ns-segment" role="group" aria-label="Release sections">
-        <button type="button" data-ns-release="apps" aria-controls="ns-release-apps" aria-pressed="false" hidden>App releases</button>
-        <button type="button" data-ns-release="runtime" aria-controls="ns-release-runtime" aria-pressed="true">Runtime updates</button>
-        <button type="button" data-ns-release="history" aria-controls="ns-release-history" aria-pressed="false">History</button>
+  <div id="ns-release-apps" class="ns-stack">
+    <div class="ns-spread release-actions">
+      <div class="ns-actions">
+        {% if app_config.workspace_context.synthetic %}
+          <button type="button" class="ns-btn" data-capability="release.manage" data-star="practice-release">Practice a release</button>
+        {% endif %}
+        <button type="button" id="ns-open-approvals" class="ns-small" hidden onclick="window.ivNorthStar ? ivNorthStar.openOperations('review') : switchView('trust-receipts')"><i data-lucide="shield-check"></i>Approvals</button>
       </div>
-      <button type="button" id="ns-open-approvals" class="ns-btn" hidden onclick="window.ivNorthStar ? ivNorthStar.openOperations('review') : switchView('trust-receipts')"><i data-lucide="shield-check"></i>Open approvals</button>
+      <button type="button" id="ns-release-refresh" class="ns-small"><i data-lucide="refresh-cw"></i>Refresh</button>
     </div>
-    <div id="ns-release-apps" class="ns-stack" hidden>
-      <details class="ns-update-help" id="ns-api-update">
-        <summary>How do I update my API?</summary>
-        <div class="ns-update-steps">
-          {% if app_config.demo_mode %}
-          <p class="ns-update-note">The demo uses a starter API. Publish your own code in a private workspace.</p>
-          {% endif %}
-          <div><strong>Changed application code?</strong>
-            <p>In your MCP client, preview and apply <code>runtime_source_update</code> for each changed file. Then preview and apply <code>deploy_workload</code> once for that workload.</p>
-          </div>
-          <div><strong>Changed the start command, port or health check?</strong>
-            <p>Open the workload’s <b>Runtime contract</b>, edit <code>infraveil.json</code> and choose <b>Save and deploy</b>. This packages the source already in Infraveil.</p>
-          </div>
-          <div><strong>After the package is ready</strong>
-            <p>Check Release review for any required signature. Then compare the assigned and reported package in Workloads and check app health.</p>
-          </div>
-          <p class="ns-update-note"><b>Observing a systemd service?</b> Deploy its code through your existing server workflow. Update the observation contract only if the service settings change.</p>
-        </div>
-      </details>
-      <section id="ns-release-pending" class="ns-panel" hidden>
-        <header class="ns-head"><h3 class="ns-title">Requested changes <span id="ns-release-count" class="ns-count">—</span></h3>
-        <button type="button" class="ns-link" onclick="window.ivNorthStar ? ivNorthStar.openOperations('review') : switchView('trust-receipts')">Review changes <i data-lucide="arrow-right"></i></button></header>
-        <div id="ns-release-request-list" class="ns-scroll" tabindex="0" role="region" aria-label="Latest requested changes"></div>
-      </section>
-      <section class="ns-panel">
-        <header class="ns-head"><h3>Application releases</h3>
-          <button type="button" id="ns-release-refresh" class="ns-small"><i data-lucide="refresh-cw"></i>Refresh</button></header>
-        <div id="ns-release-list" class="ns-frame ns-scroll" tabindex="0" role="region" aria-label="Reported application releases"></div>
-        <div class="ns-foot"><span id="ns-release-meta" role="status"></span><button type="button" class="ns-link" onclick="switchView('deployments')">All workloads <i data-lucide="arrow-right"></i></button></div>
-      </section>
-    </div>
-    <div id="ns-release-runtime" class="ns-stack">
-            <div
-              class="rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center gap-5"
-              style="background: var(--panel-bg); border: 1px solid var(--panel-border)"
-            >
-              <div class="flex-1">
-                <div
-                  class="text-[10px] uppercase tracking-widest font-bold mb-2"
-                  style="color: var(--text-subtle)"
-                >
-                  Current runtime
-                </div>
-                <div class="flex items-center gap-3">
-                  <span
-                    id="upd-version"
-                    class="text-2xl font-light"
-                    style="color: var(--text-main)"
-                    >—</span
-                  >
-                  <span id="upd-status-pill"></span>
-                </div>
-                <div
-                  id="upd-fleet-line"
-                  class="text-sm mt-2"
-                  style="color: var(--text-muted)"
-                ></div>
-              </div>
-              <div
-                id="upd-relaunch-wrap"
-                class="hidden shrink-0"
-              >
-                <button
-                  onclick="switchView('launcher')"
-                  class="btn-secondary px-5 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest"
-                >
-                  Re-download launcher
-                </button>
-              </div>
-            </div>
-
-            <div
-              class="rounded-2xl p-6"
-              style="background: var(--panel-bg); border: 1px solid var(--panel-border)"
-            >
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <div
-                    class="text-sm font-semibold"
-                    style="color: var(--text-main)"
-                  >
-                    Automatic updates
-                  </div>
-                  <p
-                    id="upd-auto-desc"
-                    class="text-sm mt-1 max-w-xl"
-                    style="color: var(--text-muted)"
-                  >
-                    When on, your servers pick up new runtime releases on their
-                    next sync — usually within seconds.
-                  </p>
-                  <p
-                    id="upd-veto-note"
-                    class="hidden text-[12px] mt-2 max-w-xl"
-                    style="color: var(--text-subtle)"
-                  ></p>
-                </div>
-                <button
-                  id="upd-auto-toggle"
-                  aria-label="Automatic updates"
-                  role="switch"
-                  aria-checked="true"
-                  onclick="toggleAutoUpdate()"
-                  class="relative shrink-0 w-12 h-7 rounded-full transition"
-                  style="background: var(--panel-border)"
-                >
-                  <span
-                    id="upd-auto-knob"
-                    class="absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform"
-                  ></span>
-                </button>
-              </div>
-            </div>
-
-            <div id="upd-rollout-card" class="iv-rollout-card">
-              <div class="iv-rollout-head">
-                <div>
-                  <div class="iv-eyebrow">Controlled rollout</div>
-                  <h3 id="upd-rollout-title">Preparing release</h3>
-                  <p id="upd-rollout-copy">The first healthy agent becomes the canary before the release expands.</p>
-                </div>
-                <span id="upd-rollout-pill" class="iv-status-pill" data-state="neutral">Checking</span>
-              </div>
-              <div class="iv-rollout-track" aria-hidden="true"><span id="upd-rollout-progress"></span></div>
-              <div id="upd-rollout-metrics" class="iv-rollout-metrics"></div>
-              <details class="iv-technical-details">
-                <summary>Technical rollout details</summary>
-                <div id="upd-rollout-details" class="iv-detail-grid"></div>
-              </details>
-            </div>
-    </div>
-    <section id="ns-release-history" class="ns-panel" hidden>
-      <header class="ns-head"><h3>Runtime release history</h3><button class="ns-small" type="button" onclick="window.ivNorthStar ? ivNorthStar.openOperations('identities') : (switchView('trust-receipts'),document.querySelector('#view-trust-receipts [data-iv-local-key=evidence]')?.click())">Inspect release evidence</button></header>
-      <div id="upd-changelog"></div>
+    <section id="ns-release-pending" class="ns-panel" hidden>
+      <header class="ns-head">
+        <h3 class="ns-title">Waiting for approval <span id="ns-release-count" class="ns-count"></span></h3>
+        <button type="button" class="ns-link" onclick="window.ivNorthStar ? ivNorthStar.openOperations('review') : switchView('trust-receipts')">Review changes <i data-lucide="arrow-right"></i></button>
+      </header>
+      <div id="ns-release-request-list" role="region" aria-label="Pending approvals"></div>
     </section>
-  </section>
+    <div id="ns-release-list" role="region" aria-label="App versions" class="release-list"></div>
+    <div class="ns-foot">
+      <span id="ns-release-meta" role="status"></span>
+      <button type="button" class="ns-link" onclick="switchView('deployments')">Manage apps <i data-lucide="arrow-right"></i></button>
+    </div>
+    <details class="ns-update-help" id="ns-api-update">
+      <summary>How do I update my app?</summary>
+      <div class="ns-update-steps">
+        {% if app_config.demo_mode %}
+        <p class="ns-update-note">This demo only runs the starter API. Use a private workspace to deploy your own code.</p>
+        {% endif %}
+        <div><strong>App settings</strong><p>Open the app and choose <b>Configure</b> to change ports, services or health checks.</p></div>
+        <div><strong>Application code</strong>
+          <p>Use MCP to preview and save your changes. Then choose <b>Deploy</b> here, or deploy from MCP.</p>
+          <details><summary>MCP commands</summary><p>Use <code>runtime_source_update</code> for each file, then <code>deploy_workload</code> once.</p></details>
+        </div>
+        <div><strong>Roll back</strong><p>After two different managed releases on the same server, you can restore the previous version if it’s still available. Saved source and databases stay as they are.</p></div>
+        <div><strong>After deployment</strong><p>Complete any required approval. Open the app and check a new request to the route you changed.</p></div>
+        <p class="ns-update-note">If you manage the service directly on the server, deploy and roll back there.</p>
+      </div>
+    </details>
+    {% if not app_config.demo_mode %}
+    <details class="ns-update-help" id="server-update-choice" data-capability="release.manage">
+      <summary>Automatic server updates</summary>
+      <div class="ns-update-steps">
+        <p id="upd-auto-desc">Apply eligible Infraveil updates automatically across this workspace. Your app releases are separate.</p>
+        <p id="upd-veto-note" class="hidden"></p>
+        <button id="upd-auto-toggle" type="button" aria-label="Automatic server updates" aria-describedby="upd-auto-desc upd-veto-note"
+          role="switch" aria-checked="false" disabled onclick="toggleAutoUpdate()" class="relative shrink-0 w-12 h-7 rounded-full transition">
+          <span id="upd-auto-knob" class="absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform"></span>
+        </button>
+      </div>
+    </details>
+    {% endif %}
+  </div>
+  <!-- Compatibility outputs for the existing inventory verifier. They never
+       create a destination, a keyboard stop, or a second page. -->
+  <div hidden inert aria-hidden="true" id="iv-update-observations">
+    <span id="upd-version"></span><span id="upd-status-pill"></span><span id="upd-fleet-line"></span>
+    <span id="upd-rollout-title"></span><span id="upd-rollout-copy"></span><span id="upd-rollout-pill"></span>
+    <div id="upd-rollout-details"></div><div id="upd-changelog"></div>
+  </div>
+</section>

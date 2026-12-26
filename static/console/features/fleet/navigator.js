@@ -73,7 +73,7 @@
       : `${childCount.toLocaleString()} workload${childCount === 1 ? "" : "s"} in rollout order`;
     const canvas = ports.dom.document().getElementById("iv-fleet-canvas");
     if (canvas) canvas.setAttribute("aria-label", ivFleetCanvas.level === "fleet"
-      ? "Fleet map of launcher hosts. Open a launcher to inspect its assigned workloads."
+      ? "Open a server to see its apps."
       : "Assigned workloads on launcher " + (launcher?.label || ivFleetCanvas.launcherId));
     if (back) back.disabled = ivFleetCanvas.level === "fleet";
   }
@@ -551,6 +551,8 @@
   function ivCloseFleetMenu(restoreFocus = false) {
     const menu = ports.dom.document().getElementById("iv-fleet-context-menu");
     if (menu) menu.hidden = true;
+    menuTargets?.events?.abort();
+    menuTargets?.observer?.disconnect();
     menuTargets?.source?.setAttribute?.("aria-expanded","false");
     if (restoreFocus && menuTargets?.source?.isConnected) menuTargets.source.focus({ preventScroll: true });
     menuTargets = null;
@@ -568,6 +570,10 @@
       ivRenderFleetInspector();
       ivDrawFleet();
     }
+    const same = namedRow && menuTargets?.source === event?.currentTarget;
+    ivCloseFleetMenu();
+    if (same) return;
+    window.ivCloseUserMenu?.();
     const menu = ivFleetMenu();
     const ids = namedRow ? [node.id] : [...ivFleetSelection.ids];
     menuTargets = { kind: node.kind, ids, namedRow, label: node.label, source: event?.currentTarget };
@@ -578,7 +584,7 @@
       return !window.ivWorkspace || window.ivWorkspace.allowed(capability);
     };
     const item = (label, icon, action, danger = false) => !allowed(action) ? "" : `<button type="button" onclick="ivFleetInvokeAction('${action}')" ${danger ? 'data-danger="true"' : ""}><i data-lucide="${icon === "terminal" ? "clipboard-copy" : icon}"></i>${ports.text.escape(label)}</button>`;
-    menu.innerHTML = `<div class="iv-fleet-context-menu-label">${many ? `${ivFleetSelection.ids.size} selected` : ports.text.escape(node.label)}</div>${node.kind === "launcher" ? [!many ? item("Choose backup server", "shield-check", "backup") : "", !many ? item("Deployment command", "terminal", "install") : "", item("Restart launcher", "rotate-cw", "restart"), item("Restart workloads", "server-cog", "restart-agents"), item("Capacity diagnostic", "gauge", "capacity-diagnostic"), item("Stop workloads", "server-off", "stop-agents", true)].join("") : [!many ? item("Runtime contract", "file-search", "contract") : "", !many ? item("Open app logs", "scroll-text", "logs") : "", item("Restart workload", "rotate-cw", "restart"), item("Stop workload", "square", "stop", true)].join("")}`;
+    menu.innerHTML = `<div class="iv-fleet-context-menu-label">${many ? `${ivFleetSelection.ids.size} selected` : ports.text.escape(node.label)}</div>${node.kind === "launcher" ? [!many ? item("Choose backup server", "shield-check", "backup") : "", !many ? item("Connect server", "terminal", "install") : "", item("Restart connection and apps", "rotate-cw", "restart"), item("Restart apps", "server-cog", "restart-agents"), item("Capacity diagnostic", "gauge", "capacity-diagnostic"), item("Stop apps", "server-off", "stop-agents", true)].join("") : [!many ? item("Configure", "file-search", "contract") : "", !many ? item("Open app logs", "scroll-text", "logs") : "", item("Restart app", "rotate-cw", "restart"), item("Stop app", "square", "stop", true)].join("")}`;
     menu.hidden = false;
     const source = menuTargets.source;
     if (namedRow) source?.setAttribute?.("aria-expanded","true");
@@ -588,11 +594,35 @@
     menu.onfocusout = key => { if (key.relatedTarget && !menu.contains(key.relatedTarget)) ivCloseFleetMenu(); };
     ports.icons.refresh();
     const box = namedRow && source?.getBoundingClientRect?.();
-    const width = menu.offsetWidth || 216, height = menu.offsetHeight || 220;
+    const above = box && box.top - 20, below = box && ports.viewport.height() - box.bottom - 20;
+    menu.style.maxHeight = box ? Math.max(0, Math.floor(Math.max(above,below)))+"px" : "";
+    const width = menu.getBoundingClientRect?.().width || menu.offsetWidth || 216;
+    const height = menu.getBoundingClientRect?.().height || menu.offsetHeight || 220;
     const left = box ? box.right - width : event?.clientX || 12;
     const top = box ? (box.bottom + height + 20 <= ports.viewport.height() ? box.bottom + 8 : box.top - height - 8) : event?.clientY || 12;
     menu.style.left = `${Math.max(12,Math.min(ports.viewport.width() - width - 12, left))}px`;
     menu.style.top = `${Math.max(12,Math.min(ports.viewport.height() - height - 12, top))}px`;
+    // The signed inventory can be used without ever mounting the fleet map.
+    // Own dismissal here so scroll, navigation and competing menus work there too.
+    const doc = ports.dom.document();
+    if (doc.defaultView && namedRow) {
+      const events = menuTargets.events = new AbortController();
+      const opts = {capture:true, signal:events.signal};
+      const outside = e => { if (!menu.contains(e.target) && !source?.contains(e.target)) ivCloseFleetMenu(); };
+      doc.addEventListener("pointerdown",outside,opts);
+      doc.addEventListener("focusin",outside,opts);
+      doc.addEventListener("scroll",e=>{
+        if (menu.contains(e.target)) return;
+        // Keyboard focus may finish a prior scroll after the menu opens.
+        const now = source.getBoundingClientRect();
+        if (!box || now.top!==box.top || now.left!==box.left) ivCloseFleetMenu();
+      },opts);
+      doc.defaultView.addEventListener("resize",()=>ivCloseFleetMenu(),opts);
+      const observer = menuTargets.observer = new MutationObserver(()=>{
+        if (!source?.isConnected || !source.getClientRects().length || doc.querySelector("dialog[open]")) ivCloseFleetMenu();
+      });
+      observer.observe(doc.body,{childList:true,subtree:true,attributes:true,attributeFilter:["open","hidden"]});
+    }
     menu.querySelector?.("button:not([hidden]):enabled")?.focus({preventScroll:true});
   }
 

@@ -9,7 +9,7 @@
   <div id="contract-wiring-path" role="group" aria-label="Configured request paths"></div>
   <p id="contract-wiring-health" class="iv-caption" role="status">Choose a workload to inspect its configuration.</p>
   {% if not app_config.demo_mode %}
-  <p class="ns-source-hint">This editor changes <code>infraveil.json</code>. For application code, update the source files first.
+  <p class="ns-source-hint">Change services and ports here. Use MCP for application code.
     <button class="ns-link" id="ns-editor-update-help" type="button">How to update an API</button>
   </p>
   {% endif %}
@@ -20,7 +20,7 @@
   </div>
 </details>            </section>
             <button type="button" class="iv-button" id="contract-wiring-return" onclick="reviewEditorWiring()">Return to application wiring</button>
-            {% if app_config.demo_mode %}<p id="demo-contract-limit" class="text-sm">This demo checks your JSON as you edit. Drafts stay in this tab. Saving to a server requires a private workspace.</p>{% endif %}
+            {% if app_config.demo_mode %}<p id="demo-contract-limit" class="text-sm">Settings preview · Validate a draft in this tab. Edits won’t deploy or change the starter on a server.</p>{% endif %}
             <div class="ide-workspace rounded-xl overflow-hidden flex flex-col">
               <div
                 class="ide-titlebar px-5 py-3 flex items-center justify-between gap-4 shrink-0"

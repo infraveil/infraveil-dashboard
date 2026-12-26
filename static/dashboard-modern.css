@@ -8197,6 +8197,21 @@ a.btn {text-decoration:none}
  #star-lens .incident-title .titlebox .inline {display:flex;flex-wrap:wrap}
  #ns-modal .process-choices .item>.btn {margin-left:0;width:100%}
 }
+#star-lens .incident-next {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 24px;padding:0 var(--pad) 16px;color:var(--sub);font-size:.9rem;line-height:1.45;overflow-wrap:anywhere}
+#star-lens .incident-next>div:first-child {flex:1 1 22rem;min-width:0}
+#star-lens .incident-next .actions {gap:12px;flex-wrap:wrap}
+#star-lens .practice-story strong,#star-lens .practice-story li:last-child {color:var(--ink);font-weight:550}
+#star-lens .practice-story ol {display:grid;gap:8px;padding-left:20px;margin:8px 0 0;list-style:decimal}
+#star-lens .incident-next p {margin:4px 0 0}
+#star-lens .incident-next .btn {white-space:normal}
+@media(max-width:600px){
+ #star-lens .incident-next .actions {width:100%;gap:8px}
+ #star-lens .incident-next .btn {min-height:44px}
+}
+#star-lens .original-checks {border-top:1px solid var(--line)}
+#star-lens .original-checks summary {padding:12px var(--pad);color:var(--sub);font-size:.875rem;line-height:1.5}
+#star-lens :is(.practice-story,.original-checks) summary {cursor:pointer;min-height:44px;align-content:center}
+#star-lens .practice-story summary {color:var(--ink);overflow-wrap:anywhere}
 .resolved-incidents {border-top:1px solid var(--line);padding:16px 0;color:var(--ink)}
 .resolved-incidents>summary {display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;list-style:none;font-weight:600}
 .resolved-incidents>summary::-webkit-details-marker {display:none}
@@ -8637,6 +8652,87 @@ button.fleet-measure:hover {background:var(--hover)}
   .focus-mark .ic {color:ButtonText!important}
   [aria-pressed=true].focus-toggle,[aria-pressed=true].work-choice {outline:2px solid Highlight}
 }
+#ns-modal.process-actions .work-settings:first-child {margin:0 0 16px;padding:0 0 16px;border-top:0;border-bottom:1px solid var(--line)}
+@media (max-width:600px) {
+  #star-lens .incident-meta {gap:8px;justify-content:space-between}
+  #star-lens .incident-meta > span:nth-child(2) {flex:1}
+  #star-lens .incident-meta .eyebrow {font-size:.6875rem}
+  #star-lens .incident-next .btn:first-child {flex:1 0 100%}
+  #star-lens .incident-next .btn.plain {flex:auto}
+  #star-lens .incident-main {padding:12px 16px 16px}
+}
+/* The app and its next decision share one scroll surface. */
+#star-lens .workload-head .titlebox {
+  grid-template-columns:minmax(0,1fr) auto;
+  grid-template-areas:"crumb crumb" "name action" "place place";
+  gap:8px 16px
+}
+#star-lens .workload-head .crumb {margin:0}
+#star-lens .work-action-slot {width:auto;margin:0}
+#star-lens .work-action-slot .work-actions-trigger {background:var(--bg);color:var(--ink)!important;border-color:var(--line2);font-size:.875rem}
+#star-lens .work-action-slot .work-actions-trigger:hover {border-color:var(--sub);background:var(--hover)}
+#star-lens .app-daily {padding:16px var(--pad)}
+#star-lens :is(.app-daily,.incident-now) .incident-next {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#star-lens .app-daily .incident-next {padding:0}
+#star-lens .incident-next .actions {display:flex;gap:12px;flex-wrap:wrap}
+#star-lens .incident-next .actions .btn {flex:0 1 auto;min-height:44px;line-height:1.35;font-size:.9375rem}
+#star-lens .incident-next :is(p,ol) {margin:0}
+#star-lens .practice-story:empty {display:none}
+#star-lens .app-links {display:grid;gap:16px}
+#star-lens .app-links .actions {gap:12px;flex-wrap:wrap}
+#star-lens .app-links summary {color:var(--sub);font-size:.875rem;cursor:pointer;padding:12px 0}
+#star-lens .app-links summary:hover {color:var(--ink)}
+#star-lens .app-services {border-top:1px solid var(--line)}
+#star-lens .incident-history>details:first-child>summary {border:0}
+#star-lens .incident-history .incident-past {padding-inline:0}
+#star-lens .original-checks .host-usage {margin:0;padding:16px var(--pad)}
+#star-lens .incident-main {padding-block:12px 16px}
+#star-lens .incident-lead {margin-top:4px}
+#star-lens .incident-next>.actions:empty {display:none}
+@media (max-width:600px){
+  #star-lens .incident-next .actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  #star-lens .incident-next .btn.primary:first-child {grid-column:1/-1}
+  #star-lens .incident-next .actions .btn {width:100%;padding-inline:8px!important}
+  #star-lens .work-action-slot .work-actions-trigger {padding-inline:10px}
+  #star-lens .work-action-slot .work-actions-trigger .ic:first-child {display:none}
+  #star-lens .app-links .actions {gap:8px}
+  #star-lens .app-links .actions .btn {min-height:44px}
+  #star-lens .incident-place {gap:8px}
+  #star-lens .workload-head {margin-bottom:0}
+}
+#star-grid.single-panel {display:block}
+#star-layout #star-grid[hidden],#star-grid>[hidden],#star-home #star-heading [hidden],#star-layout .star-summary[hidden] {display:none!important}
+#star-layout .workrow .named :is(b,small),#star-layout .workrow .work-health {white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip;max-height:none}
+#star-layout .work-identity .named small:empty {display:none}
+#star-lens .app-maintenance>summary {cursor:pointer;padding:16px var(--pad)}
+#star-lens .scope-actions {padding:0 var(--pad) 12px}
+#star-lens .app-service {padding:12px var(--pad);min-width:0;display:flex;flex-wrap:wrap;gap:12px}
+#star-lens .app-service .named {flex:1 1 180px;min-width:0}
+#star-lens .app-service .named :is(b,small) {white-space:normal;overflow-wrap:anywhere}
+#star-lens .app-fault .sect {padding-bottom:0}
+#star-lens .workload-head {margin-bottom:0!important}
+#star-lens .workload-head .work-action-slot {margin:0}
+#star-lens .workload-head .incident-place {flex-wrap:wrap;gap:8px 16px}
+#star-heading #star-description[hidden],#star-head [hidden] {display:none!important}
+#star-heading .headtools {gap:12px}
+@media(max-width:720px) {
+  #star-heading.head {display:flex!important;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  #star-heading.head[hidden] {display:none!important}
+  #star-heading .headtools {margin:0;gap:8px;flex-wrap:wrap;width:auto}
+  #star-heading .headtools .btn {min-height:44px;font-size:.875rem}
+  #star-heading .headtools #star-snapshot {display:none}
+  #star-lens .workload-head .incident-place {gap:8px}
+  #star-lens .app-service {padding-inline:12px}
+  #star-lens .app-service .btn {width:100%}
+}
+#home-breakdown {padding:0 var(--pad);border-top:1px solid var(--line)}
+#home-breakdown summary {font-size:.875rem;color:var(--sub);cursor:pointer;min-height:44px;align-content:center}
+#home-breakdown .row {padding:8px 0 16px}
+#star-heading #star-snapshot {font-size:.8125rem}
+#star-workloads .sect .inrow {gap:8px}
+.action-progress {margin-top:8px;font-size:.875rem}
+.action-progress>summary {cursor:pointer;min-height:40px;align-content:center;color:var(--sub)}
+.recovery .action-progress>.steps {margin-top:8px}
 }
 /* Only real foreground waits have a spinner. Keep the reading, navigation
    and refresh controls available while each independent region resolves. */
@@ -9362,6 +9458,213 @@ html[data-iv-material] body.iv-signed[data-demo-mode=true] #dashboard-page-scrol
     & .runtime-wiz-field {margin-top:24px}
   }
 }
+/* Paged lists share the workspace scroll. Keep independent scroll for raw logs,
+   editors and blocking dialogs only on these inventory screens. */
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & :is(#view-rollout,#view-runtime-evidence)[data-awaiting-inventory] > :not([role=status]) {display:none!important}
+  & :is(#rollout-reading,#runtime-evidence-reading):not([hidden]) {color:var(--text-muted);padding:16px;overflow-wrap:anywhere}
+  & :is(#rollout-reading,#runtime-evidence-reading)[hidden], & #sec-panel-honeypot button[hidden] {display:none!important}
+  & :is(#process-supervisor-grid,#view-cache-queue,#view-updates,#view-runtime-evidence,#view-rollout,#view-launcher,#view-capacity-audit) :is(.ns-frame.ns-scroll,.ns-scroll,#launcher-host-grid,#capacity-audit-list) {
+    height:auto!important;max-block-size:none!important;max-height:none!important;overflow:visible!important;scrollbar-gutter:auto;
+  }
+  & #process-supervisor-service-list .ns-cell {min-width:0;overflow-wrap:anywhere;white-space:normal}
+  & #process-supervisor-grid .ns-actions {gap:12px}
+  & #process-supervisor-grid .ns-row-head {position:static}
+  & .ns-server-actions {gap:12px}
+  & :is(#view-updates,#view-rollout,#view-process-supervisor,#view-launcher) :is(input,button,select,summary) {scroll-margin-block:16px}
+}
+@media (max-height:820px), (max-width:768px) {
+  html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+    --work-top:16px;
+    & > .ns-page-heading:not([hidden]) {margin-bottom:12px}
+    & > #star-context {margin-bottom:8px!important}
+    & > .ns-demo-banner[aria-label="Demo boundary"] {margin-block:8px 16px!important}
+    & .ns-tabs {margin-top:8px}
+    & #process-supervisor-grid .ns-tools {gap:12px;flex-wrap:wrap}
+  }
+}
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & #app-log-summary-bar .ns-practice-clue {flex:1 0 100%;max-width:100%;font-size:.875rem;line-height:1.5;color:var(--text-main);overflow-wrap:anywhere}
+  & > .ns-demo-banner details[open] {flex-basis:100%;overflow-wrap:anywhere}
+}
+@media(max-width:600px) {
+  html[data-iv-material] body.iv-signed #dashboard-page-scroll > .ns-demo-banner[aria-label="Demo boundary"] {
+    display:flex!important;gap:8px 12px!important;align-items:center;flex-wrap:wrap;
+    & > time {order:1}
+    & > details {order:2}
+    & > a {order:3}
+    & > details:not([open]),& > time,& > a {width:auto!important;flex:0 1 auto!important;margin:0!important}
+  }
+}
+html[data-iv-material] body.iv-signed #dashboard-page-scroll .iv-inventory-toolbar .iv-inventory-pager[hidden] {display:none!important}
+@media(max-width:600px) {
+  html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+    & > .ns-demo-banner[aria-label="Demo boundary"] {gap:8px!important;line-height:1.4}
+    & > .ns-demo-banner[aria-label="Demo boundary"] > :is(a,details,details>summary,time) {min-height:28px!important;padding-block:0!important;align-content:center}
+    & #process-supervisor-grid .ns-head {gap:8px}
+    & #process-supervisor-grid .ns-tools {padding-block:12px!important}
+    & #process-supervisor-grid .ns-strip {padding-block:8px!important}
+    & #process-supervisor-grid .iv-inventory-toolbar {gap:8px!important}
+  }
+}
+/* Active leaves own a single document scroll. Keep log feeds and editors bounded. */
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & > .view-section:is([hidden],.hidden,:not(.active)), & .view-section[hidden], & [data-server-operation-panel][hidden],
+  & > .ns-page-heading[hidden], & > #star-context[hidden], & > #star-scale[hidden] {display:none!important}
+  & :is(#view-deployments,#view-trust-receipts,#view-incidents,#view-security,#view-pipelines,#view-reliability,#view-status-page,#view-gateway-routes,#view-protected-workloads) :is(.ns-scroll,#trust-identity-list,#trust-receipt-list,.desk-inventory,#ns-release-request-list,#incident-list,#reliability-cards):not(.operator-log-feed,#sec-event-list,#pipeline-logs-feed,#gateway-route-list pre) {
+    max-height:none!important;max-block-size:none!important;height:auto!important;overflow:visible!important;scrollbar-gutter:auto!important;
+  }
+  & #view-deployments .ns-inventory-panel>.desk-inventory.ns-scroll {height:auto!important;max-height:none!important;max-block-size:none!important;overflow:visible!important}
+  & :is(.ns-inventory-panel,.ns-operations-activity,#trust-receipts-grid,.ns-review-main,.ns-review-grid,.ns-review-list) {
+    max-height:none!important;overflow:visible!important;min-width:0
+  }
+  & #view-deployments :is(.desk-inventory thead,.desk-inventory th,.ns-inventory-panel>.ns-head,#ns-inventory-foot) {position:static!important}
+  & #view-trust-receipts .ns-operations-activity {border:0!important}
+  & #view-trust-receipts #trust-receipt-list .iv-receipt-card {padding:16px 0!important;border:0!important;border-bottom:1px solid var(--panel-border)!important;border-radius:0!important}
+  & #view-trust-receipts #trust-receipt-list .iv-card-actions {margin-top:12px}
+  & #view-trust-receipts #trust-receipt-list .iv-receipt-card .iv-eyebrow {text-transform:none;font-size:.9375rem;letter-spacing:normal;overflow-wrap:anywhere}
+  & #star-context .context-line .focus-choose {min-height:40px}
+  & .iv-evaluation.ns-starter:has(~ #star-home #star-lens:not([hidden])),& .review-resources[hidden] {display:none!important}
+  & > .ns-demo-banner[aria-label="Demo boundary"] {margin-block:0 16px!important;align-items:center;gap:8px 16px!important}
+  & > .ns-demo-banner details[open] > :is(p,a) {display:block;margin-block:8px}
+  & > .ns-demo-banner summary {cursor:pointer;min-height:36px;align-content:center}
+  & #star-select {min-width:0}
+}
+@media(max-width:600px){
+  html[data-iv-material] body.iv-signed #dashboard-page-scroll > .ns-demo-banner[aria-label="Demo boundary"] {
+    padding:0 0 0 8px;gap:4px 12px!important;margin-bottom:8px!important;
+  }
+}
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & #outbound-intro {color:var(--text-muted);font-size:.9375rem;line-height:1.5;margin-bottom:16px}
+  & #outbound-intro summary {cursor:pointer;min-height:44px;align-content:center;color:var(--text-main)}
+  & #outbound-intro details p {margin-bottom:12px;max-width:84ch;overflow-wrap:anywhere}
+  & #outbound-intro [data-report-status]:not(:empty) {margin-block:12px}
+  & #outbound-intro [data-report-status] button {margin-left:12px}
+  & #outbound-intro .ns-actions {gap:12px;flex-wrap:wrap}
+  & #outbound-intro .ns-actions button {min-height:44px;padding:8px 12px}
+  & #view-internal-network .iv-control-trace-meta {overflow-wrap:anywhere}
+  & #view-internal-network details>summary {padding-block:12px;cursor:pointer}
+  & #view-internal-network .operator-code-block {max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+  & #view-internal-network .operator-log-shell {min-height:340px}
+  & #view-internal-network .operator-log-feed {max-height:68dvh!important;min-height:280px;overflow-y:auto}
+  & #view-security:has(.policy-compact) :is(.policy-identity,#policy-current-source) {display:none!important}
+  & #view-security:has(.policy-compact) #policy-controls {margin-bottom:0;display:flex;justify-content:end;gap:8px}
+  & #view-security:has(.policy-compact) .policy-return {margin:0 0 12px}
+  & #view-security:has(.policy-compact) #policy-controls:has(#sec-inherit-toggle-wrap.hidden):not(:has(#policy-target-warning:not([hidden]))):not(:has(#policy-editor-status:not(:empty))) {display:none!important}
+  & #view-security #rate-result .ns-actions {display:flex;gap:12px;flex-wrap:wrap}
+  & #view-security #rate-result .ns-actions button {min-height:44px}
+  & #view-security #sec-panel-ratelimit #sec-rate-summary {font-size:.875rem}
+  & .view-section.active [hidden].ns-history {display:none!important}
+}
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & #iv-update-observations, & #ns-release-pending[hidden], & #ns-release-apps[hidden] {display:none!important}
+  & #ns-release-apps {gap:16px;min-width:0}
+  & .release-actions, & .release-actions>.ns-actions {flex-wrap:wrap;gap:8px}
+  & :is(#ns-release-list,#ns-release-request-list) {max-height:none!important;overflow:visible!important;height:auto!important}
+  & #ns-release-pending .ns-pad {padding-top:0;overflow-wrap:anywhere}
+  & #ns-release-list .release-entry {
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) auto;align-items:center;gap:16px;
+    padding:16px 0;border-bottom:1px solid var(--ns-rule);font-size:.9375rem;line-height:1.45;overflow-wrap:anywhere;
+  }
+  & #ns-release-list .release-entry:first-child {border-top:1px solid var(--ns-rule)}
+  & #ns-release-list :is(.release-target,.release-detail) {display:grid;gap:4px;justify-items:start;min-width:0}
+  & #ns-release-list :is(.release-target,.release-detail)>span {font-size:.875rem;color:var(--text-muted)}
+  & #ns-release-list .release-entry .release-warning {color:var(--signal-warning)}
+  & #ns-release-list .actions {display:flex;gap:8px;flex-wrap:wrap;max-width:19rem}
+  & #ns-release-list .actions:empty {display:none}
+  & #ns-release-list .btn {
+    min-height:40px;display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;padding:8px 12px;line-height:1.4;
+    border:1px solid var(--ns-rule);border-radius:8px;color:var(--text-main);text-align:left;font-size:.9375rem;white-space:normal;
+  }
+  & #ns-release-list .release-open {border:0;background:none;font-size:1rem;padding:0;font-weight:600}
+  & #ns-release-list .btn>svg {flex:none}
+  & #ns-release-list .btn:hover {color:var(--ns-accent);background-color:var(--ns-hover)}
+  & #ns-release-list .release-open:hover {text-decoration:underline;text-underline-offset:.22em}
+  & #view-updates #upd-auto-toggle {width:48px;height:28px}
+  & #view-updates #upd-auto-toggle:disabled {cursor:not-allowed;opacity:.62}
+  & #release-approval-panel.ns-review-grid {grid-template-columns:minmax(0,1fr)}
+  & #release-approval-panel .ns-review-side>summary {cursor:pointer;min-height:44px;align-content:center}
+  & #release-approval-panel #ra-pending {max-height:none!important;overflow:visible!important}
+  & #release-approval-panel .ns-reveal details summary {min-height:40px;align-content:center;cursor:pointer}
+  & #release-approval-panel .ns-hash {display:block;overflow-wrap:anywhere;white-space:normal}
+}
+@media (max-width:900px) {
+  html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+    & #ns-release-list .release-entry {grid-template-columns:minmax(0,1fr);gap:8px}
+    & #ns-release-list .release-entry .btn, & .release-actions button {min-height:44px}
+    & #ns-release-list .release-target {display:flex;align-items:center;gap:4px 16px;flex-wrap:wrap}
+    & #ns-release-list .actions {max-width:none}
+  }
+}
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & #view-trust-receipts .automatic-history>summary {align-content:center;min-height:48px;cursor:pointer;color:var(--text-muted);font-size:.9375rem}
+  & #view-trust-receipts .iv-receipt-card {scroll-margin-top:16px}
+  & #ns-activity-title.sr-only {overflow-wrap:normal;white-space:normal!important;clip-path:inset(50%);overflow:hidden;position:absolute}
+  & #view-trust-receipts .ns-identity-archive>summary {min-height:44px;align-content:center;cursor:pointer}
+}
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & #launcher-host-grid .iv-server-row {row-gap:12px}
+  & #launcher-host-grid .iv-server-stat:is(.ns-capacity,.ns-assigned) {grid-row:auto;align-items:center}
+  & #launcher-host-grid .iv-server-stat.ns-capacity {grid-column:2}
+  & #launcher-host-grid .iv-server-stat.ns-assigned {grid-column:1}
+  & #launcher-host-grid .ns-platform {max-width:170px;text-wrap:balance}
+  & #launcher-host-grid :is(.iv-server-action,.iv-server-name) {min-height:44px}
+  & #launcher-host-grid .iv-server-action {min-width:44px}
+  & #launcher-host-grid .iv-server-meta:empty, & #launcher-host-grid .iv-server-actions:not(:has(button:not([hidden]))) {display:none!important}
+  & #view-deployments .ns-inventory-panel {border:none!important;background:none}
+  & #view-deployments .ns-inventory-panel>:is(.ns-head,.ns-foot) {padding-inline:0!important}
+  & #view-deployments table:not(:has(.ns-load)) :is(th:nth-child(5),th:nth-child(6),td[data-col=CPU],td[data-col=Memory]) {display:none!important}
+  & #view-deployments .desk-inventory tbody td[data-col=Health] summary {align-content:center;min-height:40px}
+  & #view-deployments .ns-observation>summary small {font-size:.875rem!important;white-space:normal!important;overflow-wrap:anywhere}
+  & #view-deployments .desk-inventory tbody td[data-col=Health] summary::after {content:"";display:none}
+  & #view-deployments #workload-batch-result ul {max-block-size:none;overflow:visible}
+  & #view-deployments .ns-inventory-panel .ns-workload-ports {white-space:normal;overflow-wrap:anywhere}
+  & #view-launcher #launcher-fleet-count {font-size:.9375rem;color:var(--text-muted)}
+  & #view-launcher .ns-server-head {flex-wrap:wrap}
+}
+@media(max-width:720px){
+ html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & #view-deployments table:not(:has(.ns-load)) tbody td[data-col=Health] {grid-row:4}
+  & #view-deployments .ns-observation>summary small::before {content:"Reported "}
+  & #view-deployments .desk-row-menu>summary {min-height:44px}
+ }
+}
+/* Previously painted inventory remains in place during a scope change.
+   Inert controls cannot take focus and must not look actionable. */
+html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+  & :is(#launcher-host-grid,#deployments-tbody,#ns-topology)[inert] {opacity:.48}
+  & #launcher-host-grid[inert] :is(.iv-server-actions,.iv-server-select), & #deployments-tbody[inert] :is(.desk-row-menu,input) {visibility:hidden}
+  & #view-pipeline-logs :is(#pipeline-visualization-workbench,#pipeline-analytics-cards) {max-height:none!important;max-block-size:none!important;height:auto!important;overflow:visible!important}
+  & #view-status-page :is(.ns-public-list,#ns-share-components,#status-page-shell) {max-height:none!important;max-block-size:none!important;overflow:visible!important}
+  & :is(#view-gateway-routes,#view-capacity-audit,#view-rollout) .ns-more>summary {font-size:.9375rem;min-height:44px;align-content:center;cursor:pointer}
+  & #view-gateway-routes :is(#gateway-routes-grid,#gateway-route-list) {min-width:0;max-height:none!important;overflow:visible!important}
+  & :is(#view-gateway-routes,#view-capacity-audit)>.ns-actions {display:flex;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+  & #view-gateway-routes .iv-inventory-toolbar[hidden] {display:none!important}
+  & #view-gateway-routes :is(#gateway-routes-grid,.gateway-report) :is(input,select,button) {font-size:.875rem;min-height:40px}
+  & #view-gateway-routes .gateway-report {max-width:100%;overflow-wrap:anywhere}
+  & #view-gateway-routes #gateway-routes-grid .gateway-report>div:last-child>div {border:0;border-top:1px solid var(--ns-rule);border-radius:0;background:none;padding:12px 0 0}
+  & #view-gateway-routes #gateway-routes-grid .gateway-report>div:last-child {margin-top:12px}
+  & #view-gateway-routes .gateway-note {margin-bottom:16px}
+  & #view-gateway-routes .gateway-report :is(.text-\[10px\],.text-\[11px\]) {font:500 .875rem/1.45 var(--iv-font-sans);text-transform:none;letter-spacing:0}
+  & #view-rollout .order-settings[open] #order-board {max-height:none;overflow:visible}
+  & #view-rollout #order-steps {max-height:none;overflow:visible}
+  & #view-rollout #placement-sample-note {color:var(--text-muted);font-size:.9375rem;line-height:1.45}
+  & #view-reliability .iv-rel-header {display:flex;justify-content:start;gap:12px;border:none!important;background:none!important;padding:0!important}
+  & #view-reliability:has(#reliability-empty:not([hidden])) :is(.iv-rel-fleet,.iv-rel-toolbar,#reliability-cards:empty) {display:none!important}
+  & #view-incidents #incident-list:empty {display:none}
+  & #view-incidents .ns-incident-group>summary {min-height:44px;cursor:pointer;align-content:center}
+  & #view-incidents .ns-incident-group .ns-event-row {margin-top:12px}
+  & #view-incidents #incident-summary-grid:empty {display:none}
+  & #view-trust-receipts :is(.ns-action-sheet,#ra-pending) {min-width:0}
+}
+@media(max-width:640px) {
+ html[data-iv-material] body.iv-signed #dashboard-page-scroll {
+   & #view-rollout .ns-segment:has([data-ns-placement]) {display:flex;flex-wrap:wrap;gap:4px;max-width:100%}
+   & #view-rollout [data-ns-placement] {flex:1 1 auto;padding:8px;border-radius:6px;min-height:44px}
+   & #view-gateway-routes .gateway-report button {min-height:44px}
+ }
+}
 /* North Star onboarding owns one viewport while an exercise is open.
    Only the reviewed region stays sharp. The rest of the page is inert. */
 html:has(#north-star-guide[open]) {overflow:hidden}
@@ -9606,6 +9909,14 @@ body.iv-signed .journey-follow-veil[hidden]{display:none!important}
 @media(max-width:600px) {
   .iv-northstar #evaluation-proof .ns-request-actions {width:100%}
   .iv-northstar #evaluation-proof .ns-request-actions button{flex:1 1 124px}
+}
+.ns-journey .journey-identity {margin-top:8px;min-width:0;overflow-wrap:anywhere}
+.ns-journey .journey-identity summary {align-content:center;min-height:40px;cursor:pointer;color:var(--text-muted);font-size:.875rem}
+@media(max-height:560px) {
+  #north-star-guide:not([data-frame=welcome]) .journey-card {padding:12px;scroll-padding-bottom:64px}
+  #north-star-guide .journey-foot {position:sticky;bottom:-12px;z-index:1;background:var(--jg-surface);border-top:1px solid var(--jg-border);margin-top:12px;padding-block:8px 12px}
+  #north-star-guide .journey-title {margin-top:12px}
+  #north-star-guide .journey-details:not(:empty) {gap:6px;margin-block-start:12px}
 }
 /* Native task instructions are an explicitly opened contextual drawer.
    Immersive first-run orientation keeps its existing full-window presentation. */
@@ -9937,4 +10248,44 @@ html[data-iv-material] body.iv-signed.iv-northstar #dashboard-page-scroll #view-
     & #sec-hp-routes .sec-hp-row button[aria-label^="Remove"] {grid-column:2;grid-row:1}
     & #trap-activity {padding:16px}
   }
+}
+/* A selected rule is the only editor, with a single path back to the list. */
+html[data-iv-material] body.iv-signed #dashboard-page-scroll #view-security {
+  & .policy-compact .policy-list, & :is(#rate-result,#rate-result [hidden],#rate-impact,#rate-custom,#rate-check)[hidden] {display:none!important}
+  &:has(.policy-compact) > .policy-switch {display:none!important}
+  & #rate-result:not([hidden]) {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:16px 0;border-block:1px solid var(--panel-border);margin-block:12px 20px}
+  & #rate-result>div:first-child {flex:1 1 300px;min-width:0;overflow-wrap:anywhere}
+  & #rate-result strong {display:block;font-size:1.0625rem;font-weight:600}
+  & #rate-result p {color:var(--text-muted);line-height:1.45;margin-top:4px;font-size:.875rem}
+  & #rate-result[data-state=good] strong {color:var(--signal-healthy)}
+  & #rate-result[data-state=warn] strong {color:var(--signal-warning)}
+  & .rate-options {max-width:900px;display:grid;gap:16px}
+  & .rate-basic {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}
+  & .rate-basic>:is(.rate-toggle,.policy-field,#sec-rate-summary,details) {grid-column:1/-1}
+  & .rate-toggle {display:flex;align-items:center;gap:16px;justify-content:space-between}
+  & .rate-basic .policy-field {font-size:.9375rem;line-height:1.4}
+  & .rate-basic :is(#sec-rl-rpm,#sec-rl-burst,#sec-rl-enforcement) {width:100%!important;height:44px;min-width:0;padding:8px 12px!important;margin-top:8px;font-size:1rem}
+  & #sec-panel-ratelimit>div:last-child {max-width:900px}
+  & #sec-panel-ratelimit [hidden] {display:none!important}
+  & .rate-escalation summary {min-height:44px;align-content:center;cursor:pointer}
+  & #sec-inherit-toggle-wrap.hidden {display:none!important}
+  & #policy-inherit-label {white-space:normal}
+  @media(max-width:650px){
+    & .rate-basic {gap:12px}
+    & .rate-basic>.policy-field {min-width:0}
+    & #sec-panel-ratelimit .rate-basic .policy-field {font-size:.875rem}
+    & .rate-toggle .toggle-switch {flex:none}
+    & .rate-basic #sec-rl-enforcement {min-width:0!important}
+    & :is(#rate-custom,#rate-check,#sec-save-btn) {min-height:44px}
+  }
+}
+html[data-iv-material] body.iv-signed #dashboard-page-scroll #view-security {
+  & .rate-traffic:not(:has(#rate-impact:not([hidden]))) {display:none}
+  & .rate-traffic {font-size:.875rem;color:var(--text-muted)}
+  & .rate-traffic summary {min-height:40px;align-content:center;cursor:pointer}
+  & #rate-result {row-gap:6px!important}
+  & #sec-panel-ratelimit .rate-basic {gap:12px 16px}
+  & #sec-panel-ratelimit .rate-basic .rate-toggle label {font-size:.9375rem}
+  & :is(.rate-toggle>div>div,#sec-rate-summary) {font-size:.875rem;line-height:1.4}
+  & #sec-panel-ratelimit>div:last-child {margin-top:12px}
 }

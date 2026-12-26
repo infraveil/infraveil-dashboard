@@ -1914,7 +1914,10 @@ function starGatewayRisk(records){
     const detail = row.querySelector('[id^="inet-detail-"]');
     if (!detail) return;
     const section = (label, value) => `<section><h4>${analyticsEscape(label)}</h4><pre class="operator-code-block">${analyticsEscape(value == null ? "Not captured for this historical entry." : JSON.stringify(value, null, 2))}</pre></section>`;
-    detail.innerHTML = `<div class="iv-control-trace-meta">${analyticsEscape(trace.trace_id || "Historical trace")} · HTTP ${analyticsEscape(trace.response_status ?? "unknown")} · ${analyticsEscape(trace.duration_ms ?? "unknown")} ms · ${trace.auth_verified ? "Machine authentication verified" : "Authentication result not recorded"}</div><div class="iv-control-trace-grid">${section("Request input · redacted", trace.payload)}${section("Response output · redacted", trace.response)}${section("Request headers", trace.headers || {})}${section("Response headers", trace.response_headers)}${section("Observed stages", trace.stages)}${section("Capture & limits", trace.capture)}${section("Request context", { path: trace.path, query: trace.query, ip: trace.ip })}</div>`;
+    const destination=trace.destination||"Destination not recorded"
+    detail.innerHTML = `<div class="iv-control-trace-meta">${analyticsEscape(destination)} · ${analyticsEscape(trace.method)} ${analyticsEscape(trace.path)} · HTTP ${analyticsEscape(trace.response_status ?? "unknown")} · ${analyticsEscape(trace.duration_ms ?? "unknown")} ms</div>
+      <div class="iv-control-trace-grid">${section("Request headers",trace.headers)}${section("Data sent · redacted",trace.payload?.value??trace.payload)}${trace.query?section("Query · values withheld",trace.query):''}</div>
+      <details><summary>Timing, coverage and response</summary><div class="iv-control-trace-grid">${section("Observed stages",trace.stages)}${section("Capture limits",trace.capture)}${section("Response headers",trace.response_headers)}${section("Response · redacted",trace.response)}</div></details>`;
   };
   window.renderPipelineVisualizations = function renderPipelineVisualizations(records) {
     const executions = Array.isArray(records) ? records : [];
@@ -2271,6 +2274,7 @@ function starGatewayRisk(records){
   fleetNavigator.restoreScope();
 
   function ivCloseFleetMenu() { return fleetNavigator.closeMenu(); }
+  window.ivCloseFleetMenu = ivCloseFleetMenu;
   window.getFleetScope = () => fleetNavigator.getFleetScope();
   window.getFleetScopeLabel = () => fleetNavigator.getFleetScopeLabel();
   window.getFleetAgentScope = () => fleetNavigator.getFleetAgentScope();
@@ -3084,13 +3088,13 @@ function starGatewayRisk(records){
         (selected.kind==="launcher" && selected.id!==hostId)) return;
     void requestAppRestart({service:name, instance, agent_id:agentId, host_id:hostId},label || agentId,true);
   }
-  const outputDestination = () => window.ivNorthStar ? "process-supervisor" : "runtime-evidence";
+  const outputDestination = () => "overview";
   function updateOutputShortcut() {
     const link = byId("app-log-workload-controls");
     const target = byId("app-log-target"), scope = focus();
     if (link) {
       link.hidden = !(scope.kind === "agent" && scope.id && available(outputDestination()));
-      link.textContent = window.ivNorthStar ? "Processes" : "Runtime controls";
+      link.textContent = "Open app";
     }
     const host = (window.__latestStatusPayload?.launcher_hosts || []).find(item => item.host_id === scope.hostId);
     const observed=(window.__latestStatusPayload?.overview?.rows||[]).find(item=>item.agent_id===scope.id && item.launcher_host_id===scope.hostId);
@@ -3744,7 +3748,7 @@ function starGatewayRisk(records){
     const params=new URLSearchParams({kinds,page:"1",limit:String(limit),q:query,sort:query?"match":sort,scope_kind:selected.kind,
       scope_id:selected.id||"",scope_host_id:selected.hostId||"",scope_ids:(selected.ids||[]).join(","),scope_host_ids:(selected.hostIds||[]).join(","),scope_selection_type:selected.selectionType||"agent"});
     if(selected.kind==="agent" && selected.id)params.set("resolve_agent_host","1");
-    if(query)params.set("include_host_names","1");
+    if(query||kinds==="agents,hosts"&&viewName==="updates")params.set("include_host_names","1");
     const response=await fetch("/client/api/fleet/resources?"+params,{cache:"no-store",signal,priority});
     if(!response.ok)throw Error("Inventory unavailable");
     const payload=await response.json();
@@ -3754,108 +3758,48 @@ function starGatewayRisk(records){
   let readController=null;
   function resetSectionReads(){
     readController?.abort();readController=null;
-    const recent=byId("ns-incident-activity");
-    if(recent)recent.hidden=true;
-    for(const id of ["ns-release-list","ns-incident-log","ns-release-meta"]){
+    for(const id of ["ns-release-list","ns-release-meta"]){
       const panel=byId(id);if(panel)panel.replaceChildren();
     }
     window.ivWorkspacePresentation?.requested(null);
   }
   async function readSection(){
     resetSectionReads();
-    const incident=viewName==="incidents",apps=viewName==="updates"&&!byId("ns-release-apps")?.hidden;
-    const list=byId(incident?"ns-incident-log":"ns-release-list");
-    if(!list||(!apps&&!incident)||window.ivWorkspace?.stale||window.ivDashboardAccess?.paused)return;
-    if(!available(viewName)||!available(incident?"overview":"deployments"))return;
+    const list=byId("ns-release-list");
+    if(viewName!=="updates"||!list||byId("ns-release-apps")?.hidden||window.ivWorkspace?.stale||
+       window.ivDashboardAccess?.paused||!available("updates")||!available("deployments"))return;
     const selected=focus(),scope=JSON.stringify(selected),here=viewName;
     const signal=(readController=new AbortController()).signal;
     const stillHere=()=>!signal.aborted&&viewName===here&&JSON.stringify(focus())===scope&&
-      !window.ivWorkspace?.stale&&!window.ivDashboardAccess?.paused&&available(here)&&available(incident?"overview":"deployments");
-    if(incident){
-      byId("ns-activity-scope").textContent=selected.label || "Entire fleet";
-      byId("ns-incident-activity").hidden=false;
-    }
-    else if(selected.kind==="fleet"&&available("trust-receipts")&&window.ivWorkspace.allowed("release.manage"))window.ivApproval?.refresh();
-    list.append(text("p","Reading the latest report…","ns-empty"));
+      !window.ivWorkspace?.stale&&!window.ivDashboardAccess?.paused&&available(here)&&available("deployments");
+    if(selected.kind==="fleet"&&available("trust-receipts")&&window.ivWorkspace.allowed("release.manage"))window.ivApproval?.refresh();
+    list.append(text("p","Checking app versions…","ns-empty"));
     try {
-      const data=await resources(incident?"receipts":"agents,hosts",selected,"",50,signal);
+      const data=await resources("agents,hosts",selected,"",50,signal);
       if(!stillHere())return;
-      const rows=incident?data.receipts?.items:data.agents?.items;
+      const rows=data.agents?.items;
       if(!Array.isArray(rows))throw Error("No report");
       const stage=document.createDocumentFragment();
-      if(incident){
-        // Only collapse rows explicitly joined by the same batch identifier.
-        const groups=new Map();
+        const hosts=new Map((data.hosts?.items||[]).map(h=>[h.host_id,h]));
         for(const row of rows){
-          const group=row.batch_id || row.command_id;
-          if(!groups.has(group))groups.set(group,[]);
-          groups.get(group).push(row);
-        }
-        for(const group of groups.values()){
-          if(group[0].batch_id){
-            const counts=new Map();
-            for(const item of group){
-              const status=item.status||"unknown";
-              counts.set(status,(counts.get(status)||0)+1);
-            }
-            const total=Number(group[0].batch_size)||group.length;
-            const results=[...counts].map(([status,count])=>count+" "+status).join(" · ");
-            stage.append(text("h4",`Batch · ${group.length} of ${total} shown · ${results}`,"p-4"));
-          }
-          for(const row of group){
-            const {id,target,issuer,status,reason,when}=window.ivReceiptSummary(row);
-            const item=text("div","","ns-activity-row");
-            const icon=document.createElement("i");icon.dataset.lucide="activity";
-            const title=`${row.command || "Action"} · ${target}`;
-            const link=available("trust-receipts")&&id?action(title,()=>{
-              byId("ns-receipts").click();
-              window.ivFocusReceipt(id);
-            }):text("strong",title);
-            item.append(icon,link,text("span",`${issuer} · ${status} · ${reason}`),text("time",when?new Date(when).toLocaleString():"Time unavailable"));
-            stage.append(item);
-          }
-        }
-      }else{
-        const hosts=new Map((data.hosts?.items||[]).map(h=>[h.host_id,h.name]));
-        const head=text("div","","ns-row-head");
-        for(const title of ["Application","Reported release","Server","Health",""])head.append(text("span",title));
-        if(rows.length)stage.append(head);
-        for(const row of rows){
-          const hostId=row.launcher_host_id||"",ident=row.agent_id;
-          const host=hosts.get(hostId)||row.host_label||row.host_name||(hostId?"Assigned server":"Unassigned");
-          const observed=window.ivWorkloadRuntimeEvidence?.(row,(data.hosts?.items||[]).find(h=>h.host_id===hostId));
-          const runtime=row.runtime_status||{},version=runtime.payload_version;
-          const title=row.name||"Unnamed application";
-          const item=text("div","","ns-row"),object=text("div","","ns-object");
-          const symbol=text("span","","ns-glyph"),icon=document.createElement("i");icon.dataset.lucide="box";
-          symbol.append(icon);object.append(symbol,text("strong",title));
-          const status=text("span",observed?.healthy?"Healthy":observed?.label||"Unconfirmed","ns-state");
-          status.dataset.tone=observed?.healthy?"good":observed?.label==="App reported unhealthy"?"bad":"idle";
-          const value=version?String(version):runtime.payload_hash?String(runtime.payload_hash).slice(0,12):"No report";
-          const revision=text("span",value,"ns-revision");
-          revision.title=runtime.payload_hash||"Last reported application version";
-          item.append(object,revision,text("span",host,"ns-release-host"),status);
-          if(ident&&available("overview")){
-            const inspect=action("Inspect",()=>window.ivWorkspacePresentation?.inspect("agent",ident,title,hostId,inspect,"Releases"));
-            inspect.className="ns-small";inspect.setAttribute("aria-label","Inspect "+title);
-            item.append(inspect);
-          }
+          const item=window.ivNorthStar?.releaseRow?.(row,hosts.get(row.launcher_host_id),data);
+          if(!item)throw Error("Release unavailable");
           stage.append(item);
         }
         const total=data.agents?.page?.total_items;
-        byId("ns-release-meta").textContent=[selected.label||"Current scope",Number.isSafeInteger(total)?`${rows.length} of ${total}`:`${rows.length} listed`,"Last reported version or package hash"].join(" · ");
-      }
-      if(!rows.length)stage.append(text("p",incident?"No recorded actions for this scope.":"No applications in this scope.","ns-empty"));
+        byId("ns-release-meta").textContent=Number.isSafeInteger(total)&&total>rows.length?
+          `Showing ${rows.length} of ${total} apps. Choose an app to review its release.`:"";
+      if(!rows.length)stage.append(text("p","No apps in this selection.","ns-empty"));
       list.replaceChildren(stage);
       window.lucide?.createIcons({root:list});
       window.ivWorkspacePresentation?.arrive(list);
     }catch(error){
-      if(stillHere())list.replaceChildren(text("p",incident?"Recent activity is unavailable.":"Application reports are unavailable. Refresh to retry.","ns-empty"));
+      if(stillHere())list.replaceChildren(text("p","App reports are unavailable. Refresh to retry.","ns-empty"));
     }
   }
   function setupSections(){
     const get=byId;
-    const activity=get("ns-incident-activity"),appPanel=get("ns-release-apps");
+    const activity=get("incident-list"),appPanel=get("ns-release-apps");
     if(activity){
       const badge=get("ns-status-link");
       badge.hidden=!available("status-page");
@@ -3863,8 +3807,7 @@ function starGatewayRisk(records){
       receipts.hidden=!available("trust-receipts");
       receipts.onclick=()=>{
         if(!available("trust-receipts"))return;
-        navigate("trust-receipts");
-        document.querySelector('#view-trust-receipts [data-iv-local-key="evidence"]')?.click();
+        if(window.ivNorthStar)window.ivNorthStar.openOperations("activity");else navigate("trust-receipts");
       };
       const filters=[...document.querySelectorAll("[data-ns-incident]")];
       for(const option of filters)option.onclick=()=>{
@@ -3877,22 +3820,8 @@ function starGatewayRisk(records){
     }
     if(appPanel){
       const approvals=get("ns-open-approvals");
-      approvals.hidden=!available("trust-receipts");
-      const controls=[...document.querySelectorAll("[data-ns-release]")];
-      controls[0].hidden=!available("deployments");
-      const show=chosen=>{
-        if(chosen.hidden)return;
-        for(const control of controls){
-          get(control.getAttribute("aria-controls")).hidden=control!==chosen;
-          control.setAttribute("aria-pressed",String(chosen===control));
-        }
-        if(viewName==="updates"){
-          readSection();
-          window.ivWorkspacePresentation?.arrive(get(chosen.getAttribute("aria-controls")));
-        }
-      };
-      for(const tab of controls)tab.onclick=()=>show(tab);
-      if(!controls[0].hidden)show(controls[0]);
+      approvals.hidden=!available("trust-receipts")||!window.ivWorkspace.allowed("release.manage");
+      appPanel.hidden=!available("deployments");
       get("ns-release-refresh").onclick=readSection;
     }
     for(const event of ["infraveil:access-paused","infraveil:workspace-stale","infraveil:session-expired"]){
@@ -4154,7 +4083,10 @@ function starGatewayRisk(records){
       case "logs":openScope("agent",id,label,host,"app-logs");break;
       case "contract":requestEditorAccess(id);break;
       case "rename":triggerNodeEdit(id,label,row.dataset.kind);break;
-      case "restart":case "stop":sendNodeCommand(id,target.dataset.rowAction,label);break;
+      case "restart":case "stop":
+        if(window.ivNorthStar)window.ivNorthStar.reviewInventoryAction(row,target.dataset.rowAction);
+        else sendNodeCommand(id,target.dataset.rowAction,label);
+        break;
       case "delete":requestDeleteNode(id,label);break;
     }
   });
@@ -4213,10 +4145,10 @@ function starGatewayRisk(records){
     for(const [id,view] of [["ns-status-link","status-page"],["ns-receipts","trust-receipts"],["ns-open-approvals","trust-receipts"]]){
       const control=byId(id);if(control)control.hidden=!available(view);
     }
-    const applications=document.querySelector("[data-ns-release]");
+    const applications=byId("ns-release-apps");
     if(applications){
       applications.hidden=!available("deployments");
-      if(!applications.hidden)applications.click();
+      if(viewName==="updates"&&!applications.hidden)readSection();
     }
   });
   function sourceParams(view){
@@ -4785,28 +4717,32 @@ window.ivRenderProtectionTotals=function(summary,detailLimited){
   // Secondary routes stay on the existing handlers. Grouping must never grant
   // access, including when a billing-only member lacks the fleet overview.
   const sections = [
-    ["Overview", "layout-grid", ["overview"]],
-    ["Workloads", "boxes", ["deployments","catalog","process-supervisor","runtime-evidence","cache-queue","editor"]],
+    ["Apps", "layout-grid", ["overview"]],
+    ["Manage apps", "boxes", ["deployments"]],
+    ["App settings", "file-code", ["editor"]],
     ["Servers", "server", ["launcher","rollout","capacity-audit"]],
     ["Incidents", "triangle-alert", ["incidents"]],
     ["Releases", "git-branch", ["updates"], "Operations"],
-    ["Approvals", "shield-check", ["trust-receipts"]],
+    ["Activity", "history", ["trust-receipts"]],
     ["Protected Workloads", "cuboid", ["protected-workloads"]],
-    ["Gateway", "network", ["gateway-routes","security","pipelines","pipeline-logs"]],
-    ["Logs", "square-terminal", ["app-logs","console","network","internal-network"], "Observe"],
+    ["Routes", "network", ["gateway-routes"]],
+    ["Security", "shield-check", ["security"]],
+    ["Pipelines", "workflow", ["pipelines","pipeline-logs"]],
+    ["Logs", "square-terminal", ["app-logs","console","internal-network"], "Observe"],
+    ["Requests", "route", ["network"]],
     ["Reliability", "activity", ["reliability","status-page"]],
     ["Workspace access", "users", ["teams"], "Workspace"],
-    ["Integrations", "blocks", ["integrations","remediation"]],
+    ["Integrations", "blocks", ["integrations"]],
+    ["MCP connections", "plug-zap", ["remediation"]],
     ["Settings", "settings", ["auth-settings","billing","usage","scale","export-data","settings"]],
     ["Help & support", "circle-help", ["docs","api-reference","support","feedback"]]
   ];
   const labels = {
-    deployments:"Inventory", catalog:"Service catalog", "process-supervisor":"Processes",
-    "runtime-evidence":document.body.classList.contains("iv-signed")?"Runtime evidence":"Runtime controls", "cache-queue":"Cache & queue", editor:"Configuration",
+    deployments:"Manage apps", editor:"App settings",
     launcher:"Inventory", rollout:"Placement", "capacity-audit":"Capacity",
     "gateway-routes":"Routes", security:"Security policy", pipelines:"Pipeline builder",
-    "pipeline-logs":"Analytics", "app-logs":"Application output", console:"Agent logs",
-    network:"Gateway requests", "internal-network":"Control traffic", reliability:"Endpoint health",
+    "pipeline-logs":"Analytics", "app-logs":"App logs", console:"Runtime logs",
+    network:"Gateway requests", "internal-network":"What we send", reliability:"Endpoint health",
     "status-page":"Status page", integrations:"Event delivery", remediation:"MCP connections",
     "auth-settings":"Account & access", billing:"Billing & usage",
     "export-data":"Export data", docs:"Guides", "api-reference":"Starter API", support:"Support", feedback:"Feedback"
@@ -4872,9 +4808,7 @@ navigation=new Map();
       tabs=node("nav","ns-tabs");
       tabs.setAttribute("aria-label","Section views");
       strip.append(node("h1","ns-current"),tabs);
-      const summary=node('div','star');
-      summary.id='star-scale';summary.hidden=true;
-      page.prepend(context,summary,strip);
+      page.prepend(context,strip);
       return true;
     }
     const sidebar = query(".dashboard-sidebar");
@@ -5116,7 +5050,8 @@ navigation=new Map();
       } else item.removeAttribute("aria-current");
     }
     if(!changed)return;
-    closeBulk();
+    window.ivCloseFleetMenu?.();
+    closeBulk();closeAdd(false);
     const sectionNode=get("view-"+view);
     if (view==="trust-receipts") {
       const setup=get("ns-server-setup");
@@ -5170,7 +5105,7 @@ navigation=new Map();
       const rect=page.getBoundingClientRect();
       const room=rect.bottom-page.scrollTop;
       const bottomSpace=(innerWidth<680?42:48)+(view.querySelector('.ns-log-pager')?.offsetHeight||0);
-      const targets=view.querySelectorAll(".ns-frame,.ns-inventory-panel>.desk-inventory,#ns-topology,.operator-log-feed,#launcher-host-grid,#upd-changelog,#incident-list,#gateway-route-list,#ns-share-components,.ns-public-list,#reliability-cards");
+      const targets=view.querySelectorAll(".operator-log-feed,#ns-topology");
       for(const list of targets){
         if(!list.getClientRects().length)continue;
         const footer=list.closest(".ns-panel")?.querySelector(":scope > .ns-foot");
@@ -5309,7 +5244,7 @@ navigation=new Map();
       if(event.key==="Enter"){event.preventDefault();submit(false);}
       if(event.key==="Escape")find.value="";
     };
-    find.placeholder="Search workloads";
+    find.placeholder="Search apps";
     find.title="Press Enter to search the entire inventory";
     get("ns-filter-jump").onclick=()=>submit(true);
   }
@@ -5338,6 +5273,11 @@ navigation=new Map();
     if(!id||!permitted())return true;
     if(app&&window.ivWorkspaceTour?.choosingWorkload?.())return false;
     endInspection(false);closeSheet();closeAdd(false);window.ivCloseUserMenu?.();
+    if(document.body.classList.contains("iv-signed")&&window.ivDesk&&canRead("overview")){
+      // Keep one app or server home, regardless of the list that opened it.
+      window.ivDesk.openScope(kind,id,label,app?hostId:id,"overview");
+      return true;
+    }
     const dialog=node("dialog","ns-inspector"), head=node("header"),title=node("div"),nav=node("nav"),body=node("section"),foot=node("footer");
     const key=app?"data-workload-row":"data-launcher-host-id";
     const state=inspection={dialog,trigger,id,key,row:"["+key+"]",selector:app?'[data-row-action="inspect"]':'[data-launcher-host-id]'};
@@ -5534,6 +5474,7 @@ navigation=new Map();
       panel.append(...bar.querySelectorAll(":scope > button"));
       const toggle=button("Actions","ns-small ns-bulk-toggle",()=>{
         const next=toggle.getAttribute("aria-expanded")!=="true";
+        window.ivCloseFleetMenu?.();
         closeBulk();closeSheet();closeAdd(false);
         if(!next || toggle.disabled)return;
         toggle.setAttribute("aria-expanded","true");
@@ -5974,23 +5915,18 @@ navigation=new Map();
     const panel=get("ns-release-pending"),list=get("ns-release-request-list");
     if(!panel||!list)return;
     list.replaceChildren();
-    const show=activeView==="updates"&&!get("ns-release-apps").hidden&&Array.isArray(changes)&&
+    const show=activeView==="updates"&&!get("ns-release-apps").hidden&&Array.isArray(changes)&&changes.length>0&&
       (window.getFleetScope?.()?.kind||"fleet")==="fleet"&&allowed("release.manage")&&canRead("trust-receipts")&&!window.ivWorkspace?.stale&&!window.ivDashboardAccess?.paused;
     panel.hidden=!show;
     if(!show)return;
     get("ns-release-count").textContent=String(changes.length);
-    if(!changes.length)list.append(node("p","ns-empty","No changes waiting for review."));
-    for(const change of changes){
-      const row=node("div","ns-request-row");
-      const obj=node("span","ns-object"),icon=node("span","ns-glyph"),label=node("span");
-      icon.append(glyph(change.kind==="Server update"?"server":"box"));
-      label.append(node("strong","",change.name||"Review change"),node("small","",change.kind||"Check release identity"));
-      obj.append(icon,label);
-      const state=node("span","ns-state","Pending");state.dataset.tone="warn";
-      row.append(obj,node("span","ns-request-version",[change.from,change.to].filter(Boolean).join(" → ")),node("span","",change.server||"—"),state);
-      list.append(row);
-    }
-    window.lucide?.createIcons({root:list});
+    const entries=changes.flat();
+    const apps=entries.filter(change=>change.kind==="App change");
+    const targets=apps.slice(0,3).map(change=>[change.name,change.server].filter(Boolean).join(" on "));
+    if(apps.length>targets.length)targets.push("and "+(apps.length-targets.length)+" more");
+    const system=entries.length>apps.length;
+    const copy=[targets.join(", "),system?"Server software also needs your review.":""].filter(Boolean).join(" · ");
+    list.append(node("p","ns-pad",copy||"Review the names before approving these changes."));
     fitLists();
   }
   function closeAdd(restore){
@@ -6018,6 +5954,7 @@ navigation=new Map();
     add.className="ns-add-wrap";
     addButton=button("Add new","iv-button ns-add",()=>{
       if(!mayChange())return;
+      window.ivCloseFleetMenu?.();
       if(!addMenu.hidden){closeAdd(true);return;}
       window.ivCloseUserMenu?.();
       document.querySelectorAll(".desk-row-menu[open]").forEach(el=>{el.open=false;});
@@ -6602,6 +6539,7 @@ function sheet(title,html,{kind='narrow',lead='',focus='',exit=null,trigger=docu
   hideWorkHint()
   if(modal.open){trigger=dialogOwner;dismiss(false)}
   window.ivCloseUserMenu?.()
+  window.ivCloseFleetMenu?.()
   dialogExit=exit;dialogOwner=trigger
   modal.className=kind
   modal.innerHTML=`<header class="sheethead"><div>${lead?'<div class="eyebrow">'+e(lead)+'</div>':''}<h2 id="ns-modal-title">${e(title)}</h2></div>
@@ -6902,7 +6840,10 @@ page.addEventListener('click',event=>{
     requestAnimationFrame(identifyDestination)
 })
 function focusDestination(view) {
-  if(view!==activeView||!permitted(view)||document.querySelector('dialog[open]'))return
+  if(view!==activeView||!permitted(view)||document.querySelector('dialog[open],#iv-fleet-context-menu:not([hidden])'))return
+  // The destination may already have received keyboard or pointer focus
+  // while layout settled. Never steal it for the delayed heading transition.
+  if(document.activeElement?.closest?.('.view-section.active button, .view-section.active :is(input,select,textarea,summary),#user-menu'))return
   if(view==='security'&&document.activeElement===by('ga-heading'))return
   const target=view==='overview'?(by('star-heading').hidden?by('star-detail-title'):by('desk-focus-title')):
     by('work-view-title')||page.querySelector('.ns-page-heading:not([hidden]) .ns-current')
@@ -6952,7 +6893,6 @@ function renderContext() {
   const target=by('star-context')
   if (!target)return
   renderFocus()
-  renderFleetSummary()
   const s=scope()
   const show=activeView!=='overview'&&operating()&&allowed('workspace.read')&&permitted('overview')
   target.hidden=!show
@@ -7137,13 +7077,13 @@ function directory() {
   }
   const columns = rows => `<div class="dircolumns">${rows.map(([category,entries])=>`<section><h3 class="eyebrow">${e(category)}</h3>${entries.map(entry=>item(entry)).join('')}</section>`).join('')}</div>`
   const suggested=directoryWorkloads(),quickRequest=new AbortController()
-  const shortcuts=permitted('overview')?`<div class="dirheads"><h3 class="eyebrow">Open a workload</h3>${arrow('Workloads','go:deployments')}</div>
+  const shortcuts=permitted('overview')?`<div class="dirheads"><h3 class="eyebrow">Open an app</h3>${arrow('Manage apps','go:deployments')}</div>
     <div class="favapps" id="star-quicklinks" aria-label="Workload shortcuts" aria-busy="${!suggested.length}">
       ${suggested.length?quickLinks(suggested):'<p class="dir-empty" role="status">Reading workloads…</p>'}
     </div>`:''
   const first=groups.filter(([key])=>primary.some(([title])=>key===title))
   const other=groups.filter(([key])=>!primary.some(([title])=>key===title))
-  const direct=first.length?['editor','activity','layout'].flatMap(key=>other.flatMap(([,items])=>items.filter(([id])=>key===id))):[]
+  const direct=first.length?['internal-network','editor'].flatMap(key=>other.flatMap(([,items])=>items.filter(([id])=>key===id))):[]
   const secondary=other.map(([label,rows])=>[label,rows.filter(entry=>!direct.includes(entry))]).filter(([,rows])=>rows.length)
   const twoPages=first.length>0 && secondary.length>0
   const moreTools=twoPages?`<button type="button" class="diropt more-tools" data-entry data-star="directory-more"
@@ -7245,7 +7185,7 @@ function notifications() {
   const lines=cases.slice(0,8).map(r=>row(r.name+' · HTTP '+r.status,requestLabel(r)+' · '+stamp(r.observed_at),'activity',actionKey('incident',r.agent_id,r.request_id,r.host_id,r.name))).join('')+
     problems.slice(0,8).map(x=>row(x.name||'Fleet observation',observationLabel(x),'triangle-alert',x.agent_id?actionKey('agent',x.agent_id,x.host_id,x.name):x.host_id?actionKey('launcher',x.host_id,'',x.name):'go:incidents')).join('')
   sheet('Notifications',`${lines||note(refreshError||'No current fleet warnings received. Check incidents for recorded observations.')}
-    <div class="footactions">${link('Open incidents','incidents','activity') || ''}${link('Review updates','updates','git-branch')}</div>`,{kind:'notifications'})
+    <div class="footactions">${link('Open incidents','incidents','activity') || ''}${link('Releases','updates','git-branch')}</div>`,{kind:'notifications'})
   return true
 }
 
@@ -7253,8 +7193,7 @@ function notifications() {
 // Focus is the user's explicit default for Browse. The current page still
 // owns its exact resource and request, including while an incident is open.
 const focusViews=new Set(['overview','app-logs','console','network','internal-network','incidents',
-  'pipeline-logs','process-supervisor','runtime-evidence','updates','cache-queue','security',
-  'gateway-routes','trust-receipts','deployments','catalog'])
+  'pipeline-logs','updates','security','gateway-routes','trust-receipts','deployments'])
 if(by('starter-boundary'))focusViews.add('protected-workloads')
 const workloadLinks=new Map([...primary,...more].flatMap(([,items])=>items).map(item=>[item[0],item]))
 const workLabel=id=>workloadLinks.get(id)?.[1]||'Workspace'
@@ -7283,11 +7222,11 @@ function focusToggle(s){
     aria-label="Focus on ${e(s.label)}" aria-pressed="${active}" data-work-hint="${e(tip)}">
     ${focusMark(active)}<span>${active?'Focused':'Focus'}</span></button>`
 }
-function focusChooser(label='Focus workload'){
+function focusChooser(label='Choose app'){
   return btn(label,'pick-workload','crosshair','focus-choose','aria-haspopup="dialog" aria-controls="ns-modal"')
 }
 function workPath(){
-  return `<div class="crumb work-path">${plain('Fleet overview','home','arrow-left')}${permitted('deployments')?icon('chevron-right',13,'dim work-sep')+plain('Workloads','go:deployments'):''}</div>`
+  return `<div class="crumb work-path">${plain('Apps','home','arrow-left')}</div>`
 }
 function focusStatus(inBrowser=false){
   if(!mayFocus())return ''
@@ -7349,10 +7288,9 @@ function clearFocusState(){
 }
 function workContext(s){
   const editor=activeView==='editor'
-  const back=editor&&s.kind!=='agent'?'':selectedRequest?btn('Back to investigation','case','activity','case-return'):
-    btn('Open workload','work-overview','box','case-return')
-  return `<div class="context-line">${plain('Fleet overview','home','arrow-left')}${back}
-    ${!editor&&!matchesFocus(s)?focusToggle(s)+plain('Show entire fleet','reset-scope','layers'):''}
+  const back=editor&&s.kind!=='agent'?plain('Apps','home','arrow-left'):plain('Back to '+(s.label||'app'),selectedRequest?'case':'work-overview','arrow-left')
+  return `<div class="context-line">${back}
+    ${!editor&&!matchesFocus(s)?plain('All apps','reset-scope','layers'):''}
   </div><div class="work-name"><h1 tabindex="-1" id="work-view-title">${e(workLabel(activeView))}</h1>
     <span class="context-workload">${icon('box',16)}${e(editor?contractLabel():s.label||s.id)}</span></div>`
 }
@@ -7362,9 +7300,8 @@ function otherContext(s){
     previousCase?btn('Back to '+previousCase.label,'previous-case','arrow-left','case-return'):
     s.kind!=='fleet'?btn(s.label,'scope','crosshair','scope-place'):''
   const reset=!wide&&s.kind!=='fleet'?plain('Show entire fleet','reset-scope','layers'):''
-  const choose=!dashboardFocus&&!wide?focusChooser():''
-  return `<div class="context-line">${plain('Fleet overview','home','arrow-left')}${back}
-    ${wide||s.kind==='fleet'?`<span class="context-note">${icon('layers',16)}${wide?'Workspace-wide view':'Entire fleet'}</span>`:''}
+  const choose=!dashboardFocus&&!wide&&s.kind==='fleet'?focusChooser('Choose app'):''
+  return `<div class="context-line">${plain('Apps','home','arrow-left')}${back}
     ${reset}${choose}</div>`
 }
 function returnToWorkload(revisit=false){
@@ -7467,9 +7404,9 @@ function chooseWorkload(fromBrowse=false){
       <span class="chosen">${focusMark(active)}${active?(a?'Focused':'All'):(a?'Focus':'Clear focus')}</span></button>`
   }
   let sequence=0,controller,number=1,timer
-  sheet('Workload focus',
-    `<div class="work-picker"><p>Filter logs, requests and other views in Browse. Changing focus keeps you on this page.</p>
-    <label class="find-work"><span>Search workloads</span><span>${icon('search',18)}<input id="work-search" type="search" placeholder="Workload name" autocomplete="off" aria-controls="work-results"></span></label>
+  sheet('Choose an app',
+    `<div class="work-picker"><p>Use the same app for logs, traffic and settings.</p>
+    <label class="find-work"><span>Find an app</span><span>${icon('search',18)}<input id="work-search" type="search" placeholder="App name" autocomplete="off" aria-controls="work-results"></span></label>
     ${choice(null,'','Entire fleet','Show all workloads')}
     <div class="opts" id="work-known" hidden></div>
     <div class="work-count" role="status" id="work-count"></div>
@@ -7479,9 +7416,9 @@ function chooseWorkload(fromBrowse=false){
   const known=by('work-known')
   function showKnown(items){
     known.hidden=!items.length
-    draw(known,items.map(a=>choice(a,a.agent_id,a.name,'Recently listed · '+a.agent_id.slice(0,8))).join(''))
+    draw(known,items.map(a=>choice(a,a.agent_id,a.name,'Recently listed')).join(''))
   }
-  const choices=searchChoices(input,results,pages,'Looking up workloads…','.work-choice')
+  const choices=searchChoices(input,results,pages,'Looking up apps…','.work-choice')
   function valid(){return modal.open && input.isConnected && currentSelection()}
   async function load(){
     const request=++sequence
@@ -7501,10 +7438,10 @@ function chooseWorkload(fromBrowse=false){
       const previous=known.contains(document.activeElement)?document.activeElement.dataset.star:''
       showKnown([])
       const total=agents.page.total_items
-      count.textContent=validCount(total)?num(total)+(total===1?' workload':' workloads'):'Workloads'
+      count.textContent=validCount(total)?num(total)+(total===1?' app':' apps'):'Apps'
       draw(results,agents.items.filter(a=>a?.agent_id).map(a=>choice(a,a.agent_id,a.name||a.agent_id,
-        [a.host_label||a.launcher_host_id||'Unassigned',a.name?a.agent_id.slice(0,8):''].filter(Boolean).join(' · '))).join('')||
-        empty(q?'No matches':'No workloads',q?'Try a different name or ID.':'No workloads are available in this workspace.'))
+        a.host_label||(a.launcher_host_id?'Assigned server':'Unassigned'))).join('')||
+        empty(q?'No matches':'No apps',q?'Try a different name or ID.':'No apps are available in this workspace.'))
       if(agents.page.has_next||agents.page.has_previous)draw(pages,
         plain('Previous','work-prev','chevron-left',agents.page.has_previous?'':'disabled')+`<span>Page ${num(number)}</span>`+
         plain('Next','work-next','chevron-right',agents.page.has_next?'':'disabled'))
@@ -7567,7 +7504,7 @@ function actionsTrigger(agent,readOnly){
     aria-label="Actions for ${e(label)}" data-workload-id="${e(agent.agent_id)}"
     aria-haspopup="dialog" aria-controls="ns-modal" ${readOnly?'aria-describedby="process-access"':''}
     data-work-hint="${e(readOnly?'View available actions and process access.':'Manage processes and settings for '+label+'.')}">
-    ${icon('sliders-horizontal',17)}<span>Actions</span>${icon('chevron-down',15)}</button>`
+    ${icon('sliders-horizontal',17)}<span>More</span>${icon('chevron-down',15)}</button>`
 }
 // An MCP result is a distinct, user-opened report, never part of the status
 // card. Its data comes from the actor-authorized investigation response.
@@ -7653,11 +7590,11 @@ function installWorkloadHints(){
 // The launcher belongs to the parent server. Focus is a reporting filter
 // and is never consulted when deciding which server a command can reach.
 const launcherActions={
-  'restart':['Restart launcher','rotate-cw','Restart the launcher and its managed workloads. Requests may briefly fail.'],
-  'stop':['Kill launcher','power','Stop the launcher and its managed workloads. Starting it again may require access to the server.'],
-  'restart-agents':['Restart all workloads','rotate-cw','Restart every workload assigned to this server. The launcher stays running.'],
-  'stop-agents':['Stop all workloads','square','Stop every assigned workload. The launcher stays running.'],
-  'capacity-diagnostic':['Run capacity audit','gauge','Request a new capacity report from the launcher.'],
+  'restart':['Restart server connection','rotate-cw','Reconnecting also restarts the apps managed on this server. Requests may briefly fail.'],
+  'stop':['Disconnect and stop apps','power','Stop the connection and all managed apps. Reconnecting may require access to the server.'],
+  'restart-agents':['Restart all apps','rotate-cw','Restart all assigned apps. The server stays connected.'],
+  'stop-agents':['Stop all apps','square','Stop all assigned apps. The server stays connected.'],
+  'capacity-diagnostic':['Run capacity audit','gauge','Request a new capacity report from the server.'],
   'clear-workspace':['Clear local workspace','trash-2','Stop managed apps and remove local working files and runtime logs. This cannot be undone.']
 }
 const launcherBusy=new Set()
@@ -7679,7 +7616,7 @@ function serverActionRows(h){
   if(!hostMatches(s,h)||!serverPermission())return ''
   const server=h.name||h.host_id
   const blocked=serverPending(h)||launcherBusy.has(h.host_id)||refreshError
-  const why=refreshError?'Refresh the server report to use controls.':'A command is pending. Check its receipt before sending another.'
+  const why=refreshError?'Refresh the server report to use controls.':'Wait for the pending action to finish.'
   const action=verb=>{
     const [label,ic,hint]=launcherActions[verb]
     const offline=verb==='capacity-diagnostic'&&h.status!=='online'
@@ -7691,11 +7628,11 @@ function serverActionRows(h){
   }
   const line=(symbol,name,info,buttons,kind='')=>`<section class="action-line ${kind}">${glyph(symbol)}
     <div class="action-who"><h3>${e(name)}</h3><p>${e(info)}</p></div><div class="actions">${buttons}</div></section>`
-  const more=btn('Run Doctor','server-doctor','stethoscope','','aria-haspopup="dialog" data-work-hint="Request launcher diagnostics for this server."')
-  const status=(h.status==='online'?'':'Last sync unavailable · ')+assignmentText(h)
-  const primary=line('server','Launcher · '+server,blocked?why:status,more+action('restart')+action('stop'),'launcher-controls')
+  const more=btn('Diagnose','server-doctor','stethoscope','','aria-haspopup="dialog" data-work-hint="Request connection diagnostics for this server."')
+  const status=(h.status==='online'?'':'Last report unavailable · ')+assignmentText(h)
+  const primary=line('server','Connection to '+server,blocked?why:status,more+action('restart')+action('stop'),'launcher-controls')
   return primary+
-    line('boxes','All workloads','These actions leave the launcher running.',action('restart-agents')+action('stop-agents'),'assigned-controls')+
+    line('boxes','All apps','The server stays connected.',action('restart-agents')+action('stop-agents'),'assigned-controls')+
     line('wrench','Server maintenance','Clearing the workspace removes local working files and logs.',action('capacity-diagnostic')+action('clear-workspace'),'maintenance-controls')
 }
 async function reviewLauncherAction(verb,id){
@@ -7960,12 +7897,12 @@ async function openContract(id,host,label) {
 function chooseContract(){
   if(!permitted('editor')||!operating())return
   let sequence=0,controller,number=1,timer
-  sheet('Choose a workload',`<p class="bodycopy">Open its runtime contract and guided setup. Your passkey may be required to inspect managed source.</p>
+  sheet('Choose an app',`<p class="bodycopy">Choose which app to configure. You may need your passkey to inspect its settings.</p>
     <label class="quicksearch mt">${icon('search')}<span class="sr">Find a workload</span><input type="search" id="contract-find" placeholder="Find a workload…" autocomplete="off"></label>
     <div id="contract-results" class="opts"></div><div id="contract-pages" class="footactions"></div>`,
-    {kind:'',lead:'Runtime contract',focus:'#contract-find',exit(){controller?.abort();clearTimeout(timer);sequence++}})
+    {kind:'',lead:'App settings',focus:'#contract-find',exit(){controller?.abort();clearTimeout(timer);sequence++}})
   const input=by('contract-find'),results=by('contract-results'),pager=by('contract-pages')
-  const choices=searchChoices(input,results,pager,'Looking up workloads…','[data-star^="contract-target:"]')
+  const choices=searchChoices(input,results,pager,'Looking up apps…','[data-star^="contract-target:"]')
   async function load(){
     const token=++sequence
     controller?.abort();controller=new AbortController()
@@ -8113,7 +8050,7 @@ function renderChart() {
   const end=Math.min(start+rows.length*seconds,data.through||Infinity)
   range.textContent=clock(start,false)+' – '+clock(end,false)+' '+zone(end)
   if (!count){
-    draw(chart,empty('No gateway reports','No traffic was observed in this window. Security settings stay available.',link('Open security policy','security','shield-check')))
+    draw(chart,empty('No gateway reports',ws.context.synthetic?'This chart has no reports for the selected window. Sample requests and the five-minute protection example are separate.':'No reports reached this chart in the selected window. Traffic may still have passed. Protection uses its own five-minute window.',link('Open security policy','security','shield-check')))
     return
   }
   const total=observed.reduce((sum,p)=>sum+p.requests,0)
@@ -8186,8 +8123,8 @@ const checkingAgents=new Set(),checkingHosts=new Set()
 function observationLabel(row){
   const labels=new Map([
     ['app_failed','The app failed its health check.'],['recovery_blocked','Automatic recovery is blocked.'],
-    ['server_offline','The server is offline.'],['agent_offline','The workload agent is offline.'],
-    ['no_app_report','No current app report.'],['no_agent_report','No current agent report.'],
+    ['server_offline','The server connection is unavailable.'],['agent_offline','This app stopped reporting.'],
+    ['no_app_report','No current app report.'],['no_agent_report','Waiting for an app report.'],
     ['server_warning','The server reported a warning.']
   ])
   return labels.get(row?.signal)||'A new observation was recorded.'
@@ -8239,7 +8176,7 @@ const health = item => {
     // A compact first paint omits heartbeat history. Do not report a lost
     // connection until the detailed row contains evidence of a prior one.
     const prior=item.last_heartbeat||item.runtime_status_at
-    return {label:prior?'Offline':Object.hasOwn(item,'last_heartbeat')?'Awaiting agent':'Unconfirmed',color:'amber'}
+    return {label:prior?'Offline':Object.hasOwn(item,'last_heartbeat')?'Waiting for first report':'Unconfirmed',color:'amber'}
   }
   const at=epoch(item?.runtime_status_at),source=epoch(latest.quickStatus?.server_time)>epoch(fleetData?.server_time)?latest.quickStatus:fleetData
   const now=reportNow(source,'server_time')
@@ -8291,12 +8228,12 @@ function alertMarkup(r) {
   // retained failures by selectively captured successful requests.
   const lastFailure=epoch(r.latest_failure_at)||epoch(r.observed_at)
   const stalled=facts.stale
-  const description=stalled?facts.hint:
+  const description=r.synthetic?[(r.host_name||'Sample server'),requestLabel(r)+' returned HTTP '+r.status,'Practice recovery'].join(' · '):stalled?facts.hint:
     recovered?requestLabel(r)+(facts.publicComplete?' · App health, requests and both HTTPS checks passed.':' · App health and received route traffic passed. No public HTTPS check is linked.'):
     facts.progress===1 && facts.serving?'1 of 2 HTTPS checks passed.':
-    failing?[requestLabel(r),facts.local==='passed'?'Local HTTP check passed':'',r.host_name?'Server '+r.host_name:'',lastFailure?'Last failure '+localWhen(lastFailure,records?.server_now):''].filter(Boolean).join(' · '):
+    failing?[requestLabel(r)+' · HTTP '+(r.latest_failure_status||r.status),facts.local==='passed'?'Local HTTP check passed':'',r.host_name?'Server '+r.host_name:'',lastFailure?'Last failure '+localWhen(lastFailure,records?.server_now):''].filter(Boolean).join(' · '):
     facts.hint
-  const state=stalled?(r.receipt?' recovery unverified':' needs a fresh report'):failing&&facts.traffic==='failed'?' returned HTTP '+(r.latest_failure_status||r.status):
+  const state=r.synthetic?(r.path==='/health'?' failed its health check':' had a failed request'):stalled?(r.receipt?' recovery unverified':' needs a fresh report'):failing&&facts.traffic==='failed'?(r.path==='/health'?' failed its health check':' had a failed request'):
     recovered?' is responding again':facts.serving && observing?' is responding again · Verifying recovery':
     ' · '+facts.title
   const tone=facts.tone
@@ -8335,7 +8272,22 @@ function alertList() {
       <div class="alertwords"><h2>${e(label)}</h2><p>${e(detail)}</p></div>
       ${permitted('incidents')?arrow('View incidents','go:incidents','primary large','arrow-right'):arrow('View latest',caseButton(lead),'primary large','arrow-right')}</section>`
   }
+  const offline=focused.kind==='fleet'?list(fleetData?.hosts?.items).filter(h=>h.status==='offline'&&h.host_id):[]
+  const outage=offline[0]
+  if(outage){
+    const affected=list(fleetData?.agents?.items).filter(a=>a.launcher_host_id===outage.host_id)
+    const names=affected.slice(0,2).map(a=>a.name).filter(Boolean)
+    const total=Array.isArray(outage.assigned_agent_ids)?outage.assigned_agent_ids.length:affected.length
+    const apps=names.length?names.join(' and ')+(total>names.length?' and '+num(total-names.length)+' more':''):total?num(total)+' assigned apps':'Assigned apps'
+    const name=outage.name||'A server'
+    const message=(outage.last_sync?'Last report '+localWhen(outage.last_sync,fleetData.server_time)+'. ':'')+
+      apps+' may still be running. Remote actions are unconfirmed.'
+    html+=`<section class="alertbar amber"><span class="liveicon">${icon('unplug')}</span><div class="alertwords">
+      <h2>${e(name)} stopped reporting</h2><p>${e(message)}</p></div>
+      ${arrow(offline.length>1?'Check servers':'Open server',offline.length>1?'go:launcher':actionKey('launcher',outage.host_id,'',name),'primary large','arrow-right')}</section>`
+  }
   if(!html && issues.length && focused.kind==='fleet'){
+
     const first=issues[0], target=first.agent_id?actionKey('agent',first.agent_id,first.host_id,first.name):first.host_id?actionKey('launcher',first.host_id,'',first.name):'go:incidents'
     html=`<section class="alertbar amber"><span class="liveicon">${icon('triangle-alert')}</span><div class="alertwords">
       <h2>${e(first.name||'Fleet observation')}</h2><p>${e(observationLabel(first))}</p></div>${arrow('Investigate',target,'primary large','arrow-right')}</section>`
@@ -8343,8 +8295,8 @@ function alertList() {
   html+=historicalAlerts(historical)
   if(!rollup && (matches.length>2 || records?.has_more || records?.source_page?.has_next))html+=plain('All incidents','go:incidents','list')
   if(!rollup&&focused.kind==='fleet'&&issues.length&&matches.length) {
-    const related=issues.filter(x=>!matches.some(r=>x.agent_id===r.agent_id))
-    if(related.length)html+=plain(num(related.length)+' additional fleet observations','notifications','bell')
+    const related=issues.filter(x=>!matches.some(r=>x.agent_id===r.agent_id)&&!(outage&&x.host_id===outage.host_id&&x.signal==='server_offline'))
+    if(related.length)html+=plain(num(related.length)+' additional fleet observation'+(related.length===1?'':'s'),'notifications','bell')
   }
   box.hidden=!html
   draw(box,html)
@@ -8364,7 +8316,7 @@ function renderServers() {
     validCount(counts?.online_hosts)&&counts?.hosts===total&&counts.online_hosts<=total?counts.online_hosts:null
   const intro=checkingHosts.size?'Checking servers':validCount(online)?num(online)+' of '+num(total)+' online':'View servers'
   const head=`<div class="sect"><h2>Servers</h2>${arrow(intro,'go:launcher')}</div>`
-  const content=items.slice(0,2).map(h=>{
+  const content=items.slice().sort((a,b)=>Number(b.status==='offline')-Number(a.status==='offline')).slice(0,2).map(h=>{
     const checking=checkingHosts.has(h.host_id),active=!checking&&serverReportCurrent(h)
     const summary=[h.region,Array.isArray(h.assigned_agent_ids)?num(h.assigned_agent_ids.length)+(h.assigned_agent_ids.length===1?' workload':' workloads'):''].filter(Boolean).join(' · ')
     const metrics=h.runtime_status?.system_metrics||h.runtime_status?.metrics||{}
@@ -8389,26 +8341,35 @@ function renderWorkloads() {
   const total=fleetData?.agents?.page?.total_items??quick?.total
   const nameOf=a=>a.host_name||hosts.get(a.launcher_host_id)||(a.launcher_host_id?'Assigned server':'Unassigned')
   by('star-count').textContent=validCount(total)&&total>all.length?num(all.length)+' of '+num(total):num(total)
+  const unit=by('star-count-unit')
+  if(unit)unit.textContent=validCount(total)?(total===1?'app':'apps'):''
   const preferences=layoutChoice()
   const fields=[
     ['host','Server','minmax(0,1.1fr)'],['cpu','Host CPU','minmax(0,.78fr)'],
     ['memory','Host memory','minmax(0,.91fr)'],['time','Last report · '+zone(records?.server_now),'minmax(0,1fr)'],
-    ['release','Package','minmax(0,.7fr)']
+    ['release','Release','minmax(0,.7fr)']
   ].filter(([key])=>!Object.hasOwn(optionalColumns,key)||preferences.fields[key])
   const columns=['minmax(0,1.65fr)','minmax(0,1fr)',...fields.map(item=>item[2]),'18px'].join(' ')
   const host=by('star-list')
   if(host.style.getPropertyValue('--star-workload-grid')!==columns)host.style.setProperty('--star-workload-grid',columns)
-  const heading=`<div class="workhead col"><span>Workload</span><span>Status</span>${fields.map(([key,label])=>`<span data-column="${key}">${label}</span>`).join('')}<span></span></div>`
+  const heading=`<div class="workhead col"><span>App</span><span>Status</span>${fields.map(([key,label])=>`<span data-column="${key}">${label}</span>`).join('')}<span></span></div>`
   const measure=value=>Number.isFinite(value)&&value>=0&&value<=100?Math.round(value)+'%':'—'
   const failed=currentRequestFailures()
   const rows=all.filter(a=>[a.name,a.agent_id,nameOf(a),health(a).label,failed.has(a.agent_id)?'Requests failing':''].join(' ').toLowerCase().includes(search)).map(a=>{
     const h=health(a), runtime=displayRuntime(a), services=Object.keys(runtime.services||{})
-    const serviceDetail=runtime.payload_mode==='external-process'?'Observed \u00b7 systemd':services.length?num(runtime.service_count||services.length)+((runtime.service_count||services.length)===1?' service':' services'):typeof a.runtime_profile==='string'?a.runtime_profile:a.health==='healthy'?'App health reported':'Awaiting service details'
-    const detail=[h.label==='Report stale'?'Last reported':'',serviceDetail,workloadPorts(a)].filter(Boolean).join(' \u00b7 ')
+    const whenOld=['Report stale','Offline','Stopped','Unconfirmed','Checking'].includes(h.label)
+    const failures=list(runtime.failed_services).length?runtime.failed_services:services.filter(name=>{
+      const row=runtime.services[name]
+      return row?.alive===false||row?.healthy===false&&!window.ivAwaitingFirstHttpCheck?.(row)
+    })
+    const problem=failures.length&&services.length>1&&!whenOld?failures[0]+' needs attention':''
+    const releaseMismatch=!whenOld&&runtime.payload_mode!=='external-process'&&a.payload_hash&&runtime.payload_hash&&a.payload_hash!==runtime.payload_hash
+    const detail=[whenOld&&workloadPorts(a)?'Last reported':'',workloadPorts(a),problem,releaseMismatch?'Different release reported':''].filter(Boolean).join(' · ')
     const failing=failed.get(a.agent_id)
-    const requestHealth=failing?(failing.intermittent?status('Mixed responses',failing.tone):status('Requests failing','red'))+'<small>Runtime · '+e(h.label)+'</small>':status(h.label,h.color)
+    const disconnected=list(fleetData?.hosts?.items).some(host=>host.host_id===a.launcher_host_id&&host.status==='offline')
+    const requestHealth=failing?status(failing.intermittent?'Mixed responses':'Requests failing',failing.tone):problem?status('Service failed','red'):releaseMismatch?status('Check release','amber'):disconnected&&h.label==='Healthy'?status('App checks passed · server offline','amber'):status(h.label,h.color)
     const values={host:nameOf(a),cpu:measure(a.reported_usage?.cpu),memory:measure(a.reported_usage?.memory),
-      time:epoch(a.runtime_status_at)?localWhen(a.runtime_status_at,records?.server_now):'—',release:clean(runtime?.payload_hash).slice(0,7)||'—'}
+      time:epoch(a.runtime_status_at)?localWhen(a.runtime_status_at,records?.server_now):'—',release:whenOld?'Unconfirmed':releaseMismatch?'Check release':runtime.payload_hash&&runtime.payload_hash===a.payload_hash?(a.app_release?.label||'Assigned version'):'—'}
     const info=fields.map(([key,label])=>`<span class="work-field" data-column="${key}">
       <span class="field-caption">${label}</span><span class="field-value">${e(values[key])}${values[key]==='—'?'<span class="sr">Not reported</span>':''}</span>
     </span>`).join('')
@@ -8432,7 +8393,9 @@ function renderWorkloads() {
     stats.healthy+stats.unhealthy+stats.unknown===(current?all.length:total)
   const totals=by('star-totals')
   totals.hidden=!summary
-  if(summary)draw(totals,`<span>App checks · ${current&&!complete?'Shown here · ':search||!complete?'Whole fleet · ':''}${num(stats.healthy)} healthy · ${num(stats.unhealthy)} unhealthy · ${num(stats.unknown)} unconfirmed</span>${link('View service catalog','catalog')}`)
+  if(summary)draw(totals,`<span>App checks · ${current&&!complete?'Shown here · ':search||!complete?'Whole fleet · ':''}${num(stats.healthy)} healthy · ${num(stats.unhealthy)} unhealthy · ${num(stats.unknown)} unconfirmed</span>`)
+  const detail=by('home-breakdown')
+  if(detail)detail.hidden=!summary
 }
 function reviewSetupReplies(){
   if(!APP_CONFIG.demo_mode||!operating()||!allowed('workspace.read'))return
@@ -8466,8 +8429,8 @@ function historyRows() {
   const group=new Set(uncertain)
   const content=visibleReceipts.filter(record=>!group.has(record)).filter((record,index)=>index<preferred||record.outcome_unknown||['queued','acknowledged'].includes(record.status)).map(record=>{
     const info=window.ivReceiptSummary(record)
-    let title=[record.command||'Operation',info.target].filter(Boolean).join(' · ')
-    let detail=[info.issuer,info.status,info.reason].filter(Boolean).join(' · ')
+    let title=[actionName(record),info.target].filter(Boolean).join(' · ')
+    let detail=[info.status,record.outcome_unknown?'Check the result before trying again.':record.status==='failed'?'Review the latest app status.':''].filter(Boolean).join(' · ')
     if(automatic(record)){
       const expired=record.status==='failed'&&!record.outcome_unknown&&!record.acked_at&&!record.first_offer_at&&
         record.error?.startsWith('Automatic starter setup expired before dispatch.')
@@ -8483,18 +8446,29 @@ function historyRows() {
   const setup=uncertain.length?row(uncertain.length===1?'One setup reply missing':num(uncertain.length)+' setup replies missing',
     'The launcher did not confirm these earlier commands in time. Check current app health in Workloads.',
     'history','missing-setup'):''
-  draw(section,`<div class="sect"><h2>Recent operations</h2>${arrow('View all','go:trust-receipts')}</div>`+
-    (setup+content||`<p class="pad padtop">${fleetData?'No retained command receipts in this scope.':'Waiting for command receipts…'}</p>`))
+  section.hidden=(!uncertain.length&&!content)||!!ws.context.synthetic
+  if(section.hidden)return
+  draw(section,`<div class="sect"><h2>Recent changes</h2>${arrow('View all','go:trust-receipts')}</div>`+
+    (setup+content||`<p class="pad padtop">${fleetData?'No recent actions for this selection.':'Loading recent activity…'}</p>`))
 }
 function renderFleet() {
   const inv=scope().kind==='fleet'?latest.quickStatus?.inventory||latest.lastStatus?.inventory:null
   const count=fleetData?.agents?.page?.total_items??inv?.agents,hosts=fleetData?.hosts?.page?.total_items??inv?.hosts
-  draw(by('star-description'),fleetPanel&&!matchesFocus(scope())?`<span class="inline">${icon('box',15)}Showing ${e(scope().label)} only ${plain('Show entire fleet','reset-scope','layers')}</span>`:!by('star-scale')?.hidden?`<span class="inline">${icon('layers',15)}${e(workspace)}</span>`:
-    `<span class="inline">${icon('layers',15)}${e(workspace)} <span class="sep">/</span> ${num(count)} workload${count===1?'':'s'}
-    <span class="sep">/</span>${num(hosts)} server${hosts===1?'':'s'}</span>`)
+  const description=by('star-description')
+  description.hidden=!fleetPanel||matchesFocus(scope())
+  if(!description.hidden)draw(description,`<span class="inline">${icon('box',15)}${e(scope().label)} only ${plain('All apps','reset-scope','layers')}</span>`)
   const at=records?.server_now||latest.quickStatus?.server_time||latest.lastOperations?.generated_at
   draw(by('star-snapshot'),epoch(at)?`${icon('clock',14)} <time datetime="${iso(at)}">${clock(at)} ${zone(at)}</time>`:'')
-  alertList();renderChart();renderServers();renderWorkloads();historyRows()
+  alertList();renderWorkloads();historyRows()
+  const layout=layoutChoice()
+  const showTraffic=layout.traffic===true
+  const showServers=layout.servers===true||!!refreshError
+  by('star-grid').hidden=!showTraffic&&!showServers
+  by('star-traffic').hidden=!showTraffic
+  by('star-servers').hidden=!showServers
+  by('star-grid').classList.toggle('single-panel',!showTraffic||!showServers)
+  if(showTraffic)renderChart()
+  renderServers()
   motion.ready()
   const box=by('star-empty')
   box.hidden=hosts!==0||count!==0
@@ -8503,12 +8477,11 @@ function renderFleet() {
     draw(box,empty('Focused workload unavailable','Clear focus to see the current fleet.',btn('Clear focus','clear-focus','x')))
     return
   }
-  if(!box.hidden) draw(box,`${glyph('server')}<h2>Connect your first server</h2><p>Register a Linux server and install its launcher. You can add a workload once it reports.</p>
+  if(!box.hidden) draw(box,`${glyph('server')}<h2>Connect your first server</h2><p>Name your Linux server and run setup there. Then add an app.</p>
     <div class="actions">${allowed('fleet.manage')?btn('Register server','add-server','plus','primary'):''}${allowed('release.manage')?btn('Open setup','setup','terminal'):''}${link('Read setup guide','docs','book-open')}</div>`)
 }
 function render() {
   if(!mapVisible)closeMap()
-  renderFleetSummary()
   if(!operating())return
   fleetWarning()
   const s=scope()
@@ -8550,8 +8523,15 @@ function renderIncidents() {
     selected.kind==='launcher'&&item.host_id===selected.id||selected.kind==='selection'&&
       (selected.selectionType==='launcher'?list(selected.hostIds).includes(item.host_id):list(selected.ids).includes(item.agent_id)))
   const historical=incidents.filter(historicalIncident),active=incidents.filter(r=>!historicalIncident(r))
+  const visible=active.slice(0,incidentLimit)
+  const requests=JSON.stringify([...new Set(visible.filter(row=>row.agent_id&&row.host_id&&(row.synthetic||!reportMissing(row,null,true)))
+    .map(row=>JSON.stringify([row.agent_id,row.host_id])))])
+  if(requests!==node.dataset.appRequests){
+    node.dataset.appRequests=requests
+    window.renderIncidentCommand?.()
+  }
   draw(node,`<div class="stack">${active.slice(0,incidentLimit).map(alertMarkup).join('')||
-    note(records?historical.length?'Recovered request incidents are in history below. Current health is shown on each workload.':'No retained HTTP 5xx responses were returned for this scope. Other incident signals are listed below.':'Reading gateway incidents…')}
+    (records?'':note('Checking recent requests…'))}
     ${historicalAlerts(historical)}
     ${active.length>incidentLimit?plain('Show more · '+num(incidentLimit)+' of '+num(active.length),'more-incidents','list'):''}
     ${sourceNavigation('route')}${sourceNavigation('source')}</div>`)
@@ -8837,56 +8817,6 @@ function fleetSnapshot(){
     current:age(h?.at||full?.server_time||at)>=-5&&age(h?.at||full?.server_time||at)<70,inv:inTime(full?.server_time)?inv:null,
     inventoryAt:epoch(full?.server_time),activity,canReadActivity,freshOps}
 }
-function headlineTotals(s){
-  const {h,servers,inv,stats}=s
-  const label=(n,word)=>validCount(n)?num(n)+' '+(n===1?word.replace(/\bprocesses\b/g,'process').replace(/\b(versions|reports|routes|gateways|workloads|incidents|errors|events|agents|servers)\b/g,x=>x.slice(0,-1)):word):''
-  const count=(n,word)=>label(n,word+(n===1?'':'s'))
-  const available=s.current
-  const affected=available&&scope().kind==='fleet'&&activeView==='overview'?[...currentRequestFailures().values()]:[]
-  const failing=affected.some(s=>s.traffic==='failed')
-  const core=[count(h?.total,'workload'),failing?'Requests failing':affected.length?'Mixed responses':available?label(h?.bad,'unhealthy'):'',available&&h?.unknown?label(h.unknown,'unconfirmed'):'']
-  if(!available)return [count(h?.total,'workload'),'Last report only']
-  const category={
-    launcher:[count(servers?.total,'server'),label(servers?.online,'online'),label(servers?.offline,'offline')],
-    'capacity-audit':[count(servers?.total,'server'),label(inv?.audited_hosts,'audited'),label(servers?.offline,'offline')],
-    'cache-queue':[label(inv?.cache_proof,'with cache'),label(inv?.cached_versions,'saved versions'),label(inv?.queued_events,'queued reports')],
-    'gateway-routes':[label(inv?.routes,'reported routes'),label(inv?.gateways,'reported gateways'),count(h?.total,'workload')],
-    'process-supervisor':[label(inv?.supervised_services,'reported processes'),count(h?.total,'workload'),label(h?.bad,'unhealthy workloads')],
-    'runtime-evidence':[count(servers?.total,'server'),label(inv?.online_agents,'agents online'),label(inv?.queued_events,'reports queued')],
-    'updates':[count(h?.total,'workload'),label(inv?.online_agents,'agents online'),label(servers?.offline,'servers offline')],
-    'rollout':[count(h?.total,'workload'),count(servers?.total,'server'),label(servers?.offline,'offline')],
-    'incidents':[s.freshOps?label(stats?.open_incidents,'open incidents'):'',label(h?.bad,'unhealthy workloads'),label(servers?.offline,'servers offline')],
-    'security':[s.activity?label(stats.security_events_5m,'security events in 5 min'):'',label(inv?.routes,'routes'),count(h?.total,'workload')],
-    'app-logs':[count(h?.total,'workload'),label(h?.bad,'unhealthy'),s.activity?label(stats.runtime_errors_5m,'app and runtime errors in 5 min'):''],
-    'console':[s.activity?label(stats.runtime_errors_5m,'app and runtime errors in 5 min'):'',label(inv?.queued_events,'reports queued'),count(h?.total,'workload')],
-    'internal-network':[count(servers?.total,'server'),label(inv?.online_agents,'agents online'),label(inv?.queued_events,'reports queued')],
-    'network':[count(h?.total,'workload'),label(inv?.routes,'reported routes'),label(h?.bad,'unhealthy workloads')],
-    'pipeline-logs':[count(h?.total,'workload'),label(inv?.queued_events,'reports queued'),label(servers?.online,'servers online')],
-    'pipelines':[count(h?.total,'workload'),label(inv?.routes,'reported routes'),label(servers?.online,'servers online')]
-  }
-  const scoped=scope().kind!=='fleet'
-  const items=(!scoped&&category[activeView]||core).filter(Boolean)
-  const lost=s.activity&&s.ops?.telemetry_drop_coverage?.recent_drops_known
-  if(!scoped&&validCount(lost)&&lost>0)items.splice(1,0,label(lost,'dropped reports'))
-  if(!scoped&&activeView==='overview'&&servers)items.push(num(servers.online)+' of '+num(servers.total)+(servers.total===1?' server online':' servers online'))
-  return (items.length?items:core.filter(Boolean)).slice(0,4)
-}
-function renderFleetSummary(){
-  const holder=by('star-scale')
-  if(!holder)return
-  const snapshot=fleetSnapshot()
-  const visible=!!((snapshot?.h || snapshot?.servers) && activeView && permitted(activeView))
-  holder.hidden=!visible
-  if(!visible){draw(holder,'');return}
-  const single=scope().kind!=='fleet'
-  const totals=headlineTotals(snapshot)
-  const concern=snapshot.current && !!(snapshot.h?.bad || snapshot.servers?.offline || !single&&activeView==='overview'&&currentRequestFailures().size)
-  const info=single?'':totals.map((n,i)=>`<span class="fleet-stat" data-rank="${i}">${e(n)}</span>`).join('')
-  draw(holder,`<button type="button" data-star="fleet-summary" aria-haspopup="dialog" class="fleet-summary-button${single?' compact':''}">
-    <span class="fleet-summary-label">${icon('layers',16,concern?'amber':'dim')}Fleet summary</span>
-    ${info}<span class="fleet-summary-end">${snapshot.clock?`<time datetime="${e(iso(snapshot.clock))}">${e(localWhen(snapshot.clock))}</time>`:''}${icon('chevron-right',15,'dim')}</span>
-  </button>`)
-}
 function openFleetSummary(){
   const data=fleetSnapshot()
   if(!data)return toast('Fleet reports are not available yet.','info')
@@ -8899,30 +8829,26 @@ function openFleetSummary(){
       </${can?'button':'div'}>`
   }
   const sections=[]
-  if(h)sections.push(`<section><h3>${value(h.total)} workload${h.total===1?'':'s'}</h3>
+  if(h)sections.push(`<section><h3>${value(h.total)} app${h.total===1?'':'s'}</h3>
     ${measure('Healthy',value(h.healthy),'deployments')}
     ${measure('Reported unhealthy',value(h.bad),'incidents',current&&h.bad?'red':'')}
-    ${measure('Unconfirmed',value(h.unknown),'catalog',current&&h.unknown?'amber':'')}</section>`)
+    ${measure('Unconfirmed',value(h.unknown),'deployments',current&&h.unknown?'amber':'')}</section>`)
   if(servers)sections.push(`<section><h3>${value(servers.total)} server${servers.total===1?'':'s'}</h3>
     ${measure('Online',value(servers.online),'launcher')}
     ${measure('Offline',value(servers.offline),'launcher',current&&servers.offline?'amber':'')}
     ${measure('Capacity audited',value(inv?.audited_hosts),'capacity-audit')}</section>`)
   if(allowed('logs.read'))sections.push(`<section><h3>Received in 5 minutes</h3>
     ${measure('Gateway requests',canReadActivity?value(stats.requests_5m):'Unreported','network')}
-    ${activity&&data.ops?.telemetry_drop_coverage?.recent_drops_known>0?measure('Dropped reports',value(data.ops.telemetry_drop_coverage.recent_drops_known),'cache-queue','amber'):''}
+    ${activity&&data.ops?.telemetry_drop_coverage?.recent_drops_known>0?measure('Dropped reports',value(data.ops.telemetry_drop_coverage.recent_drops_known),'console','amber'):''}
     ${measure('Security events',activity?value(stats.security_events_5m):'Unreported','security')}
     ${measure('App and runtime errors',activity?value(stats.runtime_errors_5m):'Unreported',null)}
     <div class="fleet-log-links">
       ${permitted('app-logs')?btn('Application logs','fleet-go:app-logs','terminal','plain small'):''}
       ${permitted('console')?btn('Runtime logs','fleet-go:console','list','plain small'):''}
     </div></section>`)
-  if(inv)sections.push(`<section><h3>Last reported by agents</h3>
-    ${measure('Processes',value(inv.supervised_services),'process-supervisor')}
-    ${measure('Routes',value(inv.routes),'gateway-routes')}
-    ${measure('Queued reports',value(inv.queued_events),'cache-queue')}</section>`)
   const examples=list(latest.quickStatus?.overview?.rows).filter(r=>r.status==='online'&&r.health==='unhealthy'&&r.agent_id)
   const attention=current && examples.length && h?.bad && h.at===epoch(latest.quickStatus?.server_time)?
-    `<section class="fleet-examples"><h3>Workloads to inspect</h3>${examples.slice(0,3).map(r=>row(r.name||'Workload',r.host_name||'Server unconfirmed','box',actionKey('agent',r.agent_id,r.launcher_host_id||'',r.name||'Workload'))).join('')}</section>`:''
+    `<section class="fleet-examples"><h3>Apps to inspect</h3>${examples.slice(0,3).map(r=>row(r.name||'Workload',r.host_name||'Server unconfirmed','box',actionKey('agent',r.agent_id,r.launcher_host_id||'',r.name||'Workload'))).join('')}</section>`:''
   const age=current?'':'Historical snapshot. Current health is unconfirmed. '
   const timings=[data.clock?'As of '+stamp(data.clock):'',
     canReadActivity&&Math.abs(epoch(data.ops.generated_at)-data.clock)>15?'Activity through '+stamp(data.ops.generated_at):''].filter(Boolean)
@@ -8977,16 +8903,16 @@ function routeStatus(r,agent,op){
   const snapshot={local,traffic,https,progress,receipt,pending,latest,serving,complete,publicComplete,stale,differentServer,intermittent}
   // Summaries describe the observed state. They never select a control or a fix.
   const result=(key,tone,title,hint)=>({...snapshot,key,tone,title,hint})
-  if(r.synthetic)return result('sample','red','Sample · '+req+' returned HTTP '+r.status,
-    'Illustrative request and local check from this sample workspace. No live service was contacted or changed.')
+  if(r.synthetic)return result('sample','red',r.path==='/health'?'The health check failed':'A request failed',
+    req+' returned HTTP '+r.status+'. The cause is unknown.')
   if(differentServer)
     return result('stale','amber','Recovery unverified','A different server recorded this request. Check the current workload before restarting it.')
   if(stale)return result('stale','amber','Recovery unverified','No current report from '+(r.host_name||'the server')+'.')
   if(receipt?.outcome_unknown || (op?.blocked&&!receipt&&!op.command))
     return result('uncertain','amber','Restart unconfirmed','The last restart has no confirmed result.')
   if(pending){
-    if(receipt?.status==='acknowledged')return result('offered','blue','Waiting for the agent','The agent was offered the restart. It hasn’t confirmed it yet.')
-    return result('queued','blue','Restart requested','Waiting for the agent to pick up the request.')
+    if(receipt?.status==='acknowledged')return result('offered','blue','Waiting for the server','The server has the restart request. It hasn’t reported the result yet.')
+    return result('queued','blue','Restart requested','Waiting for '+(r.host_name||'the server')+' to receive the request.')
   }
   const afterRestart=epoch(r.replacement_at)&&epoch(r.evidence?.traffic?.at)>epoch(r.replacement_at)
   if(intermittent){
@@ -8995,7 +8921,7 @@ function routeStatus(r,agent,op){
       last+(traffic==='passed'?' Other requests failed in the last minute.':' Failures resumed after a success in the last minute.'))
   }
   if(traffic==='failed'&&workloadAt&&workloadAt>=(epoch(r.replacement_at)||0)&&epoch(r.evidence?.traffic?.at)>workloadAt)
-    return result('still-failing','red',req+' is still failing','The workload restarted, but this route still returns HTTP '+(r.latest_failure_status||r.status)+'.')
+    return result('still-failing','red',req+' is still failing','The server reported a restart, but requests still return HTTP '+(r.latest_failure_status||r.status)+'.')
   if(traffic==='failed'&&afterRestart)return result('still-failing','red',req+' is still failing',
     'The replacement started. A later request returned HTTP '+(r.latest_failure_status||r.status)+' at '+localWhen(r.evidence.traffic.at,now)+'.')
   if(latest&&traffic==='failed')return result('newer','red',req+' is failing','A newer request returned HTTP '+latest.status+' at '+localWhen(latest.at,now)+'.'+(r.latest_gateway_observation?' '+r.latest_gateway_observation:''))
@@ -9014,7 +8940,8 @@ function routeStatus(r,agent,op){
         (local==='passed'?' The app passed its separate health check.':
           local==='failed'?' Its local health check also failed.':''):
       'The server reported that the process stopped or its local check failed.'
-    return result('failure','red',traffic==='failed'?req+' is failing':'The app failed its health check',hint)
+    return result('failure','red',traffic==='failed'?(r.path==='/health'?'The health check failed':'An app request failed'):'The app failed its health check',
+      traffic==='failed'?req+' · '+hint:hint)
   }
   if(https==='failed')return result('https-failed','red','The HTTPS check failed',
     serving?'App health and recent traffic passed. The public check failed.':'The latest public check failed.')
@@ -9135,28 +9062,33 @@ function latestHostUsage(r,info){
   if(info.stale||!allowed('workspace.read')||!sample||sample.scope!=='agent_host'||
     !epoch(sample.sampled_at)||epoch(sample.sampled_at)!==epoch(r.report_at))return ''
   const values=[['CPU',sample.cpu],['Memory',sample.memory],
-    ['Agent disk',sample.disk_scope==='agent_filesystem'?sample.disk:null]]
+    ['App disk',sample.disk_scope==='agent_filesystem'?sample.disk:null]]
     .filter(([,value])=>Number.isFinite(value)&&value>=0&&value<=100)
   if(!values.length)return ''
-  const tip='Percent used on the filesystem where the workload agent runs. A database may use a different volume or have its own limit.'
+  const tip='Space used on the server’s app filesystem. A database can use a separate volume.'
   return `<div class="host-usage"><span>${icon('server',14)} ${e(r.host_name||'Server')}</span>
-    ${values.map(([label,n])=>`<span${label==='Agent disk'?' tabindex="0" data-work-hint="'+e(tip)+'"':''}>${label} <b>${n.toLocaleString(undefined,{maximumFractionDigits:1})}%</b>${label==='Agent disk'?icon('info',13):''}</span>`).join('')}</div>`
+    ${values.map(([label,n])=>`<span${label==='App disk'?' tabindex="0" data-work-hint="'+e(tip)+'"':''}>${label} <b>${n.toLocaleString(undefined,{maximumFractionDigits:1})}%</b>${label==='App disk'?icon('info',13):''}</span>`).join('')}</div>`
 }
 function incidentNow(r,info,agent){
-  const symbol={red:'circle-alert',amber:'triangle-alert',green:'circle-check',blue:'activity'}[info.tone]
+  const simulation=r.synthetic?practiceHeadline(agent,r):null
+  const headline=simulation||info
+  const symbol={red:'circle-alert',amber:'triangle-alert',green:'circle-check',blue:'activity'}[headline.tone]
   const time=epoch(info.stale?r.report_at:r.last_checked_at)
-  const label=r.synthetic?'Sample observation':info.stale?'Last report':'Last check'
+  const label=simulation?'Original failure':r.synthetic?'Example':info.stale?'Last report':'Last check'
   const shared=sharedPaths(r,info.stale)
   const mapping=shared?`<span class="micro incident-mapping">${icon('route',14)} Process ${e(r.service)} also serves ${e(shared)}</span>`:''
   const caution=(info.receipt?.status==='completed'||r.workload_restart?.status==='completed'||epoch(r.replacement_at))&&info.serving?
     `<p class="recovery-limit">A restart can restore service temporarily. These checks can’t confirm a permanent fix.</p>`:''
+  const checks=`<div class="incident-checks" role="group" aria-label="${r.synthetic?'Original sample checks':'Current checks'}">${checkSummary(r,info,agent)}</div>`
   return `<section class="incident-now panel" data-state="${e(info.key)}" aria-labelledby="incident-now-heading">
-    <div class="incident-main"><div class="incident-meta"><span class="eyebrow">Now</span>${time?`<span>${label} · <time datetime="${e(iso(time))}">${e(localWhen(time,records?.server_now))}${localWhen(time,records?.server_now)===clock(time)?' '+e(zone(time)):''}</time></span>`:''}
+    <div class="incident-main"><div class="incident-meta"><span class="eyebrow">${simulation?'Simulation':r.synthetic?'Sample':'Now'}</span>${time?`<span>${label} · <time datetime="${e(iso(time))}">${e(localWhen(time,records?.server_now))}${localWhen(time,records?.server_now)===clock(time)?' '+e(zone(time)):''}</time></span>`:''}
       ${btn('','refresh','refresh-cw','icon plain','aria-label="Refresh status" data-work-hint="Refresh the latest reports. No process will restart."')}</div>
-      <div class="incident-lead">${glyph(symbol,info.tone,true)}<div class="incident-words">
-        <h2 id="incident-now-heading">${e(info.title)}</h2><p>${e(info.hint)}</p>${mapping}${latestHostUsage(r,info)}${caution}</div></div>
+      <div class="incident-lead">${glyph(symbol,headline.tone,true)}<div class="incident-words">
+        <h2 id="incident-now-heading">${e(headline.title)}</h2><p>${e(headline.hint)}</p>${mapping}${caution}</div></div>
     </div>
-    <div class="incident-checks" role="group" aria-label="Current checks">${checkSummary(r,info,agent)}</div>
+    ${incidentGuide(r,info,agent)}
+    ${simulation?`<details class="original-checks" id="practice-original"><summary>Original sample · GET /health returned HTTP 503</summary>${checks}</details>`:
+      `<details class="original-checks" id="incident-checks-${e(attr(r.request_id))}"><summary>${r.synthetic?'Sample checks':'Health and traffic checks'}</summary>${checks}${latestHostUsage(r,info)}</details>`}
   </section>`
 }
 // Show a bounded comparison of actual, redacted gateway examples from the
@@ -9211,19 +9143,23 @@ function workloadRestart(agent,r,info){
   const trafficAt=epoch(r.evidence?.traffic?.at)
   const newer=doneAt&&trafficAt>doneAt&&(!sample||trafficAt>epoch(last.at))
   const known=newer&&!info.stale&&['passed','failed'].includes(info.traffic)
-  const when=epoch(cmd.completed_at||cmd.failed_at||cmd.updated_at||cmd.issued_at)
   const result=known?'The traffic check for '+requestLabel(r)+' '+info.traffic+' after the restart. No matching response details are available.':
     newer?'We could not confirm the latest traffic result for '+requestLabel(r)+' after the restart.':
     sample?requestLabel(r)+' returned HTTP '+last.status+' at '+localWhen(last.at,records?.server_now)+' after the restart.':
     done?'No later response has been recorded for '+requestLabel(r)+'.':
-    cmd.error|| (state==='Queued'?'Waiting for '+(r.host_name||'the server')+' to acknowledge the command.':
-    state==='Acknowledged'?'The server acknowledged the command. Completion is unconfirmed.':
+    cmd.error|| (state==='Queued'?'Waiting for '+(r.host_name||'the server')+' to pick up the restart.':
+    state==='Acknowledged'?'The server received the request. Completion is unconfirmed.':
     state==='Cancelled'?'The restart was cancelled.':state==='Failed'?'The server reported a failed restart.':'The restart outcome is unconfirmed.')
   const tone=waiting?'blue':!done?'red':info.complete?'green':''
   const resultTone=(newer?known&&info.traffic==='failed':sample&&last.status>=500)?'red':''
+  const restarted=runningAfterRestart(agent,cmd)
+  const heading=waiting?'Restarting '+(agent.name||'the app')+'…':
+    done?(restarted?resultTone?'The app restarted, but requests are still failing':'Your app restarted successfully':'The server reported a restart'):
+    state==='Failed'?'The restart failed':state==='Cancelled'?'Restart cancelled':'Restart unconfirmed'
+  const help=done&&!sample&&!newer?' Try a new request and refresh.':''
   return `<section class="panel recovery workload-restart ${tone}" aria-label="Workload restart">
-    <div class="row"><div><h2 role="status">Workload restart · ${e(state)}${when?' · '+e(localWhen(when,records?.server_now)):''}</h2>
-    <p class="${resultTone}">${e(result)}</p></div><div class="actions">${plain('View receipt',actionKey('receipt',cmd.command_id),'receipt')}
+    <div class="row"><div><h2 role="status">${e(heading)}</h2>
+    <p class="${resultTone}">${e(result+help)}</p></div><div class="actions">${plain('Details',actionKey('receipt',cmd.command_id),'list')}
     ${waiting?btn('Check status','refresh','refresh-cw'):''}</div></div>${workloadSteps(cmd,r,info)}</section>`
 }
 function incidentHistory(r,info,other){
@@ -9245,12 +9181,12 @@ function incidentHistory(r,info,other){
     const name=cmd.service||'Process'
     const summary=cmd.outcome_unknown?'Restart result unconfirmed for '+name+'.':
       cmd.status==='completed'?'Restarted '+name+' on '+(cmd.launcher_host_id===r.host_id && r.host_name||'the assigned server')+'.':
-      cmd.status==='acknowledged'?'Restart offered to the agent for '+name+'.':
+      cmd.status==='acknowledged'?'Restart sent to the server for '+name+'.':
       cmd.status==='queued'?'Restart requested for '+name+'.':'Restart '+cmd.status+' for '+name+'.'
     events.push(item(cmd.completed_at||cmd.updated_at||cmd.issued_at,summary,
       cmd===received?'':plain('View receipt',actionKey('receipt',cmd.command_id),'receipt')))
   }
-  events.sort((a,b)=>(epoch(b.at)||0)-(epoch(a.at)||0))
+  events.sort((a,b)=>(epoch(a.at)||0)-(epoch(b.at)||0))
   const upstream=r.upstream_status?'HTTP '+r.upstream_status:'Unreported'
   const policy=r.decision==='allow'?'Allowed':clean(r.decision)||'Unreported'
   const logs=serviceOutput(r)
@@ -9268,15 +9204,330 @@ function incidentHistory(r,info,other){
   const alerts=recent.filter(x=>priority(x)<2)
   const nearby=(alerts.length?alerts:recent).sort((a,b)=>priority(a)-priority(b)||distance(a)-distance(b)).slice(0,4)
     .sort((a,b)=>epoch(b.at)-epoch(a.at))
+  const clue=r.synthetic?sampleLogClue(r):''
   const output=nearby.length?`<section class="near-output" aria-label="Application output around the request">
     <div class="near-heading"><h3>Application output</h3><span>${e(r.service)} · Within 5 seconds of ${e(localWhen(r.observed_at,records?.server_now))}</span></div>
+    ${clue?'<p class="bodycopy">'+e(clue)+'</p>':''}
     ${nearby.map(row=>`<div class="near-row" data-level="${priority(row)===0?'error':'other'}"><time datetime="${e(iso(row.at))}">${e(localWhen(row.at,records?.server_now))}</time><span class="near-message"><code>${e(row.display||row.detail)}</code>${repeatBadge(row)}</span></div>`).join('')}
     </section>`:''
   const missing=!output&&linked&&r.service?`<p class="no-nearby">No saved application output for ${e(r.service)} within 5 seconds of this request.</p>`:''
-  return `<div class="incident-past"><div class="past-title"><h2>What happened</h2><span>Newest first · ${e(zone(records?.server_now))}${icon('arrow-down',13)}</span></div>
+  return `<div class="incident-past"><div class="past-title"><h2>${r.synthetic?'Original sample failure':'What happened'}</h2><span>Oldest first · ${e(zone(records?.server_now))}${icon('arrow-down',13)}</span></div>
     ${events.map(row=>row.html).join('')}${evidence}${output||missing}
     <div class="evidence-links">${plain('Request details','request-detail','file-search')}${linked}${reportLink(r)}</div>
-    ${nearbyRequests(r)}${recentOutcomes(r)}</div>`
+    ${r.synthetic?'':nearbyRequests(r)+recentOutcomes(r)}</div>`
+}
+
+// incident-guide
+// Practice steps live only in this page. Never update an observation, receipt,
+// release decision or health state, even in the synthetic workspace.
+let practice=null,practiceReview=null
+function workBinding(agent,r){
+  return JSON.stringify([agent?.agent_id,agent?.launcher_host_id,agent?.payload_hash,r?.request_id,r?.service,agent?.operator_stopped])
+}
+function sampleCase(agent,r){
+  return operating()&&allowed('logs.read')&&allowed('workloads.control')&&ws.context.synthetic===true&&
+    records?.synthetic===true&&agent?.synthetic===true&&r?.synthetic===true&&r.demo_read_only===true&&
+    r.method==='GET'&&r.path==='/health'&&r.status===503&&!!r.request_id&&r.request_id===selectedRequest&&
+    r.agent_id===agent.agent_id&&r.host_id===agent.launcher_host_id&&r.observed_host_id===r.host_id&&
+    !!r.host_id&&!!r.payload_hash&&r.payload_hash===agent.payload_hash&&!refreshError&&!detailError
+}
+function practiceState(agent,r){
+  return practice?.binding===workBinding(agent,r)?practice.at:0
+}
+function practiceAction(agent,r,inline=false){
+  const step=practiceState(agent,r)
+  const [label,action,ic]=[
+    ['Simulate restart','review','rotate-cw'],['Simulate restart','review','rotate-cw'],
+    ['Read server report','report','server'],['Check new GET /health','check','activity'],['Repeat simulation','reset','rotate-ccw']
+  ][step]
+  const binding='data-binding="'+e(workBinding(agent,r))+'"'
+  const main=btn(label,'practice:'+action,ic,inline?'primary':'',(inline?'id="practice-control" ':'')+binding+
+    (action==='review'?' aria-haspopup="dialog"':''))
+  const diagnose=step===0?btn('Diagnose','practice:diagnose','stethoscope','',binding):''
+  return main+diagnose+(step&&step<4?plain('Reset','practice:reset','',binding):'')
+}
+function sampleActions(agent,r){
+  const preview=(verb,label)=>btn(label,'preview-work:'+verb,'','','aria-haspopup="dialog" data-binding="'+e(workBinding(agent,r))+'"')
+  return `<section class="work-settings"><h3>Practice recovery</h3>
+    <p class="bodycopy">Simulated here only. Preview the controls or follow this example. The homepage story uses a different app.</p>
+    <div class="actions">${practiceAction(agent,r)}${preview('doctor','Preview diagnosis')}${preview('restart','Preview restart')}</div></section>`
+}
+function previewWork(verb,binding){
+  const agent=selectedAgent(),r=selectedReport()
+  if(!sampleCase(agent,r)||binding!==workBinding(agent,r)||!['doctor','restart'].includes(verb))return
+  // Open the same review used by Processes, without entering a command path.
+  return reviewFleetTargets(verb==='doctor'?'Diagnose workload':'Restart workload','workload',[r.agent_id],
+    {rowName:agent.name,reviewedWorkload:{...agent,host_label:r.host_name}})
+}
+function practiceStep(action,binding){
+  const agent=selectedAgent(),r=selectedReport()
+  if(!onOverview()||!sampleCase(agent,r)||binding!==workBinding(agent,r))
+    return toast('This sample changed. Reopen the investigation.','error')
+  const step=practiceState(agent,r)
+  if(step<=1&&action==='review'){
+    practiceReview={binding,step}
+    const target=(agent.name||r.name)+' on '+r.host_name
+    sheet('Simulate restart?',`<p class="bodycopy">Restarting ${e(target)} briefly interrupts all its services and routes. It runs the same release.${step===1?' This example reopens the database connections.':''}</p>
+      ${note('Sample only. Nothing leaves this tab. Check the next request after the server reports back.')}
+      <div class="footactions">${btn('Cancel','close')}${btn('Simulate restart request','practice:request','rotate-cw','primary','data-binding="'+e(binding)+'"')}</div>`,
+      {lead:target,focus:'.footactions [data-star="close"]',trigger:by('practice-control')||by('incident-controls')})
+    return
+  }
+  const requested=action==='request'
+  if(requested){
+    if(step>1||practiceReview?.binding!==binding||practiceReview.step!==step)return
+  }else if(action!=='reset'&&action!==['diagnose',null,'report','check'][step])return
+  practiceReview=null
+  practice=action==='reset'?null:{binding,at:requested?2:step+1,diagnosed:action==='diagnose'||(!!step&&practice?.diagnosed===true)}
+  renderDetail(scope())
+  const next=by('practice-control')
+  next?.focus({preventScroll:true})
+  next?.scrollIntoView({block:'nearest'})
+  const result=practiceHeadline(agent,r)
+  announce(result?'Simulation · '+result.title+'. '+result.hint:'Simulation reset')
+}
+function sampleLogClue(r){
+  return sampleCase(selectedAgent(),r)?'Simulated app log · All database connections are busy. The health check timed out waiting for one.':''
+}
+function practiceHeadline(agent,r){
+  if(!sampleCase(agent,r))return null
+  const stage=practiceState(agent,r)
+  const next=[
+    null,
+    ['amber','The app ran out of database connections','The database responds. Restarting the app would reopen its connections.'],
+    ['blue','Restart requested','No result yet. Wait for a server report before checking the route.'],
+    ['blue','Restart complete','The local check passed. Look for a new request through the gateway.'],
+    ['green','The new health check passed','A new GET /health returned HTTP 200. This simulation covers one route. Public HTTPS wasn’t checked.']
+  ][stage]
+  if(!next)return null
+  const [tone,title,hint]=next
+  return {stage,tone,title,hint}
+}
+function practiceStory(agent,r){
+  const step=practiceState(agent,r)
+  const entries=[
+    sampleLogClue(r),
+    'Diagnosis · The app kept stale connections after a disconnect. Its connection handling still needs review.',
+    'Restart requested'+(step===2?' · Waiting for the server. No result yet.':'.'),
+    'Server report · Restart complete. The local check passed.'+(step===3?' A new gateway request is still needed.':''),
+    'Later request · A new GET /health returned HTTP 200 through the same gateway.'
+  ]
+  const history=step?'<ol>'+entries.slice(practice?.diagnosed?0:2,step+1).map(line=>'<li>'+e(line)+'</li>').join('')+'</ol>':''
+  return `<div class="practice-story" id="practice-story">${step>1?
+    `<details id="practice-history"><summary>Simulation steps · ${e(agent.name)} on ${e(r.host_name)}</summary>${history}</details>`:
+    step?history:''}</div>`
+}
+function incidentRelease(id,host,request){
+  const agent=selectedAgent(),r=selectedReport()
+  if(!agent||!r||r.request_id!==request||agent.agent_id!==id||agent.launcher_host_id!==host||!permitted('updates'))
+    return toast('The assignment changed. Reopen this workload.','error')
+  toScope('agent',id,agent.name,host,'updates')
+}
+function appTools(agent,r,info={}){
+  const s=scope(),sample=sampleCase(agent,r)
+  const blocked=sample?'':workloadBlock(agent,s,r)
+  const recovered=info.complete||info.serving
+  const links=[]
+  if(allowed('logs.read')&&permitted('app-logs')){
+    if(r?.request_id&&r.request_id===selectedRequest)links.push(btn('App logs','logs-at','terminal'))
+    else if(agent)links.push(link('App logs','app-logs','terminal',''))
+  }
+  if(agent&&permitted('updates')&&permitted('deployments'))
+    links.push(r?plain('Release',actionKey('incident-release',agent.agent_id,agent.launcher_host_id,r.request_id),'package'):link('Releases','updates','package'))
+  if(agent&&permitted('security')&&allowed('security.manage'))
+    links.push(plain('Rate limits','app-rate','gauge'))
+  const failing=r&&!recovered||!r&&agent?.health==='unhealthy'
+  let controls='',message=''
+  if(sample){
+    controls=practiceAction(agent,r,true)
+    message=practiceStory(agent,r)
+  }else if(agent?.operator_stopped===true&&!workloadBlock(agent,s,r,fleetData,true)){
+    controls=wholeButton('Start app','restart','play',agent,r,'primary')
+    message='<p>Start all services on the assigned server using the same release.</p>'
+  }else if(blocked){
+    if(!recovered&&(failing||!ws.context.synthetic))message='<p>'+e(blocked)+'</p>'
+  }else if(!recovered){
+    const restart=wholeButton('Restart','restart','rotate-cw',agent,r,failing?'primary':'')
+    const diagnose=wholeButton('Diagnose','doctor','stethoscope',agent,r)
+    controls=restart+diagnose
+    if(failing)message='<p>'+e((ws.context.demo?'Connected test · ':'')+
+      'Restart briefly interrupts all services in '+(agent.name||'this app')+'.')+'</p>'
+  }
+  return `<div class="incident-next"><div class="actions">${controls}${links.join('')}</div>${message}</div>`
+}
+function incidentGuide(r,info,agent){
+  return appTools(agent,r,info)
+}
+
+// app-releases
+// App versions belong to assignments. A release label is a convenience,
+// never the identity used to approve, compare or deliver a change.
+function mayRelease(){
+  return operating()&&allowed('deployments.write')&&allowed('source.read')&&
+    !ws.context.synthetic&&!ws.context.demo&&!APP_STATE.demo_mode&&!APP_CONFIG.demo_mode
+}
+function releaseName(value){
+  const text=clean(value)
+  return text&&text.length<=80&&!/[a-f0-9]{16,}/i.test(text)&&!/[\x00-\x1f]/.test(text)?text:''
+}
+function appVersion(row,host,inventory){
+  const release=row.app_release||{},runtime=row.runtime_status||{}
+  const external=release.external||runtime.payload_mode==='external-process'
+  const synthetic=ws.context.synthetic===true&&row.synthetic===true
+  const desired=releaseName(release.label)||(synthetic?'Sample starter':ws.context.demo&&row.starter_service_name?'Test starter':'')
+  const server=host?.name||row.host_label||(row.launcher_host_id?'Assigned server':'Unassigned')
+  const now=epoch(inventory?.server_time)?reportNow(inventory,'server_time'):null
+  const at=epoch(row.runtime_status_at),sync=epoch(host?.last_sync),since=epoch(release.assigned_at)
+  const fresh=!!(now&&at&&at<=now+5&&now-at<70&&row.status==='online'&&sync&&sync<=now+5&&now-sync<12&&
+    host.status==='online'&&row.launcher_host_id===host.host_id&&runtime.control_plane_online!==false&&
+    (!runtime.app_restart_host||runtime.app_restart_host===host.host_id))
+  const current=fresh&&!row.operator_stopped&&(!since||at>=since)
+  const mismatch=!!(!external&&current&&row.payload_hash&&runtime.payload_hash&&row.payload_hash!==runtime.payload_hash)
+  const matches=!!(!external&&current&&row.payload_hash&&row.payload_hash===runtime.payload_hash&&
+    runtime.payload_detached_ok===true)
+  const reported=releaseName(runtime.payload_version)
+  const live=current&&Object.values(runtime.services||{}).some(service=>service?.alive===true)
+  const version=matches?desired||reported:mismatch&&release.reported_previous?releaseName(release.previous?.label):''
+  const running=live&&version&&!external?version:''
+  const stopped=row.operator_stopped||row.status==='stopped'
+  const reason=stopped?'Stopped':external?'Managed on '+server:!fresh?'Current version unconfirmed':
+    mismatch?(running?'Running '+running+'. ':'')+server+' reported a different version'+(desired?' from '+desired:'')+'.':
+    !row.payload_hash?'No app version assigned':!matches?'Waiting for a new version report':
+    !live?'Version received · startup unconfirmed':running?(row.synthetic||ws.context.demo?running+' is running':'Running '+running):'Running the assigned version'
+  const context=external?'Deploy on the server.':mismatch?'Check required approvals and app logs before restarting.':
+    !fresh&&at?'Last app report '+localWhen(at,now):
+    !matches&&row.payload_hash&&desired?'Requested '+desired:
+    since?(release.restored?'Rollback requested ':'Assigned ')+stamp(since):''
+  return {server,reason,context,mismatch,external,running,matches,fresh}
+}
+function releaseBlock(row,host,inventory){
+  if(!row?.agent_id||!row.launcher_host_id||!host||host.host_id!==row.launcher_host_id||typeof row.payload_hash!=='string')
+    return 'Check the assigned server before deploying.'
+  if(row.control_locked)return 'This app is locked. Ask your workspace owner to check access.'
+  if(row.operator_stopped)return 'Start the app before deploying.'
+  const now=epoch(inventory?.server_time)?reportNow(inventory,'server_time'):null
+  const sync=epoch(host.last_sync)
+  if(host.status!=='online')return 'Reconnect the server before deploying.'
+  if(!now||!sync||now-sync>=12||sync-now>5)return 'Refresh the server report before deploying.'
+  if(awaitingResult(row.current_command_receipt)||row.current_command_receipt?.outcome_unknown||
+     pendingFor(row.agent_id)?.blocked||workloadActions.has(row.agent_id))return 'Check the pending action before deploying.'
+  return ''
+}
+function managedTarget(row){
+  return !!row&&!row.synthetic&&!row.app_release?.external&&row.runtime_status?.payload_mode!=='external-process'
+}
+function releaseActions(row,host,{compact=false,inventory=fleetData}={}){
+  if(!mayRelease()||!managedTarget(row))return ''
+  const reason=releaseBlock(row,host,inventory)
+  if(reason)return compact?'':'<span class="release-note">'+e(reason)+'</span>'
+  const control=(label,action,ic)=>btn(label,actionKey('release-app',action,row.agent_id,row.launcher_host_id,row.payload_hash),ic,
+    compact?'plain small':'small','aria-haspopup="dialog" aria-description="Use your passkey to review first. Making a change requires separate approval." aria-label="'+e(label+' '+row.name)+'"')
+  return control('Deploy','deploy','upload')+(row.app_release?.previous?control('Roll back','rollback','undo-2'):'')
+}
+function releaseRow(row,host,inventory){
+  const value=appVersion(row,host,inventory),title=clean(row.name)||'Unnamed app'
+  const item=document.createElement('article')
+  item.className='release-entry'
+  const status=value.fresh?window.ivWorkloadRuntimeEvidence?.(row,host):null
+  const failed=status?.healthy!==true&&row.health==='unhealthy'&&value.fresh
+  const health=failed?'App needs attention':status?.healthy===true?'App checks passed':''
+  const label=row.agent_id&&permitted('overview')?btn(title,actionKey('agent',row.agent_id,row.launcher_host_id||'',title),'box','plain release-open'):e(title)
+  item.innerHTML='<div class="release-target">'+label+'<span>'+e(value.server)+'</span></div>'+
+    '<div class="release-detail"><b'+(value.mismatch?' class="release-warning"':'')+'>'+e(value.reason)+'</b>'+
+    (value.context?'<span>'+e(value.context)+'</span>':'')+(health?'<span'+(failed?' class="release-warning"':'')+'>'+e(health)+'</span>':'')+'</div>'+
+    '<div class="actions">'+releaseActions(row,host,{inventory})+'</div>'
+  return item
+}
+let releaseChecking=false
+async function reviewAppRelease(action,id,hostId,digest,trigger){
+  if(releaseChecking||!mayRelease()||!id||!hostId||!['deploy','rollback'].includes(action)||typeof digest!=='string')return
+  const from=activeView,token=identity(),version=ws.revision,rollback=action==='rollback'
+  const valid=()=>mayRelease()&&identity()===token&&version===ws.revision&&activeView===from&&
+    (from==='updates'&&permitted('updates')||onOverview()&&scope().kind==='agent'&&scope().id===id)
+  if(!valid())return
+  const read=async()=>{
+    if(!valid())throw Error('Review the current app again.')
+    const data=await window.ivDesk.resources('agents,hosts',{kind:'agent',id,hostId},'',1,AbortSignal.timeout(8000))
+    const agent=data.agents?.items?.find(a=>a.agent_id===id&&a.launcher_host_id===hostId&&a.payload_hash===digest)
+    const host=data.hosts?.items?.find(h=>h.host_id===hostId)
+    if(!valid()||!managedTarget(agent)||releaseBlock(agent,host,data)||rollback&&!agent.app_release?.previous)
+      throw Error('The version, server or access changed. Refresh and review this app again.')
+    return {agent,host}
+  }
+  releaseChecking=true
+  let plan
+  try{
+    if(typeof hasContractDraft==='function'&&hasContractDraft())throw Error('Save or discard your settings draft before changing a release.')
+    const {agent,host}=await read()
+    const path=new URLSearchParams({agent_id:id,path:'infraveil.json',release_review:action})
+    const response=await fetch('/client/api/source?'+path,{
+      method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(90000),
+      headers:{'X-Infraveil-Approval':PASSKEY_PENDING,Accept:'application/json'}})
+    const result=await response.json().catch(()=>null)
+    if(!valid()||modal.open)return
+    if(!response.ok)throw Error(response.status===409?clean(result?.error)||'Refresh the current release.':'The release could not be reviewed. Check your access and try again.')
+    plan=result?.release_review
+    const target=plan?.target
+    if(!target||plan.action!==action||target.agent_id!==id||target.host_id!==hostId||target.payload_hash!==digest||
+      target.workload_name!==agent.name||target.host_name!==host.name||!releaseName(plan.proposed?.label)||
+      (rollback?(!target.previous_hash||target.previous_hash===digest||plan.proposed.label!==agent.app_release.previous.label):
+      (!plan.contract||plan.contract.agent_id!==id||plan.contract.host_id!==hostId||plan.contract.payload_hash!==digest||typeof plan.unchanged!=='boolean')))
+      throw Error('The app or version changed. Review the assigned server and try again.')
+  }catch(error){
+    if(valid())toast(error?.name==='NotAllowedError'?'Review cancelled. No changes were sent.':error.message||'Release review unavailable.','error')
+    return
+  }finally{releaseChecking=false}
+  const {target,proposed}=plan
+  const app=target.workload_name,server=target.host_name
+  const verb=rollback?'Roll back':'Deploy'
+  if(plan.unchanged)return sheet('No saved changes',note('The saved source and settings already match the assigned release.')+
+    '<div class="footactions">'+btn('Done','close')+'</div>',{lead:app+' · '+server,trigger})
+  const change=rollback?'Restore the previous app version. Saved source and databases will stay as they are.':
+    'Use the saved source and settings. '+(proposed.service_count===1?'One service':num(proposed.service_count)+' services')+
+    (proposed.services?.length?' · '+proposed.services.join(', ')+(proposed.service_count>proposed.services.length?' and more':''):'')+'.'
+  sheet(verb+' '+app+'?',pairs([['Server',server],['Assigned',target.release?.label||(epoch(target.release?.assigned_at)?
+    stamp(target.release.assigned_at):digest?'Current release':'No release')],['Proposed',proposed.label]])+
+    '<p class="bodycopy mt">'+e(change)+'</p>'+note('All services in '+app+' may restart. Requests can fail briefly. Any required owner approval still applies.','warn')+
+    '<div class="footactions">'+btn('Cancel','close')+'<button type="button" class="btn primary" id="release-confirm">'+e(verb)+'</button></div>',
+    {lead:'One app · '+server,trigger,focus:'.footactions [data-star="close"]'})
+  const submit=by('release-confirm')
+  const guard=async()=>{
+    const {agent,host}=await read()
+    if(!modal.open||!submit.isConnected||agent.name!==app||host.name!==server||
+       (agent.app_release?.assigned_at??null)!==(target.release?.assigned_at??null))
+       throw Error('The selection changed. Review the current app again.')
+  }
+  submit.onclick=async()=>{
+    if(modalBusy||!valid())return
+    busy(true)
+    let sent=false
+    try{
+      const result=await approvedWrite('deploy',{agent_id:id,release_action:action,review:plan},guard,()=>{sent=true})
+      const row=result?.deployed?.[0]
+      if(result?.success!==true||result.deployed?.length!==1||row?.agent_id!==id||!/^[a-f0-9]{64}$/.test(row.payload_hash)||
+         (rollback&&(result.action!=='rollback'||row.payload_hash!==target.previous_hash||row.launcher_host_id!==hostId)))
+        throw Error('No matching confirmation.')
+      if(!valid()||!submit.isConnected)return
+      busy(false)
+      sheet(rollback?'Rollback requested':'Deployment requested',pairs([['App',app],['Server',server],['Requested',proposed.label]])+
+        '<p class="bodycopy mt">Complete any required approval. Check the version the server reports, then try a new request to your app.</p>'+
+        '<div class="footactions">'+(allowed('release.manage')&&permitted('trust-receipts')?plain('Approvals','release-approvals','shield-check'):'')+
+        btn('View app',actionKey('agent',id,hostId,app),'box','primary')+'</div>',{lead:workspace,trigger})
+      if(from==='updates')by('ns-release-refresh')?.click()
+      else refresh(true)
+    }catch(error){
+      if(!submit.isConnected||!valid())return
+      busy(false)
+      const rejected=Number(error?.status)>=400&&Number(error?.status)<500
+      const msg=sent&&!rejected?'The outcome is unknown. Check the app and its assigned release before trying again.':
+        sent?'The change was refused. Refresh Releases and review the current app, server and version.':
+        'No change was sent. Check the app and your approval, then review again.'
+      sheet('Check this release',note(msg,'warn')+'<div class="footactions">'+btn('Close','close')+'</div>',{lead:app+' · '+server,trigger})
+    }finally{
+      busy(false)
+      if(!valid()&&submit.isConnected)dismiss(false)
+    }
+  }
 }
 
 // investigation
@@ -9294,61 +9545,37 @@ const stateTone = state => ['Healthy','Online','Passed'].includes(state)?'green'
 const caseButton = r => actionKey('incident',r.agent_id,r.request_id,r.host_id,r.name)
 function detailHead(s,agent,r,info) {
   const h=health(agent)
-  const hostName=r?.host_name||selectedHost(agent?.launcher_host_id)?.name||s.hostId||'Assigned server unavailable'
+  const hostName=r?.host_name||selectedHost(agent?.launcher_host_id)?.name||'Assigned server'
   const title=agent?.name||r?.name||s.label||'Workload'
-  const hash=clean(agent?.runtime_status?.payload_hash)
   const observing=agent?.runtime_status?.payload_mode==='external-process'
-  const viewOnly=r?.demo_read_only||observing||!allowed('workloads.control')
-  const processAccess=viewOnly?`<span id="process-access" class="process-access">${icon('lock-keyhole',14)}Processes are read-only</span>`:''
-  const location=r?`<span class="mono">${e(requestLabel(r))}</span>`:
-    e(observing?'Observed · systemd':hash?(reportMissing(r,agent,true)?'Last reported package ':'Package ')+hash.slice(0,7):'Package unconfirmed')
+  const viewOnly=observing||!allowed('workloads.control')
+  const processAccess=viewOnly?'<span id="process-access" class="process-access">Read only</span>':''
+  const ports=agent&&workloadPorts(agent)
+  const version=agent&&appVersion(agent,selectedHost(agent.launcher_host_id),fleetData)
+  const location=[version?.running||'',observing?'Managed on the server':'',ports?(reportMissing(r,agent,true)?'Last report · ':'')+ports:''].filter(Boolean).join(' · ')
   return `<div class="head workload-head${r?' incident-title':''}"><div class="titlebox">
     ${workPath()}
     <div class="titlerow">${glyph('box','',true)}<h1 id="star-detail-title" tabindex="-1">${e(title)}</h1>
     </div>
-    <div class="headtools workload-tools">${agent?focusToggle({...s,label:title}):''}</div>
     <div class="work-action-slot">${agent?actionsTrigger(agent,viewOnly):''}</div>
-    <div class="incident-place">${r?'':`<span class="pill ${h.color}">${dot(h.color)}${e(h.label)}</span>`}${hostContext(agent,r,hostName)}<span class="sep">/</span>${location}${processAccess}</div>
+    <div class="incident-place">${r?'':`<span class="pill ${h.color}">${dot(h.color)}${e(h.label)}</span>`}${hostContext(agent,r,hostName)}${location?'<span>'+e(location)+'</span>':''}
+      ${!r&&agent?.runtime_status_at?'<span>Reported '+e(localWhen(agent.runtime_status_at,records?.server_now))+'</span>':''}${processAccess}</div>
   </div></div>`
 }
 function hostContext(agent,r,name) {
   if(!agent?.launcher_host_id)return '<span>Server assignment unconfirmed</span>'
   const host=selectedHost(agent.launcher_host_id)
   const missing=reportMissing(r,agent,true)
-  const issue=host?.status==='offline'?'Launcher disconnected':missing?'Agent report unavailable':''
-  const label=missing?'Assigned to server':'Runs on server'
-  return `<button type="button" class="host-context" data-star="hosting" aria-haspopup="dialog">${icon('server',15)}<span>${label} <b>${e(host?.name||name||agent.launcher_host_id)}</b></span>${icon('chevron-down',14)}</button>
+  const issue=host?.status==='offline'?'Server disconnected':missing&&agent?.runtime_status_at?'Current status unknown':''
+  const label=missing?'Assigned to':'On'
+  return `<button type="button" class="host-context" data-star="hosting">${icon('server',15)}<span>${label} <b>${e(host?.name||name||'Assigned server')}</b></span>${icon('arrow-up-right',14)}</button>
     ${issue?status(issue,'amber'):''}`
 }
 function hostingDetail(){
-  const agent=selectedAgent(),r=selectedReport()
-  if(!agent || scope().id!==agent.agent_id || !agent.launcher_host_id)return toast('The current assignment is unavailable. Refresh this workload.')
-  const id=agent.launcher_host_id,host=selectedHost(id)
-  const server=host?.name||(r?.host_id===id&&r.host_name)||id
-  const current=!reportMissing(r,agent,true),supervised=agent.runtime_status?.payload_mode==='process'
-  const processes=serviceRows(agent)
-  const box=(label,detail,name,state='',tone='')=>`<div class="owner-node">${glyph(name)}<span class="named"><b>${e(label)}</b><small>${e(detail)}</small></span>${state?status(state,tone):''}</div>`
-  const launcher=serverReportCurrent(host)?'Online':host?.status==='offline'?'Offline':host?.status==='online'?'Report stale':'Unconfirmed'
-  const reported=current&&agent.status==='online'?'Online':agent.status==='offline'?'Offline':'Unconfirmed'
-  const child=([name,svc])=>{
-    const route=r?.service===name
-    const label=current?serviceState(svc):'Unconfirmed'
-    return box(name,route?(current?'Handles ':'Last mapped to ')+requestLabel(r):'Process in '+agent.name,'cpu',label,stateTone(label))
-  }
-  const main=processes.filter(([n])=>r?.service===n)
-  const others=processes.filter(([n])=>r?.service!==n)
-  const rows=main.length?main:others.slice(0,3)
-  const rest=main.length?others:others.slice(3)
-  const detail=r?timelineEvents(r,agent).find(x=>x.id==='service'):null
-  sheet('Where '+(agent.name||'this workload')+' runs',`<section class="host-chain backend">
-    ${box(server,'Assigned server','server')}
-    <div class="host-branch">${box('Launcher','Manages agents on '+server,'layers',launcher,stateTone(launcher))}
-    <div class="host-branch">${box((agent.name||'Workload')+' agent',supervised?'Supervises this app’s processes':'Reports on this app’s processes','box',reported,stateTone(reported))}
-    <div class="host-branch">${rows.map(child).join('')}
-      ${rest.length?`<details class="other-processes"><summary>${icon('chevron-right',14)}Other processes (${num(rest.length)})</summary>${rest.map(child).join('')}</details>`:''}</div></div></div>
-    </section>
-    ${detail?`<details class="host-ids"><summary>${icon('chevron-right',14)}Assignment details</summary>${pairs(detail.pairs)}</details>`:''}
-    <div class="footactions">${link('Processes','process-supervisor','cpu')}${btn('Inspect server',actionKey('launcher',id,'',server),'server')}</div>`,{kind:'',lead:workspace})
+  const agent=selectedAgent(),id=agent?.launcher_host_id,host=selectedHost(id)
+  if(!agent||!host||scope().id!==agent.agent_id||!id||!permitted('overview'))
+    return toast('The server assignment is unavailable. Refresh the app.')
+  return toScope('launcher',id,host.name||'Assigned server',id,'overview')
 }
 function pathRail(r) {
   const decision=clean(r.decision)
@@ -9375,10 +9602,10 @@ function timelineEvents(r,agent) {
     {id:'service',time:r.report_at,source:'Runtime',label:r.service?(reportMissing(r,agent,true)?'Last reported mapping to ':'Current mapping to ')+r.service:'Current route unconfirmed',tone:'blue',ic:'cpu',
       title:reportMissing(r,agent,true)?'Last reported service and host':'Current service and host',detail:'The latest report describes the present assignment. It cannot identify the exact process or package that served an earlier request.',
       pairs:[['Current server',r.host_name||r.host_id||'Unknown'],['Current server ID',r.host_id||'Unavailable',true],['Observed host ID',r.observed_host_id||'Unavailable',true],['Current service',r.service||'Unavailable'],['Current package',r.payload_hash||'Unavailable',true],
-        ['Current instance',agent?.runtime_status?.services?.[r.service]?.instance||'Unavailable',true]],view:'process-supervisor',action:'Open processes'},
+        ['Current instance',agent?.runtime_status?.services?.[r.service]?.instance||'Unavailable',true]],view:'app-logs',action:'Open app logs'},
   ]
   for (const [key,source,label,ic,view,action] of [
-    ['local','Runtime','Local HTTP check','heart-pulse','process-supervisor','Process reports'],
+    ['local','App','Local HTTP check','heart-pulse','app-logs','Open app logs'],
     ['public','HTTPS','Public endpoint check','globe','reliability','HTTPS checks'],
     ['traffic','Gateway','Latest route traffic','network','network','Request history']
   ]) {
@@ -9488,28 +9715,31 @@ function timeline(r,agent) {
 }
 
 function serviceList(agent,r,controlsOnly=false) {
-  const stale=reportMissing(r,agent,true)
+  const stale=reportMissing(r,agent,true)||reportMissing(null,agent,true)
   const services=serviceRows(agent)
-  const mode=agent?.runtime_status?.payload_mode
-  const external=mode==='external-process'||services.some(([,s])=>s.manager==='systemd')
   const rows=services.map(([name,service])=>{
-    const eligible=mayControl()&&!reportMissing(r,agent)&&!stale&&!external&&window.ivDesk.canRestartApplication(agent,agent.runtime_status,service,agent.launcher_host_id)
-    const blocked=pendingFor(agent.agent_id)?.blocked
-    const assignment=r?.service && r.service===name?(stale?'Last mapped to ':'Handles ')+requestLabel(r):
-      r?.service?'Other service in this workload':service.manager==='systemd'?'Systemd observation':'Managed process'
-    const desc=[assignment,stale?'Last known state · '+serviceState(service):serviceState(service),service.health_path].filter(Boolean).join(' · ')
-    const restart=controlsOnly&&eligible&&!blocked?btn('Restart',actionKey('service-review',name,service.instance),'rotate-cw','','aria-label="Restart '+e(name)+'"'):''
-    return `<div class="item">${glyph('cpu')}<span class="named"><b>${e(name)}</b><small>${e(desc)}</small></span>${restart}</div>`
-  }).join('')
-  const reason=r?.synthetic?'Illustrative process states from this sample workspace. No live server is being observed.':stale?'No fresh process report is available.':
-    external?'This systemd service is observation only. Its host owner manages restarts.':
-    !allowed('workloads.control')?'You can inspect this report. An operator with workload control can review eligible processes.':
-    pendingFor(agent?.agent_id)?.blocked?'A restart is waiting for confirmation.':
-    r?.service?'The gateway maps '+requestLabel(r)+' to '+r.service+'. Each restart affects only the selected process.':
-    controlsOnly?'Restart replaces one process with the same deployed code. Other processes keep running.':
-    'Process status comes from the assigned server.'
-  return `<section class="panel"><div class="sect"><div><h2>${stale?'Last reported processes':'Current processes'}</h2><p>${e(reason)}</p></div>${controlsOnly?'':link('Processes','process-supervisor','arrow-up-right')}</div>
-    ${workloadPorts(agent)?'<p class="pad">'+e(workloadPorts(agent))+'</p>':''}${rows||empty('No current process report','The server has not reported current processes.')}</section>`
+    const state=stale?'Unconfirmed':serviceState(service)
+    const failed=state==='Unhealthy'||state==='Stopped'
+    const observed=agent.runtime_status?.payload_mode==='external-process'||service.manager==='systemd'
+    const choice=r?restartChoice(agent,r,name,service):null
+    const eligible=!r&&!selectedRequest&&!stale&&!observed&&!reportMissing(null,agent)&&mayControl()&&
+      !pendingFor(agent.agent_id)?.blocked&&!workloadActions.has(agent.agent_id)&&
+      window.ivDesk.canRestartApplication(agent,agent.runtime_status,service,agent.launcher_host_id)
+    const binding=choice?.exact?'data-reviewed-target="'+e(choice.token)+'"':'data-binding="'+e(workBinding(agent,r))+'"'
+    const restart=(choice||eligible)&&!stale?btn('Restart service',choice?.action||actionKey('service-review',name,service.instance),'rotate-cw','',
+      'aria-label="Restart '+e(name)+'" aria-haspopup="dialog" '+binding):''
+    const port=validPort(agent.runtime_status.port_allocation?.ports?.['service:'+name]?.assigned)||validPort(service.port)
+    const facts=[state,port?(stale?'Last local port ':'Local port ')+port:'',r?.service===name?'Handles '+requestLabel(r):'',
+      failed&&!restart?(observed?'Managed by the server':ws.context.demo?'Individual restarts unavailable in this demo':'Check app access and version'):''].filter(Boolean)
+    return {failed,otherFailed:failed&&r&&r.service!==name,html:`<div class="item app-service">${glyph('cpu',failed?'red':'')}<span class="named"><b>${e(name)}</b><small>${e(facts.join(' · '))}</small></span>${restart}</div>`}
+  })
+  if(controlsOnly)return rows.map(row=>row.html).join('')||note('Waiting for services from this server.')
+  const attention=rows.filter(row=>row.failed)
+  const rest=rows.filter(row=>!row.failed)
+  const urgent=attention.length?`<section class="panel app-fault"><div class="sect"><h2>${attention.length===1?'Service needs attention':'Services need attention'}</h2></div>${attention.map(x=>x.html).join('')}</section>`:''
+  const links=gatewaySummary(agent)
+  const other=(rest.length||links)?`<details class="app-services" id="app-services-${e(attr(agent.agent_id))}"><summary>${attention.length?'Other services and routes':'Services and routes'}</summary>${rest.map(x=>x.html).join('')}${links}</details>`:''
+  return {urgent,other,otherFailed:attention.some(row=>row.otherFailed)}
 }
 function gatewaySummary(agent){
   if(!permitted('gateway-routes')||!window.ivGatewayRouteReport)return ''
@@ -9541,8 +9771,6 @@ function renderDetail(s) {
   const info=r?routeStatus(r,bound?agent:null,op):null
   const html=[detailHead(s,bound?agent:null,r,info),warnings.map(x=>note(x,'warn')).join('')]
   if(r) {
-    if(r.synthetic)html.push(note('Sample investigation · These are illustrative workspace observations. No live process, request or public check is involved.'))
-    else if(r.demo_read_only)html.push(note('Connected evaluation · Received starter observations are available here for read-only investigation.'))
     const other=sameTarget&&last!==op?last:null
     html.push(incidentNow(r,info,bound?agent:null))
     if(bound)html.push(operationPanel(agent,r,info,op,other))
@@ -9551,22 +9779,48 @@ function renderDetail(s) {
     const expanded=revisit?workReturn.expanded:history.state?.northStar?.expandedCase===id&&history.state?.northStar?.owner===owner
     if(revisit)workReturn=null
     const logs=verificationFacts(r,info,bound?agent:null)
-    const extras=[timeline(r,agent)]
+    const extras=[recoveredHistory(r,info,other),timeline(r,agent)]
     if(logs.length)extras.push(`<details class="evidence-gaps" id="star-missing-checks"><summary>${icon('chevron-right',15)} Verification details (${num(logs.length)})</summary><ul>${logs.map(g=>`<li>${e(g)}</li>`).join('')}</ul></details>`)
-    html.push(`<section class="incident-history panel">${recoveredHistory(r,info,other)}
+    html.push(`<section class="incident-history panel">
       <details id="${e(id)}" class="incident-disclosure"${expanded?' open':''}>
-        <summary>${icon('history')} Event timeline ${icon('chevron-down')}</summary>
+        <summary>${icon('history')} ${r.synthetic?'Original request and logs':'What happened'} ${icon('chevron-down')}</summary>
         <div class="incident-extra stack">${extras.join('')}</div>
       </details></section>`)
   }else {
     if(bound)html.push(operationPanel(agent,null,null,op,null))
-    if(bound)html.push(serviceList(agent,r))
+    if(bound)html.push(`<section class="panel app-daily">${appTools(agent,r)}</section>`)
   }
-  if(bound)html.push(gatewaySummary(agent))
-  if(!r||!info?.complete)html.push(`<div class="actions">${historyAction(s.id)}</div>`)
+  if(bound){
+    const services=serviceList(agent,r)
+    const issues=appExceptions(agent)
+    if(issues)html.splice(1,0,issues)
+    if(services.urgent&&(!r||services.otherFailed))html.splice(html.length-(r?1:0),0,services.urgent)
+    const configure=permitted('editor')?plain('Configure','contract','sliders-horizontal','aria-haspopup="dialog"'):''
+    const requests=allowed('logs.read')?link('Requests','network','route'):''
+    const deploy=releaseActions(agent,selectedHost(agent.launcher_host_id),{compact:true})
+    const stop=mayControl()&&!workloadBlock(agent,s,r)?wholeButton('Stop','stop','square',agent,r,'plain small'):''
+    html.push(`<section class="app-links"><div class="actions">${configure}${deploy}${requests}${stop}${historyAction(s.id)}</div>
+      ${services.urgent&&r&&!services.otherFailed?'<details class="app-services" id="app-service-detail"><summary>Service and routes</summary>'+serviceList(agent,r,true)+gatewaySummary(agent)+'</details>':services.other}</section>`)
+  }
   const prior=target.querySelector('.incident-now')?.dataset.state
   draw(target,html.join(''))
   if(info && prior && prior!==info.key && !modal.open)announce(info.title+'. '+info.hint)
+}
+function appExceptions(agent){
+  const runtime=agent.runtime_status||{}
+  if(reportMissing(null,agent,true))return ''
+  const issues=[]
+  if(agent.payload_hash&&runtime.payload_hash&&runtime.payload_hash!==agent.payload_hash&&
+      (!epoch(agent.app_release?.assigned_at)||epoch(agent.runtime_status_at)>=epoch(agent.app_release.assigned_at)))
+    issues.push((selectedHost(agent.launcher_host_id)?.name||'The server')+' reported a different version of '+agent.name+'. Check approvals and app logs before restarting.')
+  if(!agent.synthetic&&runtime.recovery?.phase==='blocked'&&clean(runtime.recovery.cause)){
+    const next=clean(runtime.recovery.next_action)
+    issues.push([clean(runtime.recovery.cause),next].filter(Boolean).join(' '))
+  }
+  if(runtime.event_delivery_worker_alive===false||runtime.event_delivery_consecutive_failures>0&&runtime.event_queue_size>0)
+    issues.push('Recent logs may be incomplete. New reports are delayed.')
+  else if(runtime.event_drop_count>0&&runtime.event_delivery_last_failure_ts>=runtime.event_delivery_last_success_ts)issues.push('Some reports were dropped. Log history may have gaps.')
+  return issues.length?note(issues.join(' '),'warn'):''
 }
 function assignmentSummary(page,visible) {
   const total=page?.total_items
@@ -9579,15 +9833,19 @@ function renderServer(s) {
   const matching=agents.filter(a=>s.kind==='selection'||a.launcher_host_id===s.id)
   const title=server?.name||s.label||'Selected resources'
   const reports=list(records?.items).filter(r=>matching.some(a=>a.agent_id===r.agent_id))
-  const content=matching.map(a=>row(a.name||a.agent_id,health(a).label,'box',actionKey('agent',a.agent_id,a.launcher_host_id,a.name))).join('')
-  const actions=link('Server inventory','launcher','server')+link('Capacity audit','capacity-audit','gauge')+link('Placement and order','rollout','list-ordered')
+  const disconnected=server&&!serverReportCurrent(server)
+  const content=matching.map(a=>row(a.name||'Unnamed app',[disconnected&&health(a).label==='Healthy'?'App check passed '+localWhen(a.runtime_status_at,fleetData.server_time):health(a).label,workloadPorts(a)].filter(Boolean).join(' · '),'box',actionKey('agent',a.agent_id,a.launcher_host_id,a.name))).join('')
+  const reconnect=disconnected&&allowed('release.manage')&&!ws.context.synthetic?btn('Reconnect server',actionKey('connect-server',s.id,title),'plug','primary'):''
+  const actions=link('Servers','launcher','server')+link('Capacity','capacity-audit','gauge')+link('Placement','rollout','list-ordered')
   draw(by('star-lens'),`<div class="head"><div class="titlebox">${plain('Fleet overview','home','chevron-left')}
-    <h1 id="star-detail-title" tabindex="-1">${e(title)}</h1><p>${server?'Last sync · '+e(stamp(server.last_sync)):'Filtered fleet · Checked rows for commands remain separate.'}</p></div></div>
-    ${s.kind==='launcher'&&server&&serverPermission()?`<section class="panel scope-actions" aria-label="Server controls">${serverActionRows(server)}</section>`:''}
+    <h1 id="star-detail-title" tabindex="-1">${e(title)}</h1><p>${server?'Last report · '+e(stamp(server.last_sync)):'Filtered fleet · Checked rows for commands remain separate.'}</p></div></div>
+    ${disconnected?note('No recent connection to '+title+'. Apps can still report separately. Check the server and its network before retrying an action.','warn'):''}
+    ${server?`<div class="actions">${reconnect}${validCount(server.max_apis)?'<span class="micro">Placement limit · '+num(server.max_apis)+' apps</span>':''}</div>`:''}
     <div class="actions">${actions}</div>${reports.filter(r=>!historicalIncident(r)).slice(0,2).map(alertMarkup).join('')}${historicalAlerts(reports.filter(historicalIncident))}
-    <section class="panel"><div class="sect"><h2>Assigned workloads</h2>${link('All workloads','deployments','arrow-up-right')}</div>
+    <section class="panel"><div class="sect"><h2>Apps on this server</h2>${link('Manage apps','deployments','arrow-up-right')}</div>
     <p class="pad">${e(assignmentSummary(fleetData?.agents?.page,matching.length))}</p>
-    ${content||empty('No workload reports','Open the current inventory to check assignments.')}</section>`)
+    ${content||empty('No apps listed','Check the server’s assignments in Placement.')}</section>
+    ${s.kind==='launcher'&&server&&serverPermission()?`<details class="panel app-maintenance" id="server-actions-${e(attr(s.id))}"><summary>Server actions and maintenance</summary><div class="scope-actions">${serverActionRows(server)}</div></details>`:''}`)
 }
 function incidentDisclosureId(r){return 'ns-history-'+attr(r.agent_id)+'-'+attr(r.request_id)}
 const reviewToken=r=>r?.target?JSON.stringify([r.request_id,r.target.agent_id,r.target.host_id,r.target.service,r.target.instance,r.target.payload_hash]):''
@@ -9602,7 +9860,7 @@ function incidentControls(agent,r){
     const label=stale?'No recent report':serviceState(service)
     const shared=route&&sharedPaths(r,stale)
     const detail=route?(stale?'Last mapped to ':'Handles ')+requestLabel(r)+(shared?' · Also serves '+shared:''):'Also runs in '+(agent.name||'this workload')
-    const binding=choice?.exact?' data-reviewed-target="'+e(choice.token)+'"':''
+    const binding=choice?.exact?' data-reviewed-target="'+e(choice.token)+'"':' data-binding="'+e(workBinding(agent,r))+'"'
     const button=choice?btn('Restart',choice.action,'rotate-cw','','aria-label="Restart '+e(name)+'" aria-haspopup="dialog" aria-describedby="action-scope"'+binding):''
     return `<div class="item process-target">${glyph('cpu')}<span class="named"><b>${e(name)} <span class="process-state">${e(label)}</span></b><small>${e(detail)}</small></span>${button}</div>`
   }
@@ -9614,7 +9872,8 @@ function incidentControls(agent,r){
   const help=agent.runtime_status?.payload_mode==='external-process'?'Read-only. This server uses systemd to manage restarts.':
     stale?'Current process information is unavailable.':
     busy?'A change to '+(pending?.service||noun)+' is pending.':
-    r.demo_read_only?'This evaluation investigation is read-only. No process change can be requested here.':
+    r.synthetic?'Sample process only. Use the simulation to practice recovery without sending commands.':
+    r.demo_read_only?'A single process can’t be restarted in this test. Whole-workload actions affect the connected server.':
     !mayControl()?'Your role can inspect processes. An operator can restart managed processes.':
     !services.some(([name,service])=>restartChoice(agent,r,name,service))?'No managed process is currently available to restart.':
     'Only the selected process restarts. It uses the deployed code and briefly interrupts the routes it serves.'
@@ -9623,36 +9882,77 @@ function incidentControls(agent,r){
 }
 // Existing whole-workload commands have a larger impact than replacing one
 // process. Never offer them for an observed service or an uncertain assignment.
-function workloadCommandTarget(agent,s){
-  return !!(mayControl() && s.kind==='agent' && s.id && agent?.agent_id===s.id &&
-    agent.launcher_host_id && (!s.hostId||s.hostId===agent.launcher_host_id) &&
-    agent.runtime_status?.payload_mode==='process' &&
-    serviceRows(agent).every(([,service])=>service.manager!=='systemd') &&
-    !pendingFor(s.id)?.blocked && !workloadActions.has(s.id) && !refreshError && !detailError &&
-    !['queued','acknowledged'].includes(agent.current_command_receipt?.status) &&
-    !agent.current_command_receipt?.outcome_unknown)
+function workloadBlock(agent,s,r,inventory=fleetData,restart=false){
+  if(!operating()||!allowed('workloads.control'))return 'Read only. Ask someone with workload control to review a restart.'
+  if(ws.context.synthetic||r?.synthetic||agent?.synthetic)return 'Sample only. No commands can be sent.'
+  const connected=ws.context.demo===true && APP_CONFIG.demo_mode && APP_STATE.demo_mode
+  if(r?.demo_read_only ? !(connected&&r.demo_read_only===true) : !mayControl()&&!(connected&&!r&&agent?.starter_service_name))
+    return 'Restart is unavailable here. Check the app in your own workspace.'
+  const host=list(inventory?.hosts?.items).find(h=>h.host_id===agent?.launcher_host_id)
+  if(s.kind!=='agent'||!s.id||agent?.agent_id!==s.id||!agent.launcher_host_id||
+    (s.hostId&&s.hostId!==agent.launcher_host_id)||!host||!clean(agent.payload_hash)||
+    agent.payload_hash!==agent.runtime_status?.payload_hash||
+    (selectedRequest&&!r)||(r&&(r.agent_id!==s.id||r.host_id!==agent.launcher_host_id||
+    r.observed_host_id!==r.host_id||r.payload_hash!==agent.payload_hash)))
+    return 'Restart unavailable. Check the current server and release, then refresh the app.'
+  const now=reportNow(inventory,'server_time'),at=epoch(agent.runtime_status_at),sync=epoch(host.last_sync)
+  const stopped=restart&&mayControl()&&agent.status==='stopped'&&agent.operator_stopped===true&&
+    !agent.control_locked&&!agent.app_release?.external&&!refreshError&&!detailError
+  if(!epoch(inventory.server_time)||!sync||host.status!=='online'||now-sync>=12||sync-now>5||
+     !stopped&&(!at||agent.status!=='online'||now-at>=70||at-now>5||reportMissing(r,agent)))
+    return 'Restart unavailable. Refresh after the app and server report again.'
+  if(agent.control_locked)return 'App controls are locked. Contact your workspace owner.'
+  if(agent.runtime_status?.payload_mode!=='process'||serviceRows(agent).some(([,row])=>row.manager==='systemd'))
+    return 'Observation only. The host owner manages restarts.'
+  if(!stopped&&!serviceRows(agent).length)return 'Restart unavailable until the server reports the app’s services.'
+  if(pendingFor(s.id)?.blocked||workloadActions.has(s.id)||
+    [agent.current_command_receipt,r?.receipt,r?.workload_restart,r?.service_restart].some(cmd=>cmd?.outcome_unknown||awaitingResult(cmd)))
+    return 'Wait for the current action to finish, then check its result.'
+  if(typeof window.sendNodeCommand!=='function')return 'Workload controls are unavailable. Reload and review again.'
+  return ''
 }
-function canOfferWorkloadCommands(agent,s,r){
-  return workloadCommandTarget(agent,s)&&typeof window.sendNodeCommand==='function'&&
-    (!r||r.host_id===agent.launcher_host_id&&!r.receipt?.outcome_unknown&&!['queued','acknowledged'].includes(r.receipt?.status))
+function wholeButton(label,verb,ic,agent,r,cls=''){
+  return btn(label,actionKey('work-command',verb,agent.agent_id,agent.launcher_host_id),ic,cls,
+    'aria-haspopup="dialog" data-binding="'+e(workBinding(agent,r))+'"')
 }
 function workloadCommands(agent,s,r){
-  if(!canOfferWorkloadCommands(agent,s,r))return ''
-  const hints={doctor:'Request a diagnostic report for this workload.',restart:'Restart the entire workload, including all managed processes.',stop:'Stop the workload and its managed processes. The launcher stays running.'}
-  const command=(label,verb,ic,cls='')=>btn(label,actionKey('work-command',verb,s.id,agent.launcher_host_id),ic,cls,'aria-haspopup="dialog" data-work-hint="'+e(hints[verb])+'"')
+  const reason=workloadBlock(agent,s,r)
+  if(reason)return r?.synthetic?'':note(reason)
+  const command=(label,verb,ic,cls)=>wholeButton(label,verb,ic,agent,r,cls)
   const total=serviceRows(agent).length
   const gateway=agent.runtime_status?.gateway_alive||agent.runtime_status?.manifest?.gateway_enabled
-  const detail=(agent.name||'This workload')+' includes '+(total?num(total)+' managed process'+(total===1?'':'es'):'all managed processes')+(gateway?' and the gateway':'')+'. Restart and Stop affect all of them.'
+  const detail=(ws.context.demo?'Connected test · ':'')+'Restart affects '+num(total)+' service'+(total===1?'':'s')+(gateway?' and gateway traffic':'')+'.'
   return `<section class="action-line whole-workload">${glyph('box')}
-    <div class="action-who"><h3>Entire workload</h3><p>${e(detail)}</p></div>
-    <div class="actions">${command('Diagnose','doctor','stethoscope')}${command('Restart workload','restart','rotate-cw')}${command('Stop workload','stop','square','danger')}</div>
+    <div class="action-who"><h3>All services</h3><p>${e(detail)}</p></div>
+    <div class="actions">${command('Diagnose','doctor','stethoscope')}${command('Restart app','restart','rotate-cw')}${mayControl()?command('Stop app','stop','square','danger'):''}</div>
   </section>`
 }
-async function reviewWorkloadCommand(verb,id,hostId){
+// A row menu may outlive a poll. Resolve it at the app's normal home,
+// never against whichever app the dashboard happens to focus next.
+async function reviewInventoryAction(row,verb){
+  if(!['restart','stop'].includes(verb)||!operating()||!allowed('workloads.control')||
+      !permitted('overview')||activeView!=='deployments')return
+  const {workloadRow:id,hostId,assigned,label}=row.dataset
+  if(!id||!hostId||!assigned)return toast('Check the app and server before continuing.','error')
+  toScope('agent',id,label,hostId)
+  const before=identity()
+  await refresh(true)
+  const agent=selectedAgent(),r=selectedReport()
+  if(!operating()||before!==identity()||!onOverview()||!allowed('workloads.control'))return
+  if(!agent||agent.agent_id!==id||agent.name!==label||agent.launcher_host_id!==hostId||agent.payload_hash!==assigned)
+    return toast('The selected app changed. Review its current release and server.','error')
+  if(verb==='restart'&&sampleCase(agent,r))return practiceStep('review',workBinding(agent,r))
+  const blocked=workloadBlock(agent,scope(),r,fleetData,verb==='restart')
+  if(blocked||verb==='stop'&&!mayControl())return toast(blocked||'Stop requires an authorized private workspace.','info')
+  return reviewWorkloadCommand(verb,id,hostId,workBinding(agent,r))
+}
+async function reviewWorkloadCommand(verb,id,hostId,binding){
   if(!['restart','stop','doctor'].includes(verb)||typeof window.sendNodeCommand!=='function')return
-  const token=identity(),original=selectedAgent()
+  if(verb==='stop'&&!mayControl())return
+  const token=identity(),original=selectedAgent(),revision=ws.revision
   const current=()=>token===identity() && onOverview() && !mapVisible && scope().id===id &&
-    selectedAgent()?.launcher_host_id===hostId && canOfferWorkloadCommands(selectedAgent(),scope(),selectedReport())
+    revision===ws.revision && binding===workBinding(selectedAgent(),selectedReport()) &&
+    selectedAgent()?.launcher_host_id===hostId && !workloadBlock(selectedAgent(),scope(),selectedReport(),fleetData,verb==='restart')
   if(!current())return toast('The selected workload changed. Review it again.','error')
   let workload=null
   const valid=async()=>{
@@ -9666,22 +9966,33 @@ async function reviewWorkloadCommand(verb,id,hostId){
       const host=plans.hosts?.items?.find(h=>h.host_id===hostId)
       const hostLabel=host?.name||hostId
       if(current()&&agent&&agent.name===original.name && agent.payload_hash===original.payload_hash &&
-          host&&workloadCommandTarget(agent,scope())&&(!workload||workload.host_label===hostLabel)){
+          agent.operator_stopped===original.operator_stopped&&host&&!workloadBlock(agent,scope(),selectedReport(),plans,verb==='restart')&&(!workload||workload.host_label===hostLabel)){
         workload={...agent,host_label:hostLabel}
         return true
       }
     }catch{}
-    if(current())toast('The workload or its server could not be verified. Refresh and review again.','error')
+    if(operating())toast('The workload, server or release changed or could not be verified. Refresh and review again.','error')
     return false
   }
   const onReceipt=commandId=>{
     if(token!==identity()||!onOverview()||!operating())return
     trackWorkloadAction(commandId,verb,workload)
-    toast(({doctor:'Diagnostics',restart:'Workload restart',stop:'Workload stop'})[verb]+' requested.')
+    toast(({doctor:'Diagnostics',restart:'App restart',stop:'App stop'})[verb]+' requested.')
     render()
     void refresh(true)
   }
-  if(await valid()&&!document.querySelector('dialog[open]'))await window.sendNodeCommand(id,verb,original.name,{workload,revalidate:valid,onReceipt})
+  if(!await valid()||document.querySelector('dialog[open]'))return
+  const body={agent_id:id,command:verb,expected_host_id:hostId,expected_payload_hash:original.payload_hash}
+  const guard=async()=>{if(!await valid())throw Error('Target unavailable. Refresh and review again.')}
+  const send=async()=>{
+    if(!ws.context.demo)return approvedWrite('agent/command',body,guard)
+    await guard()
+    const response=await fetch('/client/api/agent/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    const result=await response.json().catch(()=>null)
+    if(!response.ok)throw apiError(response.status,clean(result?.error))
+    return result
+  }
+  await window.sendNodeCommand(id,verb,original.name,{workload,send,onReceipt})
 }
 function controls() {
   const agent=selectedAgent()
@@ -9690,12 +10001,14 @@ function controls() {
   const bound=agent&&s.kind==='agent'&&(!s.hostId||s.hostId===agent.launcher_host_id)
   const available=bound&&(r?incidentControls(agent,r):serviceList(agent,null,true))
   const body=available||note('Process controls are unavailable until the workload and its server can be verified.','warn')
-  const entire=bound&&workloadCommands(agent,s,r)
-  const contract=bound&&permitted('editor')?btn('Runtime contract','contract','file-code','','aria-haspopup="dialog"'):''
+  const entire=bound&&(sampleCase(agent,r)?sampleActions(agent,r):workloadCommands(agent,s,r))
+  const contract=bound&&permitted('editor')?btn('Configure','contract','file-code','','aria-haspopup="dialog"'):''
   const linked=bound&&r&&mayLink(r)?btn(r.monitor_id?'Manage HTTPS check':'Link HTTPS check','monitor','link','','aria-haspopup="dialog"'):''
-  const settings=contract||linked?`<section class="work-settings"><h3>Configuration</h3><div class="actions">${contract}${linked}</div></section>`:''
+  const logs=allowed('logs.read')?link('Runtime logs','console','terminal','')+link('What we send','internal-network','file-search',''):''
+  const settings=contract||linked||logs?`<section class="work-settings"><h3>Settings and inspection</h3><div class="actions">${contract}${linked}${logs}</div></section>`:''
   const server=bound&&(selectedHost(agent.launcher_host_id)?.name||r?.host_name)
-  sheet('Actions',`${body}${entire||''}${settings}`,
+  const focus=bound?focusToggle({...s,label:agent.name||s.label}):''
+  sheet('App actions',`${entire||''}${r?.synthetic||r?.demo_read_only?'':body}${settings}${focus?'<div class="actions">'+focus+'</div>':''}`,
     {kind:'process-actions',lead:[agent?.name||s.label,server].filter(Boolean).join(' · ')})
 }
 function requestDetail(r){
@@ -10017,7 +10330,8 @@ async function reviewProcess(target,label,request='',choice=null) {
       ' will restart. Requests to it may briefly fail. The deployed version stays the same.'+
       (remaining.length?' Unchanged services include '+remaining.slice(0,4).join(', ')+'.':'')
     review={binding,request,label:agent.name||label||binding.agent_id,valid}
-    sheet('Restart '+binding.service+'?',`<p class="bodycopy">${e(copy)}</p><div class="reviewbox">${pairs(details)}</div>
+    sheet('Restart '+binding.service+'?',`<p class="bodycopy">${e(copy)}</p><div class="reviewbox">${pairs(details.filter(row=>!row[2]||['Service','Mapped paths'].includes(row[0])))}
+      <details><summary>Process and package identifiers</summary>${pairs(details.filter(row=>row[2]&&!['Service','Mapped paths'].includes(row[0])))}</details></div>
       ${note('Your passkey approves this exact change. The service, host, release, instance and freshness will be checked again.')}
       <div class="footactions">${btn('Cancel','close')}${btn('Approve restart','approve-restart','rotate-cw','primary')}</div>`,
       {lead:agent.name||binding.agent_id,kind:'narrow',focus:'[data-star="close"].btn:not(.icon)',trigger:invoker,exit(){review=null}})
@@ -10085,7 +10399,7 @@ async function confirmRestart() {
 }
 function receiptPairs(receipt) {
   const process=receipt.command==='restart-app'
-  const state=receipt.outcome_unknown?'Outcome unknown':process&&receipt.status==='acknowledged'?'acknowledged · offer sent':workloadPhase(receipt)
+  const state=receipt.outcome_unknown?'Outcome unknown':process&&receipt.status==='acknowledged'?'Waiting for a server result':workloadPhase(receipt)
   const fields=[['Receipt ID',receipt.command_id,true],['Action',actionName(receipt)],['State',state]]
   if(receipt.error)fields.push(['Original result',receipt.error])
   fields.push(['Requested',stamp(receipt.issued_at)])
@@ -10095,11 +10409,11 @@ function receiptPairs(receipt) {
     ['Replacement',receipt.replacement_instance||'Not reported',true])
   fields.push(['Completed',epoch(receipt.completed_at)?stamp(receipt.completed_at):'Not confirmed'])
   if(epoch(receipt.failed_at))fields.push(['Failed',stamp(receipt.failed_at)])
-  if(receipt.late_result==='started')fields.push(['Late report','The agent reported a replacement after the original outcome.'],['Reported',stamp(receipt.late_result_at)])
+  if(receipt.late_result==='started')fields.push(['Late report','The server reported a replacement after the original outcome.'],['Reported',stamp(receipt.late_result_at)])
   if(process&&receipt.late_result==='failed'&&receipt.late_error)
     fields.push(['Late report',receipt.late_error],['Reported',stamp(receipt.late_result_at)])
   if(!process&&receipt.last_source==='timeout'&&receipt.late_launcher_state)
-    fields.push(['Late launcher report',receipt.late_launcher_state],['Reported',epoch(receipt.late_launcher_at)?stamp(receipt.late_launcher_at):'Time unavailable'])
+    fields.push(['Late server report',receipt.late_launcher_state],['Reported',epoch(receipt.late_launcher_at)?stamp(receipt.late_launcher_at):'Time unavailable'])
   if(receipt.expected_payload_hash)fields.push(['Requested package SHA-256',receipt.expected_payload_hash,true])
   if(receipt.request_id)fields.push(['Original request',receipt.request_id,true])
   return fields
@@ -10108,16 +10422,19 @@ function showReceipt(id) {
   const agent=selectedAgent(),r=selectedReport()
   const receipt=operationReceipts(agent,r).find(x=>x.command_id===id)||
     list(fleetData?.receipts?.items).find(x=>x?.command_id===id&&(!agent||assignedAction(x,agent)))
-  if(!receipt)return toast('This receipt could not be read. Refresh Recent operations.','error')
+  if(!receipt)return toast('These details are unavailable. Refresh recent activity.','error')
   const details=receiptPairs(receipt)
   if(agent&&assignedAction(receipt,agent)){
-    details.unshift(['Workload',agent.name||agent.agent_id],['Server',selectedHost(agent.launcher_host_id)?.name||agent.launcher_host_id])
+    details.unshift(['App',agent.name||agent.agent_id],['Server',selectedHost(agent.launcher_host_id)?.name||agent.launcher_host_id])
     if(!reportMissing(r,agent)&&agent.runtime_status?.payload_hash)
       details.push(['Reported package SHA-256',agent.runtime_status.payload_hash,true])
   }
   const lead=receipt.error?note(receipt.error,'warn'):''
   if(lead)details.splice(details.findIndex(([label])=>label==='Original result'),1)
-  sheet('Command receipt',lead+`<div class="reviewbox">${pairs(details)}</div>${note('The receipt describes the command. Request results and health checks are measured separately.')}
+  const facts=details.filter(([name,,code])=>!code&&!/hash| ID|identity|instance|revision|signature|reference/i.test(name))
+  const technical=details.filter(pair=>!facts.includes(pair))
+  sheet('Action details',lead+`<div class="reviewbox">${pairs(facts)}</div>
+    ${technical.length?'<details class="action-progress"><summary>Verification details</summary>'+pairs(technical)+'</details>':''}
     <div class="footactions">${link('Open history','trust-receipts','history')+btn('Done','close','','primary')}</div>`,{kind:'',lead:workspace})
 }
 function receiptProgress(r,op,agent) {
@@ -10135,19 +10452,19 @@ function receiptProgress(r,op,agent) {
   const error=receipt?.outcome_unknown||['failed','cancelled','expired'].includes(known)
   const result=late||known==='completed'?'passed':lateFailure||known==='failed'&&receipt?.last_source==='application-restart'&&offered&&!receipt.outcome_unknown?'failed':
     known==='acknowledged'?'pending':'unknown'
-  const execution=[['Receipt',op?.command||receipt?.command_id?'passed':'unknown',receipt?.issued_at],
-    ['Delivery offered',offered?'passed':known==='queued'?'pending':'unknown',receipt?.first_offer_at||receipt?.acked_at],
-    ['Signed result',result,later?receipt.late_result_at:receipt?.completed_at||receipt?.failed_at],['Replacement',replaced?'passed':'unknown',agent?.runtime_status_at]]
-  const lateReport=later?`<p>Late report · ${e(stamp(receipt.late_result_at))}. ${e(lateFailure||'The agent reported a replacement after the original command ended.')} The original outcome remains ${e(known)}.</p>`:''
+  const execution=[['Requested',op?.command||receipt?.command_id?'passed':'unknown',receipt?.issued_at],
+    ['Sent to server',offered?'passed':known==='queued'?'pending':'unknown',receipt?.first_offer_at||receipt?.acked_at],
+    ['Server result',result,later?receipt.late_result_at:receipt?.completed_at||receipt?.failed_at],['Replacement',replaced?'passed':'unknown',agent?.runtime_status_at]]
+  const lateReport=later?`<p>Late report · ${e(stamp(receipt.late_result_at))}. ${e(lateFailure||'The server reported a new process after the original action ended.')} The original outcome remains ${e(known)}.</p>`:''
   const cancellation=known==='cancelled'?(receipt.last_source==='command-superseded'?'Cancelled by a newer command.':'The restart was cancelled.'):''
   if(!r && op){
     const what=op.service||'Process'
-    const title=error?(receipt.outcome_unknown?'Command outcome unknown':'Restart '+known):
-      !receipt&&!op.command?'Delivery unconfirmed':known==='acknowledged'?'Offered to agent':
-      known==='completed'?'Restart completed': 'Command queued'
+    const title=error?(receipt.outcome_unknown?'Restart unconfirmed':'Restart '+known):
+      !receipt&&!op.command?'Delivery unconfirmed':known==='acknowledged'?'Restarting…':
+      known==='completed'?'Restart completed': 'Restart requested'
     const explanation=receipt?.error||cancellation||op.message||(known==='completed'?
-      'The receipt confirms the process restart only.':known==='acknowledged'?
-      'A signed result has not arrived.':'Waiting for the agent to confirm the restart.')
+      'Try a new request to check the service.':known==='acknowledged'?
+      'The server has not reported a result yet.':'Waiting for the server to confirm the restart.')
     return `<section class="panel recovery ${error?'red':op.terminal?'':'amber'}" aria-label="Process restart"><div class="row"><div>
       <h2 role="status">${e(what)} · ${e(title)}</h2><p>${e(explanation)}</p>${lateReport}</div><div class="actions">
       ${receipt?plain('View receipt',actionKey('receipt',receipt.command_id),'receipt'):''}${op.terminal?'':btn('Check status','refresh','refresh-cw')}</div></div>${commandSteps(execution)}</section>`
@@ -10156,14 +10473,14 @@ function receiptProgress(r,op,agent) {
   const quiet=facts.stale
   const signal=quiet?'amber':facts.complete&&!error&&!op?.blocked?'green':error||phase==='failing'?'red':'amber'
   const title=error?(receipt.outcome_unknown?'Command outcome unknown':'Restart '+known):quiet?'Recovery unverified':op&&!receipt?op.command?'Command queued':'Delivery unconfirmed':
-    known==='queued'?'Command queued':known==='acknowledged'?'Offered to agent':facts.complete?'Route responding again':
+    known==='queued'?'Restart requested':known==='acknowledged'?'Restarting…':facts.complete?'Route responding again':
     phase==='failing'?evidenceState(r,'traffic')==='failed'?'Route still failing':'A health check failed':
     r && !r.monitor_id?replaced?'Replacement running · Public recovery unverified':'Public recovery unverified':
     replaced?'Replacement running':'Checking recovery'
   const after=late?epoch(receipt.late_result_at):known==='completed'&&epoch(receipt.completed_at)
   const body=commandSteps([...execution,...afterCommandSteps(r,facts,after)])
   const status=receipt?.error||cancellation|| (quiet?facts.hint+(epoch(r.report_at)?' Last service report '+stamp(r.report_at)+'.':'')+(known==='acknowledged'?' A signed result has not arrived.':''):
-    known==='acknowledged'?'The command was offered in a heartbeat response. A signed result has not arrived.':op?.message||
+    known==='acknowledged'?'Waiting for the server to confirm the restart.':op?.message||
       (replaced && known==='completed'?evidenceSummary():facts.complete?'The route passed all three checks.':facts.hint))
   function evidenceSummary(){
     const name=receipt.service||'The process'
@@ -10173,7 +10490,7 @@ function receiptProgress(r,op,agent) {
   }
   const heading=(receipt?.service||op?.service||'Process')+' · '+(known==='completed'?'Restart completed':title)
   const explanation=known==='completed'?title+' · '+status:status
-  const reference=op&&!receipt?`<p>Attempt <code>${e(op.id)}</code></p>`:lateReport
+  const reference=op&&!receipt?`<details><summary>Request reference</summary><code>${e(op.id)}</code></details>`:lateReport
   return `<section class="panel recovery ${signal}" aria-label="Recovery evidence"><div class="row"><div>
     <h2 role="status">${e(heading)}</h2><p>${e(explanation)}</p>${reference}</div><div class="actions">
     ${receipt?plain('View receipt',actionKey('receipt',receipt.command_id),'receipt'):''}
@@ -10235,8 +10552,8 @@ const workloadActions = new Map()
 const awaitingResult = cmd => !!cmd && ['queued','acknowledged'].includes(cmd.status)
 const actionTime = cmd => epoch(cmd?.updated_at)||epoch(cmd?.issued_at)||0
 const actionName = cmd => ({
-  'restart-app':'Restart '+(cmd.service||'process'),restart:'Workload restart',
-  doctor:'Workload diagnostics',stop:'Workload stop',update:'Workload update',maintain:'Resume workload'
+  'restart-app':'Restart '+(cmd.service||'service'),restart:'App restart',
+  doctor:'Diagnostics',stop:'App stop',update:'App update',maintain:'Resume app'
 })[cmd?.command]||clean(cmd?.command)||'Workload action'
 function trackWorkloadAction(id,command,agent){
   if(!id||!agent?.agent_id||!agent.launcher_host_id)return
@@ -10313,12 +10630,12 @@ function operationWaiting(agent,r){
   return tracked?performance.now()-tracked.started<30000:awaitingResult(cmd)
 }
 function commandSteps(steps){
-  return `<div class="steps" aria-label="Command progress">${steps.map(([name,state,time])=>{
+  return `<details class="action-progress"><summary>Action history</summary><div class="steps" aria-label="Action progress">${steps.map(([name,state,time])=>{
     const confirmed=state==='passed',failed=state==='failed',waiting=state==='pending'
     const tone=confirmed?'green':failed?'red':waiting?'blue':'dim'
     const symbol=confirmed?'circle-check':failed?'circle-alert':waiting?'clock':'circle-dashed'
     return `<div class="${tone}" data-step="${e(state)}"${epoch(time)?' title="'+e(stamp(time))+'"':''}>${icon(symbol)}<span>${e(name)}<small class="sr"> · ${e(state)}</small></span></div>`
-  }).join('')}</div>`
+  }).join('')}</div></details>`
 }
 function afterCommandSteps(r,facts,doneAt){
   const observed=(key,state)=>doneAt&&!facts.stale&&epoch(r.evidence?.[key]?.at)>doneAt?state:'unknown'
@@ -10330,11 +10647,21 @@ function afterCommandSteps(r,facts,doneAt){
 function workloadSteps(cmd,r,info){
   const done=cmd.status==='completed'&&!cmd.outcome_unknown
   const outcome=cmd.outcome_unknown?'unknown':done?'passed':cmd.status==='failed'?'failed':awaitingResult(cmd)?'pending':'unknown'
-  const steps=[['Receipt','passed',cmd.issued_at],['Delivery offered',epoch(cmd.first_offer_at)?'passed':'unknown',cmd.first_offer_at],
+  const steps=[['Requested','passed',cmd.issued_at],['Sent to server',epoch(cmd.first_offer_at)?'passed':'unknown',cmd.first_offer_at],
     ['Acknowledged',epoch(cmd.acked_at)?'passed':'unknown',cmd.acked_at],
     ['Result',outcome,cmd.completed_at||cmd.failed_at]]
   if(r&&info&&cmd.command==='restart')steps.push(...afterCommandSteps(r,info,done&&epoch(cmd.completed_at)))
   return commandSteps(steps)
+}
+function runningAfterRestart(agent,cmd){
+  const runtime=agent?.runtime_status
+  const after=epoch(cmd?.completed_at),issued=epoch(cmd?.issued_at),at=epoch(agent?.runtime_status_at)
+  const started=epoch(runtime?.payload_started_at),now=epoch(records?.server_now)
+  return !!(cmd?.command==='restart'&&cmd.status==='completed'&&!cmd.outcome_unknown&&issued&&after&&
+    agent?.status==='online'&&at&&now&&at>=after&&now-at<70&&at<=now+5&&started&&started>issued&&started<=at+5&&
+    cmd.launcher_host_id===agent.launcher_host_id&&agent.payload_hash&&agent.payload_hash===cmd.expected_payload_hash&&
+    runtime.payload_hash===agent.payload_hash&&runtime.payload_detached_ok===true&&
+    Object.values(runtime.services||{}).some(s=>s?.alive===true))
 }
 function operationPanel(agent,r,info,op,other){
   const {tracked,cmd}=currentOperation(agent,r)
@@ -10342,8 +10669,8 @@ function operationPanel(agent,r,info,op,other){
     const delayed=performance.now()-tracked.started>=30000||refreshError||detailError
     return `<section class="panel recovery ${delayed?'amber':'blue'}" aria-label="Workload action"><div class="row"><div>
       <h2 role="status">${e(actionName(tracked))} · ${delayed?'Result unavailable':'Requested'}</h2>
-      <p>${delayed?'Receipt details are unavailable. No retry was sent.':'Waiting for a status update from the server.'}</p>
-      <p>Receipt <code>${e(tracked.id)}</code></p></div>${btn('Check status','refresh','refresh-cw')}</div></section>`
+      <p>${delayed?'No result yet. Check again before retrying.':'Waiting for a status update from the server.'}</p>
+      <details><summary>Request reference</summary><code>${e(tracked.id)}</code></details></div>${btn('Check status','refresh','refresh-cw')}</div></section>`
   }
   if(op&&!op.terminal)return receiptProgress(r,op,agent)
   if(other&&!other.terminal)return receiptProgress(null,other,agent)
@@ -10351,13 +10678,22 @@ function operationPanel(agent,r,info,op,other){
     return workloadRestart(agent,r,info)
   if(cmd&&cmd.command!=='restart-app'){
     const state=workloadPhase(cmd),waiting=awaitingResult(cmd)
-    const tone=waiting?'blue':state==='Completed'?'green':state==='Unconfirmed'?'amber':'red'
-    const message=cmd.error||(cmd.outcome_unknown?'The server has not confirmed an outcome.':
-      state==='Queued'?'Waiting for acknowledgement.':state==='Acknowledged'?'Waiting for the server to report the result.':
-      'Last update · '+stamp(actionTime(cmd)))
+    const restarted=runningAfterRestart(agent,cmd)
+    const done=state==='Completed'
+    const tone=waiting?'blue':done?'':state==='Unconfirmed'?'amber':'red'
+    const earlierLimit=cmd.status==='failed'&&/\b429\b/.test(cmd.error||'')&&epoch(agent.runtime_status_at)>actionTime(cmd)
+    const name=agent.name||'The app'
+    const restart=cmd.command==='restart'
+    const title=restart&&waiting?'Restarting '+name+'…':restart&&done?(restarted?name+' restarted':'Restart reported'):
+      cmd.command==='doctor'&&waiting?'Checking '+name+'…':actionName(cmd)+' · '+state
+    const message=earlierLimit?'A previous action was rate limited. A newer app report is available.':
+      cmd.outcome_unknown?'The server has not confirmed the result. Check again before retrying.':
+      waiting?'Waiting for the server to report the result.':
+      restart&&done?(restarted?'Try a new request to verify the route.':'Waiting for a current report that the app started.'):
+      done?'Updated '+stamp(actionTime(cmd))+'.':'Check app logs and server connectivity before retrying.'
     return `<section class="panel recovery ${tone}" aria-label="Workload action"><div class="row"><div>
-      <h2 role="status">${e(actionName(cmd))} · ${e(state)}</h2><p>${e(message)}</p></div>
-      <div class="actions">${plain('View receipt',actionKey('receipt',cmd.command_id),'receipt')}
+      <h2 role="status">${e(title)}</h2><p>${e(message)}</p></div>
+      <div class="actions">${plain('Details',actionKey('receipt',cmd.command_id),'list')}
       ${cmd.command==='doctor'&&state==='Completed'?link('Runtime logs','console','terminal'):''}
       ${waiting?btn('Check status','refresh','refresh-cw'):''}</div></div>${workloadSteps(cmd)}</section>`
   }
@@ -10580,11 +10916,11 @@ async function changeAddress(kind,raw,reason='',draft=null){
 // Store only this user's ordering and presentation choices, never readings,
 // authority, incident state, file contents or confirmation information.
 let layoutKey='infraveil.northstar.layout.v1.'+owner
-const blocks={grid:'Traffic and servers',workloads:'Workloads',history:'Recent operations'}
-const optionalColumns={cpu:'Host CPU',memory:'Host memory',release:'Package'}
+const blocks={grid:'Traffic and servers',workloads:'Apps',history:'Recent changes'}
+const optionalColumns={cpu:'Host CPU',memory:'Host memory',release:'Release status'}
 const chartSizes={compact:'Compact',standard:'Standard',tall:'Tall'}
-const defaults=()=>({order:['grid','workloads','history'],first:'traffic',chart:'standard',historyRows:4,
-  fields:{cpu:true,memory:false,release:true}})
+const defaults=()=>({order:['workloads','history','grid'],first:'traffic',chart:'standard',historyRows:2,traffic:false,servers:false,
+  fields:{cpu:false,memory:false,release:false}})
 function loadLayout() {
   try{
     const value=JSON.parse(localStorage.getItem(layoutKey))
@@ -10593,6 +10929,7 @@ function loadLayout() {
       // Preserve existing panel ordering when upgrading earlier saved layouts.
       const saved=defaults()
       saved.order=[...value.order];saved.first=value.first
+      saved.traffic=value.traffic!==false;saved.servers=value.servers!==false
       if(Object.hasOwn(chartSizes,value.chart))saved.chart=value.chart
       if([2,4,8].includes(value.historyRows))saved.historyRows=value.historyRows
       for(const key of Object.keys(optionalColumns))if(typeof value.fields?.[key]==='boolean')saved.fields[key]=value.fields[key]
@@ -10614,7 +10951,7 @@ function arrange(value) {
   grid.classList.toggle('servers-first',value.first==='servers')
   by('star-chart').dataset.height=value.chart
   by('star-history').dataset.rows=String(value.historyRows)
-  if(isFleetPage()){renderWorkloads();historyRows()}
+  if(isFleetPage())renderFleet()
 }
 function endPreview(save) {
   if(save && layoutDraft) {
@@ -10647,11 +10984,14 @@ function customize() {
   const columns=Object.entries(optionalColumns).map(([id,label])=>`<label class="layout-field">
     <input type="checkbox" data-layout-field="${id}" ${proposal.fields[id]?'checked':''}><span>${label}</span></label>`).join('')
   sheet('Customize layout',`<div class="layout-body">
-    <p class="bodycopy">Personalize your fleet overview on this device. Incidents and warnings always stay above the panels.</p>
+    <p class="bodycopy">Choose what to show on this device. Apps needing attention always appear first.</p>
     <section class="layout-group" aria-labelledby="layout-sections-label"><h3 id="layout-sections-label">Panel order</h3>
-      <div class="layout-list" id="star-order">${controls()}</div>
+      <div class="layout-fields">
+        <label class="layout-field"><input type="checkbox" data-home-panel="traffic" ${proposal.traffic?'checked':''}>Gateway traffic</label>
+        <label class="layout-field"><input type="checkbox" data-home-panel="servers" ${proposal.servers?'checked':''}>Server list</label>
+      </div><div class="layout-list" id="star-order">${controls()}</div>
       <div class="actions" role="group" aria-label="Panel shown first" id="star-layout-first">${orderSelect()}</div></section>
-    <section class="layout-group" aria-labelledby="layout-fields-label"><h3 id="layout-fields-label">Workload columns</h3>
+    <section class="layout-group" aria-labelledby="layout-fields-label"><h3 id="layout-fields-label">App columns</h3>
       <p class="subcopy">Health, assigned server and report time always stay visible.</p>
       <div class="layout-fields">${columns}</div></section>
     <div class="layout-options"><section class="layout-group"><h3>Chart height</h3>
@@ -10667,8 +11007,11 @@ function customize() {
   const refreshControls=()=>{
     draw(order,controls());draw(first,orderSelect());draw(by('layout-height'),sizes());draw(by('layout-rows'),counts())
     for(const item of modal.querySelectorAll('[data-layout-field]'))item.checked=proposal.fields[item.dataset.layoutField]
+    for(const item of modal.querySelectorAll('[data-home-panel]'))item.checked=proposal[item.dataset.homePanel]
   }
-  modal.querySelector('.layout-fields').addEventListener('change',event=>{
+  modal.querySelector('.layout-body').addEventListener('change',event=>{
+    const panel=event.target.dataset.homePanel
+    if(['traffic','servers'].includes(panel))proposal[panel]=event.target.checked
     const key=event.target.dataset.layoutField
     if(Object.hasOwn(optionalColumns,key))proposal.fields[key]=event.target.checked
   })
@@ -10787,7 +11130,7 @@ function setupActivity() {
   shell.id='star-agent';shell.className='star'
   shell.innerHTML=`<div class="actions activity-nav" role="group" aria-label="MCP workspace">
     ${btn('Connections','connections','plug-zap','','aria-pressed="true"')}
-    ${btn('Agent Activity','activity','activity','','aria-pressed="false"')}</div>
+    ${btn('MCP activity','activity','activity','','aria-pressed="false"')}</div>
     <section id="star-agent-body" hidden aria-labelledby="activity-label"></section>`
   view.prepend(shell)
   symbols(shell)
@@ -10895,7 +11238,7 @@ function renderActivity() {
   const emptyConnections=ledger?empty('No connections yet','Manual investigation remains available. Set up an MCP connection to run incident checks on your computer.',btn('Set up connection','connections','plug-zap')):
     empty(activityError?'No connection report':'Reading connection status…','Automatic action is unavailable without confirmed permission.')
   draw(host,`<div class="stack">
-    <div class="row activity-heading"><div><h2 id="activity-label">Agent Activity</h2>
+    <div class="row activity-heading"><div><h2 id="activity-label">Recent MCP activity</h2>
       <p>${ledger?'Last refresh '+e(stamp(ledger.server_now)):'Checking current permissions…'}</p></div>
       ${btn('Refresh activity','refresh-activity','refresh-cw')}</div>
     ${activityError?note(activityError,'warn'):''}
@@ -11518,6 +11861,11 @@ function activate(control) {
     case 'hosting':return hostingDetail()
     case 'fleet-summary':return openFleetSummary()
     case 'fleet-go':if(permitted(first))return toScope('fleet','','Entire fleet','',first);return
+    case 'practice-release':
+      if(ws.context.synthetic&&allowed('release.manage')&&permitted('updates'))return window.ivNorthStarGuide?.practiceRelease?.()
+      return
+    case 'release-app':return reviewAppRelease(first,second,third,fourth,control)
+    case 'release-approvals':if(allowed('release.manage')&&permitted('trust-receipts'))return openOperations('review');return
     case 'incident':return openCase(first,second,third,fourth)
     case 'incident-history':return openIncidentHistory(first)
     case 'history-receipt':return showHistoricalReceipt(first)
@@ -11588,13 +11936,24 @@ function activate(control) {
     }
     case 'service-review':{
       const a=selectedAgent(),r=selectedReport()
-      if(!a)return toast('Refresh the workload first.','error')
+      if(!a||control.dataset.binding!==workBinding(a,r)||a.runtime_status?.services?.[first]?.instance!==second||
+        (selectedRequest&&r?.request_id!==selectedRequest)||reportMissing(r,a)||reportMissing(null,a,true))
+        return refreshProcessChoices(processChoice)
       const target={agent_id:a.agent_id,service:first,instance:second,host_id:a.launcher_host_id,payload_hash:a.payload_hash}
       return reviewProcess(target,a.name,r?.target?.instance===second&&r.target.service===first?r.request_id:'',processChoice)
     }
     case 'launcher-command':return reviewLauncherAction(first,second)
     case 'server-doctor':return reviewDoctor()
-    case 'work-command':return reviewWorkloadCommand(first,second,third)
+    case 'practice':return practiceStep(first,control.dataset.binding)
+    case 'preview-work':return previewWork(first,control.dataset.binding)
+    case 'incident-release':return incidentRelease(first,second,third)
+    case 'app-rate':{
+      if(selected.kind!=='agent'||!permitted('security')||!allowed('security.manage'))return
+      go('security')
+      if(activeView==='security'&&scope().id===selected.id)by('sec-tab-ratelimit')?.click()
+      return
+    }
+    case 'work-command':return reviewWorkloadCommand(first,second,third,control.dataset.binding)
     case 'controls':return controls()
     case 'review-command':return showReceipt(first)
     case 'pending-status':return refresh(true).then(()=>{if(scope().kind==='agent' && selected.id===scope().id && activeView==='overview' && !modal.open)controls()})
@@ -11635,7 +11994,7 @@ function openOutput(selected,useLog) {
   const at=epoch(useLog?event?.time:report.observed_at)
   if(!at)return toast('No verified event time is available. Open All logs for this workload.','error')
   const origin=!useLog&&report.service&&report.observed_host_id===report.host_id?
-    {service:report.service,request:report.request_id}:null
+    {service:report.service,request:report.request_id,...(sampleCase(selectedAgent(),report)?{practiceClue:sampleLogClue(report)}:{})}:null
   return window.ivDesk.logWindow(Math.floor(at),selected,origin)
 }
 function showConnection(state){
@@ -11752,7 +12111,7 @@ function start() {
   symbols(home);symbols(by('star-chrome'))
   if(initialEditorLink&&permitted('editor'))queueMicrotask(chooseContract)
 }
-window.ivNorthStar=Object.freeze({gatewaySample,closeOriginalRequest,guideNavigate:go,showConnection,beginServerRegistration,serverRegistered,connectServer,openOperations,openWorkspaceChooser,update,refresh,investigateIncident,observationLabel,isWorkloadPage,replacingFocus,reviewProcess,reviewDoctor,addressForm,submitAddress,changeAddress,viewChanged,destination,restore,remember,openMap,notifications,confirmDiscard,refreshDate})
+window.ivNorthStar=Object.freeze({reviewInventoryAction,releaseRow,gatewaySample,closeOriginalRequest,guideNavigate:go,showConnection,beginServerRegistration,serverRegistered,connectServer,openOperations,openWorkspaceChooser,update,refresh,investigateIncident,observationLabel,isWorkloadPage,replacingFocus,reviewProcess,reviewDoctor,addressForm,submitAddress,changeAddress,viewChanged,destination,restore,remember,openMap,notifications,confirmDiscard,refreshDate})
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true})
 else start()
 })();

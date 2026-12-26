@@ -104,6 +104,43 @@
           timer=setTimeout(prepared.dispose,60000);
           send();
         }
+        async function downloadOutbound(button){
+          const canExport=reportAccess("exports.read"),workspace=window.ivWorkspace;
+          if(activeExport||!canExport()||!workspace.allowed("logs.read"))return;
+          const selected=window.getFleetScope(),raw=window.ivDesk.sourceParams("internal-network");
+          if(selected.kind==="agent" && selected.hostId)raw.set("scope_host_id",selected.hostId);
+          // A selection also carries its related parents or children for navigation.
+          // Neither grants permission to expand the scope of the download.
+          if(selected.kind!=="selection" || selected.selectionType==="launcher")raw.delete("scope_ids");
+          if(selected.kind!=="selection" || selected.selectionType!=="launcher")raw.delete("scope_host_ids");
+          const token=JSON.stringify(selected),page=raw.get("source_page");
+          const valid=()=>canExport() && workspace.allowed("logs.read") && getCurrentViewId()==="internal-network" &&
+            JSON.stringify(window.getFleetScope())===token && window.ivDesk.sourceParams("internal-network").get("source_page")===page;
+          if(!valid())return;
+          const report=reportStatus(button,"What we send");
+          const run=activeExport=new AbortController();
+          raw.set("inspection","1");
+          button.disabled=true;
+          report("Preparing redacted requests and runtime events…");
+          try{
+            const response=await fetch("/client/api/internal_network_logs?"+raw,{cache:"no-store",redirect:"error",signal:AbortSignal.any([run.signal,AbortSignal.timeout(15000)])});
+            if(!valid())return;
+            if(!response.ok)throw Error();
+            const result=await response.json();
+            if(!valid()||run.signal.aborted)return;
+            if(result?.schema!=="infraveil.outbound.v1"||result.scope!==selected.kind||
+               result.simulated!==!!workspace.context.synthetic||!Array.isArray(result.requests)||result.requests.length>100||
+               !Array.isArray(result.runtime_logs)||result.runtime_logs.length>200||!result.coverage?.redaction)throw Error();
+            const blob=new Blob([JSON.stringify(result,null,2)],{type:"application/json"});
+            deliverReport(result.simulated?"infraveil-sample-requests.json":"infraveil-requests.json",blob,report,valid,
+              result.requests.length+" requests and "+result.runtime_logs.length+" runtime events in this selection.");
+          }catch{
+            if(valid())report("Couldn’t prepare this selection. Check access and refresh before trying again.");
+          }finally{
+            if(activeExport===run)activeExport=null;
+            if(button.isConnected)button.disabled=false;
+          }
+        }
         function describeExportCoverage(data){
           const security=data.coverage_limitations?.security_events;
           const sections=Object.values(data.derived_payloads||{}).filter(section=>section?.ok===false).length;
@@ -708,7 +745,9 @@ function launcherReview(command, count) {
             kind === "server" ? launcherHostIdentity(record) : record.agent_id,
             record.name,
           ]));
-          dialog.querySelector("#fleet-action-title").textContent = title;
+          const oneApp=kind==="workload"&&ids.length===1&&reviewedWorkload?.agent_id===ids[0]&&!applicationOnly;
+          const resume=oneApp&&reviewedWorkload.operator_stopped===true&&title.startsWith("Restart ");
+          dialog.querySelector("#fleet-action-title").textContent = oneApp ? (resume?"Start":title.split(" ")[0])+" "+(reviewedWorkload.name||"this app")+"?" : title;
           const verb = title.split(" ")[0];
           const serverReview = kind==="server" && !APP_STATE.demo_mode ? launcherReview(serverCommand,ids.length) : null;
           if(serverReview && serverSummary)serverReview[1]=serverSummary+serverReview[1];
@@ -728,7 +767,11 @@ function launcherReview(command, count) {
             ids.reduce((latest,id)=>Math.max(latest,workloadRetryAt(selected.get(id))),0) : 0;
           const waiting = retryAt > Date.now();
           const impact = kind !== "workload" ? "" : verb === "Restart" ? targetSummary+(ids.length===1?"The whole workload restarts.":"Each workload restarts.")+" All services and gateway traffic may be interrupted." : verb === "Stop" ? "Services and traffic may remain offline until you restart the workload." : verb === "Diagnose" ? "Request a diagnostic report. Open Recent operations for this workload to check the result." : "";
-          dialog.querySelector("#fleet-action-detail").textContent = serverReview?.[1] || detail || impact || `Review ${ids.length} ${kind}${ids.length === 1 ? "" : "s"} before continuing.`;
+          const appImpact = oneApp && ({"Restart":resume?"Start all services using the assigned release. Requests may fail until startup finishes.":"All services in this app restart. Requests can fail briefly.",
+            "Stop":"All services in this app stop. Requests will fail until the app starts again.",
+            "Diagnose":"Ask the server to check this app. Look for the result in Activity."})[verb];
+          const boundary = oneApp && APP_STATE.demo_mode && !role?.context?.synthetic ? "Connected test · This affects your server. " : "";
+          dialog.querySelector("#fleet-action-detail").textContent = serverReview?.[1] || detail || appImpact && boundary+appImpact || impact || `Review ${ids.length} ${kind}${ids.length === 1 ? "" : "s"} before continuing.`;
           dialog.querySelector("#fleet-action-targets").replaceChildren(...ids.map(id => {
             const item = document.createElement("li");
             const name = rowName || names.get(id) || (kind === "workload" && Object.hasOwn(agentNames, id) && agentNames[id]);
@@ -777,6 +820,7 @@ function launcherReview(command, count) {
             "Sample review only. No changes can be sent from this preview. " + (detail || impact);
           confirm.className = (danger ? "btn-danger" : "btn-primary") + " rounded-lg";
           confirm.textContent = (["Stop","Restart","Delete","Diagnose","Clear"].includes(verb) ? verb : "Confirm") + " " + ids.length + " " + (applicationOnly ? "application" : kind) + (ids.length===1?"":"s") + (APP_STATE.demo_mode ? "" : " · Continue to passkey");
+          if(oneApp)confirm.textContent=(resume?"Start":verb)+(APP_STATE.demo_mode?" on my server":" · Continue to passkey");
           if(serverReview)confirm.textContent=serverReview[0]+" · Continue to passkey";
           const source = document.activeElement;
           // The native dialog owns Escape even when a dashboard shortcut is listening.
@@ -881,19 +925,24 @@ function launcherReview(command, count) {
         async function sendNodeCommand(e, t, rowName = "", reviewContext = null) {
           if (!(await reviewFleetTargets(t === "doctor" ? "Diagnose workload" : t === "restart" ? "Restart workload" : t === "stop" ? "Stop workload" : `Send ${t} to workload`, "workload", [e], { danger: t === "stop", rowName, reviewedWorkload:reviewContext?.workload }))) return;
           const submit = async (approval = "") => {
-            if (reviewContext && !(await reviewContext.revalidate())) return;
+            if (reviewContext && typeof reviewContext.send !== "function") return;
             if (!workloadRequestAllowed([e], t)) return;
             workloadDispatching.add(e);
             const unconfirmed = "The command outcome is unconfirmed. Check recent operations before trying again.";
             try {
-              const headers = { "Content-Type": "application/json" };
-              if (!APP_STATE.demo_mode) headers["X-Infraveil-Approval"] = approval;
-              const response = await fetch("/client/api/agent/command", {
-                method: "POST", headers, body: JSON.stringify({agent_id:e, command:t}),
-              });
-              const data = await response.json().catch(() => null);
+              let data;
+              if (reviewContext) {
+                data = await reviewContext.send();
+              } else {
+                const headers = { "Content-Type": "application/json" };
+                if (!APP_STATE.demo_mode) headers["X-Infraveil-Approval"] = approval;
+                const response = await fetch("/client/api/agent/command", {
+                  method: "POST", headers, body: JSON.stringify({agent_id:e, command:t}),
+                });
+                data = await response.json().catch(() => null);
+                if (!response.ok) throw new Error(data?.error || unconfirmed);
+              }
               if (window.ivWorkspace?.stale) return;
-              if (!response.ok) throw new Error(data?.error || unconfirmed);
               if (data?.success !== true || typeof data.command_id !== "string" || !data.command_id.trim()) {
                 throw new Error(unconfirmed);
               }
@@ -902,7 +951,8 @@ function launcherReview(command, count) {
               try { await updateDashboardData(); }
               catch { showToast("Command requested. Refresh recent operations to check the result.", "info"); }
             } catch (error) {
-              showToast(error.name === "NotAllowedError" ? "Passkey approval cancelled." :
+              showToast(reviewContext && error.status === 409 ? "Command rejected. Refresh the workload and review the server and release again." :
+                error.name === "NotAllowedError" ? "Passkey approval cancelled." :
                 error instanceof TypeError ? unconfirmed : error.message || unconfirmed, "error");
             } finally {
               workloadDispatching.delete(e);

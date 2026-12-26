@@ -188,6 +188,25 @@
             const content = saved ? body.content : APP_STATE.demo_mode ? String(DEFAULT_EDITOR_FILES["infraveil.json"] || "{}") : "{}";
             const source = saved ? "Saved contract" : APP_STATE.demo_mode ? "Starter configuration" : "No saved contract";
             loadedWiring = {content,source,review:body?.review};
+            // The contract is a preference. Read the assignment independently
+            // for this exact workload and ignore replies after a navigation.
+            if (window.ivDesk?.resources && window.ivWorkspace?.allowed("workspace.read")) {
+              const wiringRead = loadedWiring;
+              const selected = window.getFleetScope?.();
+              const hostId = selected?.kind==="agent" && selected.id===e ? selected.hostId : "";
+              window.ivDesk.resources("agents",{kind:"agent",id:e,hostId},"",1,AbortSignal.timeout(8000)).then(data=>{
+                if (!currentLoad() || wiringRead!==loadedWiring || window.ivWorkspace?.stale ||
+                    window.ivWorkspace?.checkingAccess || window.ivDashboardAccess?.paused) return;
+                const agent = data.agents?.items?.find(a=>a.agent_id===e && a.launcher_host_id &&
+                  (!hostId || a.launcher_host_id===hostId));
+                if (!agent) return;
+                wiringRead.assignment = {agent,asOf:data.server_time,received:performance.now()};
+                if (getCurrentViewId()==="editor" && currentTab==="infraveil.json") {
+                  const value = getEditorValue();
+                  runtimeSetupController.renderWiring(value,contractSourceText(value)===content?source:"Unsaved draft");
+                }
+              }).catch(()=>{}); // The initial diagram explicitly marks missing observations.
+            }
             if (body?.review?.agent_id === e && body.review.workload_name) {
               agentNames[e] = body.review.workload_name;
               document.getElementById("editor-target-node").textContent = body.review.workload_name;

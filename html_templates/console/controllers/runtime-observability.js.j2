@@ -1653,7 +1653,7 @@ const starTraffic = (() => {
               (l.className =
                 "operator-log-row group text-xs internal-net-log-row"),
               (l.style.borderColor = "var(--table-border)"),
-              (l.innerHTML = `\n                    <div class="flex px-6 py-2.5 cursor-pointer items-start gap-3" role="button" tabindex="0" aria-expanded="${i}" aria-controls="inet-detail-${s}" onclick="toggleInternalNetDetails('${s}')">\n                        <div class="w-40 font-mono-cli text-[10px]" style="color: var(--text-subtle)">${logTime(e.time)}</div>\n                        <div class="w-24 font-bold shrink-0" style="color: var(--text-muted)">INTERNAL</div>\n                        <div class="flex-1 min-w-0 font-mono-cli flex items-start gap-2">\n                            <span class="${r} font-bold shrink-0">${escapeHtml(n)}</span>\n                            <span class="operator-log-line text-gray-300 leading-4">${escapeHtml(o)}</span>\n                        </div>\n                        <div class="w-8 text-right shrink-0"><i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${i ? "rotate-180" : ""}" id="inet-icon-${s}"></i></div>\n                    </div>\n                    <div id="inet-detail-${s}" class="${i ? "" : "hidden"} border-t p-4 font-mono-cli text-[10px]" style="border-color: var(--table-border)">\n                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Payload</div>\n                                <pre class="operator-code-block text-blue-300">${null == t.payload || "" === t.payload ? "(no payload)" : escapeHtml(JSON.stringify(t.payload, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Headers</div>\n                                <pre class="operator-code-block text-emerald-300">${escapeHtml(JSON.stringify(t.headers || {}, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Meta</div>\n                                <pre class="operator-code-block text-amber-300">${escapeHtml(JSON.stringify({ path: t.path || o, query: t.query || null, url: t.url || o, ip: t.ip || "" }, null, 2))}</pre>\n                            </div>\n                        </div>\n                    </div>\n                `),
+              (l.innerHTML = `\n                    <div class="flex px-6 py-2.5 cursor-pointer items-start gap-3" role="button" tabindex="0" aria-expanded="${i}" aria-controls="inet-detail-${s}" onclick="toggleInternalNetDetails('${s}')">\n                        <div class="w-40 font-mono-cli text-[10px]" style="color: var(--text-subtle)">${logTime(e.time)}</div>\n                        <div class="w-24 font-bold shrink-0" style="color: var(--text-muted)">${t.sender==="launcher"?"Launcher":t.sender==="agent"?"Agent":"Server"}</div>\n                        <div class="flex-1 min-w-0 font-mono-cli flex items-start gap-2">\n                            <span class="${r} font-bold shrink-0">${escapeHtml(n)}</span>\n                            <span class="operator-log-line text-gray-300 leading-4">${escapeHtml(o)}</span>\n                        </div>\n                        <div class="w-8 text-right shrink-0"><i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 transition-transform ${i ? "rotate-180" : ""}" id="inet-icon-${s}"></i></div>\n                    </div>\n                    <div id="inet-detail-${s}" class="${i ? "" : "hidden"} border-t p-4 font-mono-cli text-[10px]" style="border-color: var(--table-border)">\n                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Payload</div>\n                                <pre class="operator-code-block text-blue-300">${null == t.payload || "" === t.payload ? "(no payload)" : escapeHtml(JSON.stringify(t.payload, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Headers</div>\n                                <pre class="operator-code-block text-emerald-300">${escapeHtml(JSON.stringify(t.headers || {}, null, 2))}</pre>\n                            </div>\n                            <div>\n                                <div class="text-gray-500 uppercase tracking-widest font-bold mb-1">Internal Meta</div>\n                                <pre class="operator-code-block text-amber-300">${escapeHtml(JSON.stringify({ path: t.path || o, query: t.query || null, url: t.url || o, ip: t.ip || "" }, null, 2))}</pre>\n                            </div>\n                        </div>\n                    </div>\n                `),
               starLogSummaries?.describe(l,t), starLogSummaries?.label(l,e),
               window.ivEnhanceControlTrace?.(l, t), showExactLogTime(l,e.time), a.appendChild(l));
           }),
@@ -1977,6 +1977,11 @@ const starTraffic = (() => {
           if (t) t.innerHTML = evidenceChains(e).map((e) => evidenceCard(e[0], e[1], e[2])).join("");
         }
         function renderRuntimeEvidence(e) {
+          // Compact status lacks the scoped inventory and cannot establish an empty fleet.
+          if (window.ivFleetSurfacePayload) {
+            e = window.ivFleetSurfacePayload("runtime-evidence");
+            if (!e) return;
+          }
           const t = document.getElementById("runtime-evidence-summary");
           if (!t) return;
           const n = runtimeEvidenceMetrics(e),
@@ -2143,10 +2148,10 @@ const starTraffic = (() => {
             cachedAgents = Number(inventory.cache_proof ?? s),
             cachedVersions = Number(inventory.cached_versions ?? r);
           t.innerHTML = [
-            ["Cache reported", `${cachedAgents}/${n.agentCount}`, "Workloads reporting local cache files; a usable recovery copy requires separate verification."],
+            ["Cache reported", `${cachedAgents}/${n.agentCount}`, "A saved package alone cannot confirm recovery. Check the app and a new request."],
             ["Saved versions", cachedVersions.toLocaleString(), "Stored runtime versions; health verification is separate."],
             ["Queued reports", n.queuedEvents, "Runtime reports waiting for delivery to Infraveil."],
-            ["Dropped reports", n.droppedEvents, "Reports removed when the local delivery queue reached its limit."],
+            ["Dropped reports", n.droppedEvents, "Earlier delivery losses. Missing reports can leave gaps even when the app is healthy now."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
           const rows = cacheQueueRows(e);
           if(a){
@@ -2286,9 +2291,9 @@ const starTraffic = (() => {
             const observed = runtime.payload_mode === "external-process";
             const receipt = agent.current_command_receipt || agent.last_command_receipt;
             const last = [receipt?.command === "doctor" ? "Diagnose workload" : receipt?.command,receipt?.status,receipt?.error].filter(Boolean);
-            const impact = window.ivWorkspace?.context?.synthetic ? "Sample only. You can review actions without sending commands." :
+            const impact = window.ivWorkspace?.context?.synthetic ? "Preview only. No commands are sent. Open the incident on Fleet overview to simulate recovery." :
               observed ? "Restart workload restarts the agent. The external service stays under its own process manager." :
-              "Restart workload restarts the agent and all managed processes. Gateway traffic may be interrupted.";
+              (APP_STATE.demo_mode ? "Connected test. This runs on your server. " : "")+"Restart interrupts all managed processes and may interrupt gateway traffic.";
             // Keep headings and service disclosures as keyed siblings. A sort or
             // report must never move an expanded action onto another process.
             rows.push(`<details class="ns-item ns-process-owner" data-iv-row-key="workload:${owner}">
@@ -2328,13 +2333,13 @@ const starTraffic = (() => {
                 <summary class="ns-row" aria-description="${scope}">
                   <span class="ns-object"><span class="ns-glyph"><i data-lucide="activity"></i></span><span><strong>${proc}</strong><small>${escapeHtml(processRuntimeLabel(service))}</small></span></span>
                   <span class="ns-state" data-tone="${tone}">${escapeHtml(service.display_state)}</span>
-                  <span class="ns-cell" data-label="Process ID">${escapeHtml(String(service.pid||"—"))}</span>
+                  <span class="ns-cell" data-label="Local check">${escapeHtml(check)}</span>
                   <span class="ns-cell" data-label="Restarts">${declared?"—":runtimeReportedCount(service.restart_count)}</span>
                   <span class="ns-cell" data-label="Failed checks">${declared?"—":runtimeReportedCount(service.health_failures)}</span>
                   <span class="ns-disclose">Details</span>
                 </summary>
                 <div class="ns-reveal">
-                  <p>${proc} · ${scope} · ${external ? "Observed service" : service.manager === "agent" ? "Supervised by the agent" : "Process"}</p>
+                  <p>${proc} · ${scope} · ${external ? "Observed service" : service.manager === "agent" ? "Supervised by the agent" : "Process"} · Process ID ${escapeHtml(String(service.pid||"—"))}</p>
                   ${service.report_note?`<p>${escapeHtml(service.report_note)}${service.last_reported_pid?` Last reported PID ${escapeHtml(String(service.last_reported_pid))}`:""}</p>`:""}
                   <dl class="ns-facts">
                     <div><dt>${declared?"Declared port":"Service port"}</dt><dd>${escapeHtml(String(service.port ?? "Not reported"))}</dd></div>
@@ -2416,7 +2421,7 @@ const starTraffic = (() => {
           t.innerHTML = [
             ["Processes", Number(inventory.supervised_services ?? o.length).toLocaleString(), "Runtime-reported or manifest-declared supervised services."],
             ["Restarts", Number(inventory.service_restarts ?? r).toLocaleString(), "Total service restarts reported."],
-            ["Failed checks", Number(inventory.service_health_failures ?? s).toLocaleString(), "Total failed service health checks."],
+            ["Failed checks", Number(inventory.service_health_failures ?? s).toLocaleString(), "Local check counter from the process report. Gateway errors are counted separately."],
             ["Mounts", Number(inventory.persistent_mounts ?? a).toLocaleString(), "Persistent paths and volumes declared."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
           const {rows,count} = processSupervisorRows(e);
@@ -2457,15 +2462,15 @@ const starTraffic = (() => {
             o = n.map((e) => agentRuntimeState(e).manifest || {}),
             r = o.reduce((e, t) => e + Number(t.route_count || (Array.isArray(t.routes) ? t.routes.length : 0) || 0), 0),
             s = o.reduce((e, t) => e + Number(t.service_count || (Array.isArray(t.services) ? t.services.length : 0) || 0), 0),
-            a = n.filter(agent => window.ivGatewayRouteReport(agent,agentRuntimeState(agent)).listener).length,
+            a = n.filter(agent => window.ivGatewayRouteReport(agent,agentRuntimeState(agent)).listening).length,
             c = document.getElementById("gateway-route-list"),
             inventory = e?.inventory || {},
             requests = _opsState?.overview_activity?.request_bucket_reported?.some(Boolean)===false ?
               null : _opsState?.summary?.requests_5m;
           t.innerHTML = [
-            ["Gateways", Number(inventory.gateways ?? a).toLocaleString(), "Workloads reporting a gateway listen port."],
-            ["Routes", Number(inventory.routes ?? r).toLocaleString(), "Manifest routes across reporting workloads."],
-            ["Services", Number(inventory.manifest_services ?? s).toLocaleString(), "Manifest services available as route targets."],
+            ["Listening gateways", a.toLocaleString(), "Current reports on this page."],
+            ["Routes", Number(inventory.routes ?? r).toLocaleString(), "Configured paths across reporting apps."],
+            ["Services", Number(inventory.manifest_services ?? s).toLocaleString(), "Services available as route targets."],
             ["Fleet requests · 5 min", Number.isFinite(requests)?requests.toLocaleString():"Unknown", "Entire fleet, independent of the route filter."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
           c && (c.innerHTML = n.map((e) => {
@@ -2502,7 +2507,7 @@ const starTraffic = (() => {
                 </div>`;
               }).join("") || (n.length ? '<div class="text-xs" style="color: var(--text-muted)">No received routes match the current search.</div>' : '<div class="text-xs" style="color: var(--text-muted)">No routes reported for this workload.</div>')}</div>
             </div>`;
-          }).filter(Boolean).join("") || '<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-4 py-4 text-xs" style="color: var(--text-muted)">No gateway manifests match the current filters.</div>');
+          }).filter(Boolean).join("") || '<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-4 py-4 text-xs" style="color: var(--text-muted)">No apps match these route filters.</div>');
           lucide.createIcons();
         }
         let requestedReceipt;
@@ -2534,7 +2539,7 @@ const starTraffic = (() => {
           let reason=status==="cancelled" ? (row.last_source==="command-superseded" ? "Cancelled by a newer command." : row.error || row.notes || "Cancelled. No reason reported.")
             : rateLimited ? row.error +
               (retry && Number.isFinite(retry.getTime()) && !/no earlier than/i.test(row.error) ? " · Earliest retry "+retry.toLocaleString()+"." : "")+
-              " Check the latest attempt before retrying."
+              " This response belongs to an earlier command. Check the latest attempt and app health before retrying."
             : status==="failed" ? row.error || "Action failed. No reason reported."
             : status==="expired" ? row.error || "The request expired. Execution was not confirmed."
             : status==="completed" ? (pid?"Replacement agent PID "+pid+" reported.":"Completion reported.")+" Check application health separately."
@@ -2563,13 +2568,13 @@ const starTraffic = (() => {
           const card=[...document.querySelectorAll("#trust-receipt-list article")].find(row=>row.dataset.ivRowKey==="receipt:"+requestedReceipt);
           if (!card) return;
           requestedReceipt=null;
+          const setup=card.closest(".automatic-history")
+          if(setup)setup.open=true;
           card.querySelector("details").open=true;
           card.focus({preventScroll:true});
           // A fully expanded card is taller than the phone's history pane.
           // Keep its target and outcome visible before the integrity disclosure.
-          const list=card.parentElement;
-          list.scrollIntoView({block:"center"});
-          list.scrollTop+=card.getBoundingClientRect().top-list.getBoundingClientRect().top;
+          card.scrollIntoView({block:"start"});
         }
         window.ivReceiptSummary=receiptSummary;
         window.ivFocusReceipt=id=>{requestedReceipt=id;focusReceipt();};
@@ -2734,33 +2739,50 @@ const starTraffic = (() => {
           ].filter(Boolean).join("") || '<div class="iv-empty-state">No identity reports match the current filter.</div>');
           if (!l) return;
           const canExport = window.ivWorkspace?.allowed("audit.read") && !window.ivWorkspace.stale;
-          window.ivStableLogRows(l,r.map(row => {
+          const automatic = [];
+          const actions = r.map(row => {
             const {target,issuer,status,reason,when,id}=receiptSummary(row);
             const tone = status === "completed" ? "success" : status === "failed" ? "danger" : status === "cancelled" ? "warning" : "active";
-            return `<article class="iv-receipt-card" tabindex="-1" data-iv-row-key="receipt:${escapeHtml(id)}">
+            const title=({restart:"Restart app","restart-app":"Restart service",stop:"Stop app",maintain:"Resume app",
+              doctor:"Diagnostics","restart-agents":"Restart apps","stop-agents":"Stop apps","capacity-diagnostic":"Capacity report",
+              "clear-workspace":"Clear workspace",update:"Update app"})[row.command] || "Server action";
+            const setup=["starter-setup","demo-placement"].includes(row.issued_by);
+            const display=setup?"Starter setup":row.agent_id?title:({restart:"Restart server connection",stop:"Disconnect server"})[row.command]||title;
+            const label=({queued:"Requested",acknowledged:"In progress",completed:"Completed",failed:"Failed",cancelled:"Cancelled",expired:"Expired"})[status]||status;
+            const entry = `<article class="iv-receipt-card" tabindex="-1" data-iv-row-key="receipt:${escapeHtml(id)}">
               <div class="iv-trust-card-head"><div><span class="iv-eyebrow">${escapeHtml(target)}</span>
-                <h4>${escapeHtml(row.command === "doctor" ? row.agent_id ? "Diagnose workload" : "Run server diagnostics" : row.command || "Action")}</h4></div>
-                <span class="iv-status-pill" data-state="${tone}">${escapeHtml(status)}</span></div>
-              <p>${escapeHtml(issuer)} · ${logTime(when)}</p><p>${escapeHtml(reason)}</p>
-              <details class="iv-technical-details"><summary>Receipt integrity</summary><div class="iv-detail-grid">
+                <h4>${escapeHtml(display)}</h4></div>
+                <span class="iv-status-pill" data-state="${tone}">${escapeHtml(label)}</span></div>
+              <p>${setup?"Automatic setup · ":""}${logTime(when)}${status==="failed"||row.outcome_unknown?" · "+escapeHtml(reason):""}</p>
+              <details class="iv-technical-details"><summary>Details and export</summary>
+              <p>${escapeHtml(issuer)} · ${escapeHtml(reason)}</p><div class="iv-detail-grid">
                 <div><span>Receipt ID</span><code>${escapeHtml(id)}</code></div>
                 <div><span>Requested</span>${logTime(Number(row.issued_at)*1000)}</div>
                 ${row.expected_payload_hash ? `<div><span>Requested package hash</span><code>${escapeHtml(row.expected_payload_hash)}</code></div>` : ""}
                 <div><span>Integrity hash</span><code>${escapeHtml(row.integrity_hash || "Not reported")}</code></div>
                 <div><span>Issued by</span><code>${escapeHtml(row.issued_by || "Unknown")}</code></div>
-              </div></details>
+              </div>
               <div class="iv-card-actions">
-                ${row.agent_id && window.ivWorkspace?.canView("runtime-evidence") ? `<button class="ns-small" data-agent="${escapeHtml(row.agent_id)}" data-name="${escapeHtml(target)}" data-host="${escapeHtml(row.launcher_host_id||"")}">Runtime controls</button>` : ""}
+                ${row.agent_id && window.ivWorkspace?.canView("overview") ? `<button class="ns-small" data-agent="${escapeHtml(row.agent_id)}" data-name="${escapeHtml(target)}" data-host="${escapeHtml(row.launcher_host_id||"")}">Open app</button>` : ""}
                 <button data-runtime-copy="${runtimeEvidenceAttribute(id)}" data-runtime-copy-label="Receipt ID" class="ns-small">Copy receipt ID</button>
                 ${canExport ? '<button class="ns-small" data-save-receipt>Export this receipt</button>' : ""}
-              </div></article>`;
-          }).join("") || '<div class="iv-empty-state">No action receipts yet.</div>');
+              </div></details></article>`;
+            if(setup&&window.ivWorkspace?.context?.synthetic){
+              automatic.push(entry);
+              return "";
+            }
+            return entry;
+          }).join("");
+          const history = automatic.length ? `<details class="automatic-history" data-iv-row-key="automatic">
+            <summary>Simulated setup · No app commands sent (${automatic.length})</summary>
+            ${automatic.join("")}</details>` : "";
+          window.ivStableLogRows(l,(actions||'<div class="iv-empty-state">No recent manual actions in this list.</div>')+history);
           l.onclick=event=>{
             const target=event.target.closest("button[data-agent]");
             if(target){
-              if(window.ivWorkspace?.canView("runtime-evidence")){
+              if(window.ivWorkspace?.canView("overview")){
                 target.focus({preventScroll:true});
-                inspectRuntimeWorkload(target.dataset.agent, "runtime-evidence", target.dataset.host, target.dataset.name);
+                inspectRuntimeWorkload(target.dataset.agent, "overview", target.dataset.host, target.dataset.name);
               }
               return;
             }

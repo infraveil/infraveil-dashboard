@@ -120,7 +120,7 @@
           }
           if (status) {
             status.textContent = enrolled
-              ? "Release key registered. This does not confirm that a server is connected. Check Servers for its latest report."
+              ? "Release key registered."
               : "Setup will register your release key.";
             status.style.color = enrolled ? "var(--signal-healthy)" : "var(--signal-warning)";
           }
@@ -131,6 +131,7 @@
           }
           const sample=!!window.ivWorkspace?.context?.synthetic;
           if(el("ra-key-reminder"))el("ra-key-reminder").hidden=sample||!enrolled;
+          if(el("ra-server-report"))el("ra-server-report").hidden=sample||!enrolled;
           if(sample){
             if(pill){pill.textContent="Sample only";pill.dataset.tone="idle";}
             if(el("ra-key-state"))el("ra-key-state").textContent="Example key";
@@ -216,7 +217,7 @@
           for(const h of d.launchers||[])add(h.runtime_source_hash,{name:String(h.name||h.launcher_host_id||"Unnamed server"),kind:"Server update",host:h.launcher_host_id,from:h.runtime_version,to:h.target_runtime_version});
           const sortKey=hash=>{const item=labels.get(hash)?.[0];return [item?.server||item?.name,item?.name,item?.kind].join(" ");};
           approvalPending.sort((a,b)=>sortKey(a).localeCompare(sortKey(b),"en",{numeric:true}));
-          window.ivWorkspacePresentation?.requested(approvalPending.map(hash=>labels.get(hash)?.[0]||{}));
+          window.ivWorkspacePresentation?.requested(approvalPending.map(hash=>labels.get(hash)||[]));
           const previous=new Map([...pend.children].map(n=>[n.dataset.release,n]));
           const make=(tag,cls,label)=>{
             const node=document.createElement(tag);node.className=cls;
@@ -242,21 +243,34 @@
               const icon=make("i","");icon.dataset.lucide=first.kind==="Server update"?"server":"box";
               glyph.append(icon);
               const info=make("span","");
-              info.append(make("strong","iv-review-change-title",title),make("small","",first.kind));
+              const customerKind=item=>item.kind==="App runtime update"?"Infraveil update for this app":
+                item.kind==="Server update"?"Infraveil update for this server":item.kind;
+              info.append(make("strong","iv-review-change-title",title),make("small","",customerKind(first)));
               obj.append(glyph,info);
               const state=make("span","ns-state","Pending");state.dataset.tone="warn";
-              const target=make("span","ns-change-target",[first.server,first.to?(first.from?first.from+" → ":"")+"v"+first.to:null].filter(Boolean).join(" · ")||"Release details");
+              const target=make("span","ns-change-target",first.server||"Server software");
               heading.append(obj,state,target,make("span","ns-disclose","Review"));
               card.append(heading);
               const details=make("div","ns-reveal");
-              const lines=items.map(item=>[item.name,item.kind,item.server,item.to?"v"+item.to:null,
+              const lines=items.map(item=>[item.name,item.kind,item.server,item.to?"v"+String(item.to).replace(/^v(?=\d)/,""):null,
                 item.agent ? "Workload ID "+item.agent : item.host ? "Server ID "+item.host : null].filter(Boolean).join(" · "));
               card.dataset.search=(lines.join(" ")+" "+title+" "+hh).toLowerCase();
               const context=make("div","ns-affected");
               for(const line of lines)context.append(make("p","",line));
-              const help=make("p","",!items.length?"No app or server matched this release. Check its identity before proceeding.":synthetic?"This is a sample change. Signing is available in a connected workspace.":!d.enrolled?"Start with Connect a server. Register your release key in Trust Console, then match the names and release hash.":"Use Batch review above to sign the list together. Choose details in Trust Console to compare this SHA-256.");
-              const hash=make("code","ns-hash",hh);
-              details.append(context,help,hash);
+              const help=make("p","",!items.length?"No app or server matched. Check this release before signing.":
+                synthetic?"Sample change. No release will be signed or installed.":!d.enrolled?"Connect your server to register your release key.":
+                "Review these targets in Trust Console. Approval lets this release run on them.");
+              const verification=make("details","iv-technical-details");
+              verification.append(make("summary","","Verify release identity"),make("code","ns-hash",hh));
+              verification.append(context);
+              if(items.length>1){
+                for(const item of items){
+                  const same=items.filter(other=>other.name===item.name&&other.server===item.server&&other.kind===item.kind);
+                  const identify=same.length>1?(item.agent||item.host):"";
+                  details.append(make("p","",[item.name,item.server,customerKind(item),identify].filter(Boolean).join(" · ")));
+                }
+              }
+              details.append(help,verification);
               if(!synthetic){
                 const advanced=make("details","iv-technical-details iv-review-change-advanced");
                 advanced.append(make("summary","","Sign only this change"));
@@ -317,7 +331,7 @@
           }
           const read=reviewRead=new AbortController();
           pend?.setAttribute("aria-busy","true");
-          return readReleaseReview(read).then(res=>{
+          read.result=readReleaseReview(read).then(res=>{
             if(request!==reviewSequence||window.ivWorkspace?.stale||window.ivDashboardAccess?.paused)return;
             if(!window.ivWorkspace?.allowed("release.manage"))return resetReleaseReview();
             const d=res.data;
@@ -346,8 +360,21 @@
             return refreshSetupReport();
           }).catch(()=>{if(request===reviewSequence)pendingError();})
             .finally(()=>{if(reviewRead===read)reviewRead=null;});
+          return read.result;
+        }
+        // Opening Approvals and the guide can race a routine refresh. A read
+        // that lost ownership cannot certify that the current list is empty.
+        async function readyForReview(){
+          let active=reviewRead?.result||refreshPending();
+          while(active){
+            await active;
+            active=reviewRead?.result;
+          }
+          return !!confirmedAt&&!reviewUnavailable&&window.ivWorkspace?.allowed("release.manage")&&
+            !window.ivWorkspace.stale&&!window.ivDashboardAccess?.paused;
         }
         var ra = {
+          readyForReview,
           refresh: refreshPending,
           challenge: function () {
             var pk = (el("ra-pubkey").value || "").trim().toLowerCase();

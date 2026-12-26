@@ -2,7 +2,7 @@
   <div class="ns-grid ns-status-grid">
     <div class="ns-stack">
       <section class="ns-panel">
-        <header class="ns-head"><div><h2>Status page preview</h2><p>See what visitors can read without signing in.</p></div><span class="ns-state" id="ns-sharing-status">Checking link</span></header>
+        <header class="ns-head"><div><p>{% if app_config.demo_mode %}Demo preview only. Edits stay in this tab and no public page is published.{% else %}See what visitors can read without signing in.{% endif %}</p></div><span class="ns-state" id="ns-sharing-status">Checking link</span></header>
         <div id="ns-share-preview" class="ns-status-preview"><p class="ns-empty">Waiting for service reports…</p></div>
         <div id="status-link-card" class="ns-foot">
           <div class="ns-stack">

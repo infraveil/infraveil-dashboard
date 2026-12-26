@@ -1,4 +1,5 @@
 <div id="view-pipelines" class="view-section hidden w-full px-6 xl:px-8 pb-8">
+  {% if app_config.demo_mode %}<p class="ns-pad">Pipeline preview · Edit a draft in this tab. Validation won’t change how the gateway handles requests.</p>{% endif %}
   <div class="pb-heading">
     <div>
       <p>Choose which requests to watch and how the gateway should respond.</p>

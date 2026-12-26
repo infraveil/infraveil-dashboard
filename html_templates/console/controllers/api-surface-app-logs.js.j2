@@ -200,6 +200,16 @@ const starLogSummaries = (() => {
       fragment.append(jump);
     }
     const selected=data?.selected_example,bounds=window.ivDesk?.logBounds?.()
+    // Keep the illustrative clue outside real rows, search counts and exports.
+    const example=bounds?.selectedRequestLog
+    if(host.id==='app-log-summary-bar'&&example?.practiceClue&&window.ivWorkspace?.context?.synthetic===true&&
+       (data?.synthetic===true||data?.retention?.synthetic===true)&&window.ivWorkspace.allowed('logs.read')&&
+       bounds.agent===window.getFleetScope?.().id&&rowsForSample(data,bounds.agent,example.service)){
+      const clue=document.createElement('p')
+      clue.className='ns-practice-clue'
+      clue.textContent=example.practiceClue
+      fragment.append(clue)
+    }
     if(host.id==='app-log-summary-bar'&&selected&&bounds?.selectedRequestLog&&
        bounds.agent===selected.agent_id&&bounds.selectedRequestLog.service===selected.service&&
        bounds.selectedRequestLog.request===selected.request_id){
@@ -227,6 +237,9 @@ const starLogSummaries = (() => {
       fragment.append(detail)
     }
     if (host.textContent !== fragment.textContent) host.replaceChildren(fragment);
+  }
+  function rowsForSample(data,agent,service){
+    return Array.isArray(data.logs)&&data.logs.some(row=>row.agent_id===agent&&row.service===service)
   }
   function application(host, data, rows, requestedOffset) {
     if (!host) return;

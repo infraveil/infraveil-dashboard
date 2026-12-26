@@ -332,7 +332,13 @@
               security: activityAvailable ? count("security_events_15m", t.recentSecurityEvents.length) : "-",
             };
           const contained=o?.dataset?.filter==="contained";
-          const renderSignature = JSON.stringify({ contained,
+          const incidents=document.getElementById("star-incident-list");
+          const routes=incidents?.dataset?.appRequests||"[]";
+          const routeApps=new Set(JSON.parse(routes));
+          const filters=window.getFleetScope?.();
+          const scope=filters?.kind==="agent"?filters.id:null;
+          const inScope=entry=>!scope||entry.agent_id===scope;
+          const renderSignature = JSON.stringify({ contained,routes,scope,
             incidents: e.map((item) => ({
               id:item.id, target:item.agent_id, server:item.launcher_host_id, at:item.observed_at, recovery:item.recovery,
               label:item.workload_name, hostLabel:item.launcher_host_name, path:item.example_path,
@@ -356,27 +362,27 @@
             const target=document.getElementById(id);
             if(target)target.textContent=num==="-"?"":`(${num})`;
           };
-          setCount("ns-open-total",summary.open);
-          setCount("ns-contained-total",summary.contained);
+          setCount("ns-open-total",scope?r.filter(inScope).length:summary.open);
+          setCount("ns-contained-total",scope?s.filter(inScope).length:summary.contained);
           if(n)n.innerHTML=[
-            renderOpsCard("Offline agents",summary.offline,"Agents without a current connection"),
-            renderOpsCard("Security events · 15 min",summary.security,"Latest security activity"),
+            !scope&&summary.offline?renderOpsCard("Apps without a current report",summary.offline,"Workspace-wide"):"",
           ].join("");
           if(!o)return;
-          const visible=contained?s:r;
+          const visible=(contained?s:r).filter(inScope);
           if(!visible.length){
+            if(!contained&&routeApps.size&&activityAvailable){o.replaceChildren();return}
             const title=!activityAvailable ? "Monitoring data unavailable." : contained ?
               "No contained events reported." : healthUnknown ? "Runtime health unknown." : "No active incidents reported.";
             const description=!activityAvailable?"Recent activity is unavailable. Check the latest server and workload reports.":
               contained?"This view shows observed or contained events without a confirmed wider impact.":
-              healthUnknown?"Fresh workload health evidence is unavailable. Check server connections before taking action.":
-              "The latest report lists no open incidents. Check the service catalog for individual health reports.";
+              healthUnknown?"Check server connections for a current app report.":
+              "Open an app to check its latest requests.";
             o.innerHTML=`<div class="ns-panel ns-event-row"><span class="ns-glyph"><i data-lucide="${healthUnknown||!activityAvailable?"radio-tower":"activity"}"></i></span><div><h3>${title}</h3><p>${description}</p></div></div>`;
-            const link=healthUnknown?"launcher":"catalog";
+            const link=healthUnknown?"launcher":"overview";
             if(window.ivWorkspace?.canView?.(link)){
               const open=document.createElement("button");
               open.className="ns-small";open.type="button";
-              open.textContent=healthUnknown?"Check servers":"Service catalog";
+              open.textContent=healthUnknown?"Check servers":"Open apps";
               open.onclick=()=>switchView(link);
               o.firstElementChild.append(open);
             }
@@ -400,6 +406,11 @@
               stage.append(note);
             }
               const incidentTargets=new Map();
+              const related=document.createElement("details");
+              related.className="ns-incident-group";
+              related.dataset.ivRowKey="request-alerts:"+routes;
+              const why=document.createElement("summary");
+              related.append(why);
               for(const [index,entry] of visible.entries()){
               const tone=incidentTone(entry);
               const level=String(entry.severity||"").toUpperCase();
@@ -415,8 +426,8 @@
                 row.dataset.ivRowKey=key;
                 incidentTargets.set(key,entry);
               const destinations={
-                "Open Runtime Logs":["console","Agent logs"],"Review Runtime Logs":["console","Agent logs"],
-                "Inspect runtime contract":["editor","Configuration"],"Review recovery":["runtime-evidence","Runtime controls"],
+                "Open Runtime Logs":["console","Runtime logs"],"Review Runtime Logs":["console","Runtime logs"],
+                "Inspect runtime contract":["editor","Configuration"],"Review recovery":["overview","Open app"],
                 "Open Servers":["launcher","Servers"],"Review Placement":["rollout","Placement"],
                 "Review Remediation":["remediation","MCP connections"],"Check Request Trace":["network","Gateway requests"],
                 "Open Security Policy":["security","Security policy"],
@@ -454,7 +465,17 @@
                 link.innerHTML='<i data-lucide="search"></i>Investigate';
                 row.append(link);
               }
-              stage.append(row);
+              // The app's top failure is already actionable. Keep its other
+              // reports together without collapsing a different app or server.
+              const sameTarget=routeApps.has(JSON.stringify([entry.agent_id,entry.launcher_host_id]));
+              const secondary=entry.source==="runtime-recovery"||entry.source==="app-logs:"+entry.agent_id||
+                entry.source==="console:"+entry.agent_id;
+              if(!contained&&sameTarget&&secondary&&!entry.example_path&&level!=="SEV1")related.append(row);
+              else stage.append(row);
+            }
+            if(related.children.length>1){
+              why.textContent="Other reports for the affected app"+(routeApps.size===1?"":"s")+" ("+(related.children.length-1)+")";
+              stage.append(related);
             }
             window.lucide?.createIcons({root:stage});
             if(window.ivStableLogRows)window.ivStableLogRows(o,stage);
@@ -784,15 +805,15 @@
           else if (stale) label = "Agent report stale";
           else if (agent.status === "offline" && !agent.operator_stopped && !agent.last_heartbeat && !runtimeAt && heartbeatAge === null) label = "Awaiting first connection";
           else if (!connected) label = ["stopping","stopped"].includes(agent.status) ? `Agent ${agent.status}` : "Agent disconnected";
-          else if (!hasPayload) label = "Agent connected · no app attached";
-          else if (!runtimeAt) label = "Agent connected · awaiting app health report";
+          else if (!hasPayload) label = "No app deployed";
+          else if (!runtimeAt) label = "Waiting for app health";
           else if (staleRuntime || timingUnverified) label = "App health unconfirmed";
-          else if (freshRuntime && runtime.recovery?.phase === "blocked") label = "Recovery stopped · action required";
+          else if (freshRuntime && runtime.recovery?.phase === "blocked") label = "Recovery stopped · restart needs review";
           else if (freshRuntime && ["retrying","repairing"].includes(runtime.recovery?.phase)) label = "Runtime recovering";
           else if (healthy) label = "App reported healthy";
           else if (unhealthy) label = "App reported unhealthy";
           else if (awaitingHttp) label = "Awaiting first HTTP check";
-          else if (starting) label = "Agent connected · app starting";
+          else if (starting) label = "App starting";
           else if (healthyServices && differentRelease) label = "Healthy services · different release";
           else if (healthyServices && missingRelease) label = "Assigned release unconfirmed";
           else label = "App health unconfirmed";
@@ -818,11 +839,19 @@
           const runtime=agent?.runtime_status||agent?.runtime_summary||{},
             port=value=>Number.isInteger(value)&&value>0&&value<=65535?value:null,
             services=Object.entries(runtime.services||{}).filter(([,row])=>row&&typeof row==='object'),
-            app=services.flatMap(([name,row])=>port(row.port)?[[name,port(row.port)]]:[]),
-            gateway=port(runtime.port_allocation?.ports?.gateway?.assigned)||port(runtime.gateway_port)||
-              (runtime.manifest?.gateway_enabled!==false?port(runtime.manifest?.gateway_listen):null);
-          return [app.length?(app.length===1?'App '+app[0][1]:app.map(([name,value])=>name+' '+value).join(' \u00b7 ')):'',
-            gateway?'Gateway '+gateway:''].filter(Boolean).join(' \u00b7 ');
+            allocation=runtime.port_allocation?.ports||{},
+            app=services.flatMap(([name,row])=>{
+              const value=port(allocation["service:"+name]?.assigned)||port(row.port);
+              return value?[[name,value]]:[];
+            }),
+            enabled=runtime.gateway_enabled!==false&&runtime.manifest?.gateway_enabled!==false,
+            bound=port(runtime.gateway_listening_port),
+            gateway=bound||port(allocation.gateway?.assigned)||port(runtime.gateway_port),
+            preferred=port(allocation.gateway?.preferred)||port(runtime.gateway_preference)||port(runtime.manifest?.gateway_listen);
+          const local=app.length===1?'App '+app[0][1]+' (local)':app.length?app.slice(0,2).map(([name,value])=>name+' '+value).join(' · ')+' (local)'+(app.length>2?' +'+(app.length-2):''):'';
+          const route=!enabled?'':gateway?'Gateway '+gateway+(runtime.gateway_alive===true&&bound?'':runtime.gateway_alive===false?' · not listening':' · listener unconfirmed'):
+            preferred?'Gateway unconfirmed (preferred '+preferred+')':'';
+          return [local,route].filter(Boolean).join(' · ');
         }
         window.ivWorkloadReportedPorts=workloadReportedPorts;
         function runtimeLanguage(value) {
@@ -851,21 +880,22 @@
           const data=runtime||agent?.runtime_status||agent?.runtime_summary||{};
           const manifest=data.manifest||{};
           const port=value=>Number.isInteger(value)&&value>0&&value<=65535?value:null;
-          const assigned=port(data.port_allocation?.ports?.gateway?.assigned)||port(data.gateway_port);
-          const listener=assigned||port(manifest.gateway_listen);
+          const bound=port(data.gateway_listening_port);
+          const assigned=bound||port(data.port_allocation?.ports?.gateway?.assigned)||port(data.gateway_port);
+          const listener=assigned,preferred=port(data.port_allocation?.ports?.gateway?.preferred)||port(manifest.gateway_listen);
           const age=workloadReportAge(agent?.runtime_status_at||agent?.runtime_heartbeat_at,now);
           const different=agent?.payload_hash&&data.payload_hash&&agent.payload_hash!==data.payload_hash;
           const stale=age===null||age>=70||agent?.operator_stopped||agent?.status!=="online"||different;
           const enabled=manifest.gateway_enabled!==false;
-          const state=!enabled?"Gateway disabled":!listener?"Gateway port unreported":
-            (stale?"Last reported · ":data.gateway_alive===false?"Not listening · ":data.gateway_alive!==true?"Listener unconfirmed · ":"")+
+          const state=!enabled?"Gateway disabled":!listener?(preferred?"Preferred port "+preferred+" · Assignment unreported":"Gateway port unreported"):
+            (stale?"Last reported · ":data.gateway_alive===false?"Not listening · ":data.gateway_alive!==true||!bound?"Listener unconfirmed · ":"")+
             "Gateway port "+listener;
           const routes=Array.isArray(manifest.routes)?manifest.routes.filter(r=>r&&typeof r.path==="string"&&r.path.trim()):[];
           const servicePort=key=>{
-            const row=data.services?.[key], spec=Array.isArray(manifest.services)?manifest.services.find(x=>x?.name===key):null;
-            return port(row?.port)||port(spec?.port);
+            const row=data.services?.[key];
+            return port(data.port_allocation?.ports?.["service:"+key]?.assigned)||port(row?.port);
           };
-          return {listener:enabled?listener:null,state,routes,servicePort,stale:!!stale,enabled};
+          return {listener:enabled?listener:null,listening:!!(enabled&&bound&&!stale&&data.gateway_alive===true),preferred,state,routes,servicePort,stale:!!stale,enabled};
         }
         window.ivGatewayRouteReport=gatewayRouteReport;
         function renderInfo(e) {
@@ -988,19 +1018,20 @@
         }
         function renderWorkloadInventoryRow({ agent: e, host, evidence }) {
           const t = evidence.color,
-            n = escapeHtml(evidence.label),
             o = e.type || "Infrastructure Node",
             hostLabel = host?.name || host?.label || e.host_label || (e.launcher_host_id ? "Name unavailable" : "Unassigned"),
             id = escapeHtml(e.agent_id),
             name = escapeHtml(e.name || e.agent_id),
-            lastReport = formatDashboardReportTime(e.last_heartbeat),
+            lastReport = formatDashboardReportTime(e.runtime_status_at),
             icons = {inspect:"panel-right",logs:"square-terminal",contract:"file-code",rename:"pencil",restart:"rotate-cw",stop:"square",delete:"trash-2"},
             button = (action, label) => '<button type="button" data-row-action="' + action + '"><i data-lucide="' + icons[action] + '"></i>' + label + '</button>',
             can = cap => window.ivWorkspace?.allowed(cap),
             menu = [
-              can("source.read") ? button("contract", "Runtime contract") : "",
-              can("workloads.control") ? (window.ivWorkspace?.context?.synthetic ? '<span class="text-sm">Rename requires a private workspace.</span>' : button("rename", "Rename")) + button("restart", "Restart") + button("stop", "Stop") : "",
-              can("deployments.write") ? button("delete", "Delete workload data") : "",
+              can("source.read") ? button("contract", "Configure") : "",
+              can("workloads.control")&&!window.ivWorkspace?.context?.synthetic ? button("rename","Rename") : "",
+              can("workloads.control")&&!e.control_locked&&e.runtime_status?.payload_mode!=="external-process"&&e.payload_hash&&e.launcher_host_id&&
+                !window.ivWorkspace?.context?.synthetic ? button("restart",e.operator_stopped?"Start app":"Restart")+(window.ivWorkspace?.context?.demo||e.operator_stopped?"":button("stop","Stop")) : "",
+              can("deployments.write")&&!window.ivWorkspace?.context?.demo ? button("delete", "Delete app data") : "",
             ].join("");
           const observed = evidence.connected && !evidence.stale && evidence.reports>0;
           const sample = value => observed && Number.isFinite(value) && value>=0 && value<=100 ? Math.round(value) : null;
@@ -1009,34 +1040,39 @@
           const tone=evidence.reports===3?"good":!observed?"idle":t==="red"?"bad":"warn";
           const receipt = e.current_command_receipt || e.last_command_receipt;
           const failure = receipt?.status === "failed" && receipt.error && (!evidence.healthy || /HTTP 429/.test(receipt.error)) && receipt.error;
-          const cause = failure || (e.startup_paused ? evidence.explanation :
+          const cause = failure || (e.startup_paused ? "Check the server and review startup requirements." :
             !evidence.stale && !evidence.staleRuntime && evidence.connected && !evidence.healthy && e.runtime_status?.recovery?.cause);
-          const state=evidence.reports===3?"Healthy":evidence.label==="App reported unhealthy"?"Unhealthy":evidence.label.startsWith("Recovery stopped")?"Recovery stopped":evidence.label;
+          const statusName={"Agent disconnected":"App disconnected","Agent report stale":"Report stale","Agent stopped":"Stopped",
+            "Agent stopping":"Stopping","Runtime recovering":"Recovering","Awaiting first connection":"Waiting for first report"};
+          const state=evidence.reports===3?"Healthy":evidence.label==="App reported unhealthy"?"Unhealthy":evidence.label.startsWith("Recovery stopped")?"Needs attention":statusName[evidence.label]||evidence.label;
           const ports=[evidence.stale||evidence.staleRuntime?"Last reported":"",workloadReportedPorts(e)].filter(Boolean).join(" \u00b7 ");
           const kind=workloadRuntimeLabel(e);
           const icon=/worker|queue/i.test(kind)?"cpu":/web|front/i.test(kind)?"globe":/gateway/i.test(kind)?"network":"box";
-          const steps=['Awaiting current agent report','Agent connected','Application processes running','Application health confirmed'];
-          return `<tr data-workload-row="${id}" data-host-id="${escapeHtml(e.launcher_host_id||"")}" data-label="${name}" data-kind="${escapeHtml(o)}">
+          const steps=['Waiting for a report','Waiting for app status','Services running','App checks passed'];
+          return `<tr data-workload-row="${id}" data-assigned="${escapeHtml(e.payload_hash||"")}" data-host-id="${escapeHtml(e.launcher_host_id||"")}" data-label="${name}" data-kind="${escapeHtml(o)}">
             <td data-col="Select"><input type="checkbox" class="infraveil-check" data-workload-select="${id}" aria-label="Select ${name}" ${fleetSelectionState.selectedWorkloadIds.has(e.agent_id)?"checked":""}></td>
-            <td data-col="Workload"><button class="desk-name ns-object" data-row-action="inspect" title="${name}"><span class="ns-glyph"><i data-lucide="${icon}"></i></span><span><strong>${name}</strong><small>${escapeHtml(kind)}</small>${ports?`<small class="ns-workload-ports">${escapeHtml(ports)}</small>`:""}</span></button></td>
-            <td data-col="Application health"><span class="ns-state" data-tone="${tone}" title="${escapeHtml(evidence.detail)}">${escapeHtml(state)}</span>${cause ? `<small class="ns-row-cause">${failure ? "Last command failed · " : ""}${escapeHtml(cause)}</small>` : ""}</td>
-            <td data-col="Server"><span class="ns-server-cell" title="${escapeHtml(e.launcher_host_id || "")}"><i data-lucide="server"></i><span>${escapeHtml(hostLabel)}</span></span></td>
+            <td data-col="Workload"><button class="desk-name ns-object" data-row-action="inspect" title="${name}"><span class="ns-glyph"><i data-lucide="${icon}"></i></span><span><strong>${name}</strong>${ports?`<small class="ns-workload-ports">${escapeHtml(ports)}</small>`:""}</span></button></td>
+            <td data-col="Application health"><span class="ns-state" data-tone="${tone}">${escapeHtml(state)}</span>${cause ? `<small class="ns-row-cause">${failure ? evidence.healthy ? "Earlier command failed · App healthy now · " : "Last command failed · " : ""}${escapeHtml(cause)}</small>` : ""}</td>
+            <td data-col="Server"><span class="ns-server-cell"><i data-lucide="server"></i><span>${escapeHtml(hostLabel)}</span></span></td>
             <td data-col="CPU">${metric(sample(e.reported_usage?.cpu),"host CPU")}</td><td data-col="Memory">${metric(sample(e.reported_usage?.memory),"host memory")}</td>
             <td data-col="Health"><details class="ns-observation">
-              <summary aria-label="Health evidence for ${name}" title="${escapeHtml(steps[evidence.reports])}">
-                <span class="ns-startup" data-stage="${evidence.reports}" role="img" aria-label="${steps[evidence.reports]}"><i></i><i></i><i></i></span>
+              <summary aria-label="Last report for ${name} · ${escapeHtml(lastReport)}" title="${escapeHtml(steps[evidence.reports])}">
                 <small>${escapeHtml(lastReport)}</small>
               </summary>
               <div class="ns-observation-body" popover="manual">
                 <strong>${name} · ${escapeHtml(hostLabel)}</strong>
-                <p>${n}</p><p>${escapeHtml(evidence.recoveryDetail || evidence.explanation)}</p>
-                <p>Each step needs a fresh report. Agent connection, running processes and application health are checked in order.</p>
-                <p>${escapeHtml(evidence.ageText)}</p>
+                <p>${escapeHtml(statusName[evidence.label]||evidence.label)} · ${escapeHtml(kind)}</p>
+                ${evidence.recoveryDetail?`<p>${escapeHtml(evidence.recoveryDetail)}</p>`:""}
+                ${host&&host.status!=="online"&&observed?"<p>The app is reporting independently. The server connection is unavailable.</p>":""}
+                <p>${escapeHtml((evidence.ageText||"").replace("Agent heartbeat","App connection"))}</p>
+                <p>${escapeHtml(evidence.stale || evidence.staleRuntime ? "A newer report is needed." :
+                  evidence.healthy ? "The app reports healthy services. Open it to check recent requests." :
+                  !e.payload_hash ? "Review the assigned app version." : "Open this app to check services and logs.")}</p>
               </div>
             </details></td>
             <td data-col="Actions"><details class="desk-row-menu"><summary aria-label="Actions for ${name}"><i data-lucide="ellipsis"></i></summary>
               <div class="ns-action-sheet" popover="manual">
-                <div class="desk-row-action-list">${button("inspect","Workload details")}${button("logs","Application output")}${menu}</div>
+                <div class="desk-row-action-list">${button("inspect","Open app")}${can("logs.read")?button("logs","App logs"):""}${menu}</div>
               </div>
             </details></td></tr>`;
         }

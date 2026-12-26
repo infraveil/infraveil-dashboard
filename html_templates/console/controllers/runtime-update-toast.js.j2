@@ -1,8 +1,10 @@
 
       (function () {
-        var state = null, dismissed = "", toast = null;
+        var state = null;
         window.addEventListener("infraveil:preview-role-changing", function () {
-          state=null; dismissed=""; toast?.remove(); toast=null;
+          state=null;
+          const choice=document.getElementById("upd-auto-toggle");
+          if(choice)choice.disabled=true;
           document.getElementById("nav-updates-dot")?.classList.add("hidden");
           document.getElementById("upd-changelog")?.replaceChildren();
         });
@@ -14,14 +16,23 @@
         function ver(x, key) {
           return String(x[key] || (x.runtime_status || {})[key] || "").trim();
         }
+        function versionLabel(value) {
+          return /^v\d/i.test(value) ? value : "v" + value;
+        }
         function summarize(d) {
           var pub = String(d.published_runtime_version || "");
           var hosts = d.launcher_hosts || [], agents = d.agents || [];
           function counts(list, key, versions, total) {
             if (versions && typeof versions === "object") {
-              var entries = Object.entries(versions), knownCount = entries.filter(function (entry) { return entry[0] && entry[0] !== "unknown"; }).reduce(function (sum, entry) { return sum + Number(entry[1] || 0); }, 0);
-              var currentCount = Number(versions[pub] || 0), totalCount = Number(total ?? entries.reduce(function (sum, entry) { return sum + Number(entry[1] || 0); }, 0));
-              return { total: totalCount, known: knownCount, behind: Math.max(0, knownCount - currentCount), unknown: Math.max(0, totalCount - knownCount) };
+              const entries = Object.entries(versions);
+              const reported = entries.reduce((sum,[,n])=>sum+n,0);
+              const size = total ?? reported;
+              if (Array.isArray(versions) || !Number.isSafeInteger(size) || size<0 ||
+                  entries.some(([,n])=>!Number.isSafeInteger(n)||n<0) || reported>size)
+                return {total:0,known:0,behind:0,unknown:0,inconsistent:true};
+              const knownCount = entries.reduce((sum,[version,n])=>version && version!=="unknown" ? sum+n : sum,0);
+              const currentCount = Object.hasOwn(versions,pub) && pub!=="unknown" ? versions[pub] : 0;
+              return {total:size,known:knownCount,behind:knownCount-currentCount,unknown:size-knownCount};
             }
             var known = list.filter(function (x) { return ver(x, key); });
             var behind = known.filter(function (x) { return ver(x, key) !== pub; });
@@ -51,102 +62,76 @@
         }
         window.ivUpdatesFromStatus = function (t) {
           if (!t || !t.published_runtime_version || !window.ivWorkspace?.allowed('release.manage')) return;
-          var prev = state ? state.pub : "";
           state = summarize(t);
-          paintToast();
           if (getCurrentViewId && getCurrentViewId() === "updates") window.renderUpdatesView();
-          if (prev && prev !== state.pub && window.showToast) showToast("Runtime v" + state.pub + " is published. Check server reports for installation progress.", "info");
-        };
-        function paintToast() {
-          if (!state) return;
-          var dot = document.getElementById("nav-updates-dot");
-          if (dot) dot.classList.toggle("hidden", !state.behind);
-          if (!state.behind || dismissed === state.pub) { if (toast) toast.hidden = true; return; }
-          if (!toast) {
-            // Persistent updates belong in the scroll flow. A fixed card can
-            // cover the exact process and Cancel controls a user is reviewing.
-            var page = document.getElementById("dashboard-page-scroll");
-            if (!page) return;
-            toast = document.createElement("aside");
-            toast.id = "iv-update-toast";
-            toast.className = "ns-panel ns-pad";
-            toast.setAttribute("aria-label", "Runtime updates");
-            toast.innerHTML = '<div class="ns-actions"><strong></strong><button type="button" class="ns-small">View updates</button><button type="button" class="ns-small">Dismiss</button></div><p class="ns-hint"></p>';
-            var buttons = toast.querySelectorAll("button");
-            buttons[0].addEventListener("click", function () { switchView("updates"); });
-            buttons[1].addEventListener("click", window.__ivUpdDismiss);
-            page.insertBefore(toast,page.querySelector(".view-section"));
-          }
-          var parts = [];
-          if (state.A.behind) parts.push(state.A.behind + " agent" + (state.A.behind > 1 ? "s" : ""));
-          if (state.L.behind) parts.push(state.L.behind + " server" + (state.L.behind > 1 ? "s" : ""));
-          var heading = toast.querySelector("strong"), summary = toast.querySelector("p");
-          var version = "Published runtime · v" + state.pub;
-          var detail = parts.join(" and ") + " reported a different version. " +
-            (state.veto ? "Review the release in Trust Console." : state.auto ? "Automatic updates are enabled. Check installation progress." : "Automatic updates are paused.");
-          if (heading.textContent !== version) heading.textContent = version;
-          if (summary.textContent !== detail) summary.textContent = detail;
-          toast.hidden = false;
-        }
-        window.__ivUpdDismiss = function () {
-          if (state) dismissed = state.pub;
-          if (toast) {
-            var restore = toast.contains(document.activeElement);
-            toast.hidden = true;
-            if (restore) {
-              var heading = document.querySelector(".ns-page-heading:not([hidden]) .ns-current, .view-section.active h2");
-              if (heading) {heading.tabIndex=-1;heading.focus({preventScroll:true});}
-            }
-          }
         };
         window.renderUpdatesView = function () {
           var vEl = document.getElementById("upd-version");
           if (!vEl) return;
           if (!state) { vEl.textContent = "Awaiting runtime status"; return; }
           var s = state;
-          vEl.textContent = "v" + s.pub;
+          vEl.textContent = versionLabel(s.pub);
           var pill = document.getElementById("upd-status-pill");
           if (pill) {
             var P = function (bg, col, txt) { return '<span style="padding:3px 10px;border-radius:99px;font-size:11px;font-weight:700;background:' + bg + ';color:' + col + '">' + txt + "</span>"; };
-            if (!s.A.known && !s.L.known || s.A.unknown || s.L.unknown) pill.innerHTML = P("rgba(245,158,11,0.12)", "#fcd34d", "Awaiting version reports");
-            else if (!s.behind) pill.innerHTML = P("rgba(34,197,94,0.16)", "#86efac", "Up to date");
-            else if (s.A.behind === 0) pill.innerHTML = P("rgba(245,158,11,0.16)", "#fcd34d", "Server updates pending");
-            else pill.innerHTML = P("rgba(37,99,235,0.18)", "#93c5fd", s.A.behind + " agent" + (s.A.behind > 1 ? "s" : "") + " updating");
+            if (s.A.inconsistent || s.L.inconsistent || !s.A.known && !s.L.known || s.A.unknown || s.L.unknown) pill.innerHTML = P("rgba(245,158,11,0.12)", "#fcd34d", "Awaiting version reports");
+            else if (!s.behind) pill.innerHTML = P("rgba(34,197,94,0.16)", "#86efac", "Reported versions match");
+            else if (s.A.behind === 0) pill.innerHTML = P("rgba(245,158,11,0.16)", "#fcd34d", "Server versions differ");
+            else pill.innerHTML = P("rgba(37,99,235,0.18)", "#93c5fd", s.A.behind + (s.A.behind === 1 ? " agent differs" : " agents differ"));
           }
           var fl = document.getElementById("upd-fleet-line");
           if (fl) {
-            fl.textContent = !s.A.known && !s.L.known ? "No runtime version has been reported yet." :
-              (s.A.known - s.A.behind) + " of " + s.A.total + " agents report v" + s.pub +
-              " · " + (s.L.known - s.L.behind) + " of " + s.L.total + " servers current" +
-              (s.A.unknown || s.L.unknown ? " — some versions have not been reported." : s.behind ? " — approved updates are still pending." : " — all reported versions are current.");
+            const versionCounts = (group, name) => group.total ?
+              (group.known - group.behind)+" of "+group.total+" "+name+(group.total===1?" reports ":"s report ")+versionLabel(s.pub) : "";
+            fl.textContent = s.A.inconsistent || s.L.inconsistent ? "Version counts disagree. Refresh the inventory before relying on these totals." :
+              !s.A.known && !s.L.known ? "No runtime version has been reported yet." :
+              [versionCounts(s.A,"agent"),versionCounts(s.L,"server")].filter(Boolean).join(" · ")+
+              (s.A.unknown || s.L.unknown ? ". Some versions have not been reported." : ".");
           }
           var rl = document.getElementById("upd-relaunch-wrap");
           if (rl) rl.classList.toggle("hidden", !s.L.behind);
 
-          var rollout = s.rollout || {}, phase = String(rollout.phase || (s.behind ? "preparing" : "complete"));
-          var phaseLabel = { canary: "Canary", batch: "Expanding", halted: "Paused", complete: "Complete", preparing: "Preparing" }[phase] || phase;
+          // Version inventory, selection for a batch and runtime health are
+          // independent. A successful snapshot clears its final target list.
+          const rollout = s.rollout?.version === s.pub ? s.rollout : {};
+          const {eligible,current,blocked,pending,targets} = rollout;
+          const counted = [eligible,current,blocked,pending].every(n=>Number.isSafeInteger(n)&&n>=0) &&
+            current+blocked+pending===eligible &&
+            // Eligible agents are a subset of inventory. Extra older agents
+            // are fine, but every current agent must have a matching report.
+            !s.A.inconsistent && eligible<=s.A.total && current<=s.A.known-s.A.behind;
+          const complete = counted && eligible>0 && current===eligible && Array.isArray(targets) && !targets.length;
+          const labels = { canary: "Canary", batch: "Expanding", halted: "Paused", complete: "Complete", preparing: "Preparing" };
+          const phase = !Object.hasOwn(labels,rollout.phase) || (rollout.phase==="complete" && !complete) ? "" : rollout.phase;
+          var phaseLabel = labels[phase];
           var rolloutTitle = document.getElementById("upd-rollout-title");
           var rolloutCopy = document.getElementById("upd-rollout-copy");
           var rolloutPill = document.getElementById("upd-rollout-pill");
           var rolloutProgress = document.getElementById("upd-rollout-progress");
           var rolloutMetrics = document.getElementById("upd-rollout-metrics");
           var rolloutDetails = document.getElementById("upd-rollout-details");
-          var eligible = Number(rollout.eligible ?? s.A.known ?? 0), current = Number(rollout.current ?? (s.A.known - s.A.behind));
-          var blocked = Number(rollout.blocked || 0), pending = Number(rollout.pending || Math.max(0, eligible - current));
-          const waiting=!s.A.known && phase!=="halted";
+          const waiting=phase!=="halted" && (!counted || !eligible || !s.A.known || !phase);
           if(waiting)phaseLabel="Awaiting reports";
-          if (rolloutTitle) rolloutTitle.textContent = waiting ? "Waiting for first connection" : !eligible ? "No eligible agents reporting" : phase === "halted" ? "Rollout paused" : phase === "complete" ? "Runtime rollout complete" : phase === "canary" ? "Checking the first agent" : "Preparing the next group";
-          if (rolloutCopy) rolloutCopy.textContent = waiting || !eligible ? "The published version is the target. Verification requires a runtime report from an eligible agent." : phase === "halted" ? (rollout.halted_reason || "A candidate rolled back. Check the running version before retrying.") : phase === "complete" ? "Check workload health separately from runtime installation." : "Candidates must stay healthy before the next group receives the release.";
-          if (rolloutPill) { rolloutPill.textContent = eligible ? phaseLabel : "Awaiting reports"; rolloutPill.dataset.state = !eligible || waiting ? "unknown" : phase === "halted" ? "danger" : phase === "complete" ? "success" : "active"; }
-          if (rolloutProgress) rolloutProgress.style.width = (eligible ? Math.round(current / eligible * 100) : 0) + "%";
-          if (rolloutMetrics) rolloutMetrics.innerHTML = [["Current", current], ["Waiting", pending], ["Rolled back", blocked], ["Eligible", eligible]].map(function (m) { return '<div><strong>' + m[1] + '</strong><span>' + m[0] + '</span></div>'; }).join("");
+          if (rolloutTitle) rolloutTitle.textContent = waiting ? (counted && !eligible ? "No eligible agents reporting" : "Waiting for a rollout report") : phase === "halted" ? "Rollout paused" : phase === "complete" ? "Runtime rollout complete" : phase === "canary" ? "Checking the first agent" : "Preparing the next group";
+          if (rolloutCopy) rolloutCopy.textContent = waiting ? "A version match alone cannot confirm the rollout. Check for a new report." :
+            phase === "halted" ? (rollout.halted_reason || "A candidate rolled back. Check the running version before retrying.") :
+            phase === "complete" ? current+(current===1?" eligible agent passed":" eligible agents passed")+" the runtime check. No agents are selected for another batch. Check app health separately." :
+            "Candidates must stay healthy before the next group receives the release.";
+          if (rolloutPill) { rolloutPill.textContent = phaseLabel; rolloutPill.dataset.state = waiting ? "unknown" : phase === "halted" ? "danger" : phase === "complete" ? "success" : "active"; }
+          if (rolloutProgress) rolloutProgress.style.width = (!waiting && counted && eligible ? Math.round(current / eligible * 100) : 0) + "%";
+          if (rolloutMetrics) rolloutMetrics.innerHTML = [["Current", current], ["Waiting", pending], ["Rolled back", blocked], ["Eligible", eligible]].map(function (m) { return '<div><strong>' + (counted ? m[1] : "—") + '</strong><span>' + m[0] + '</span></div>'; }).join("");
           if (rolloutDetails) rolloutDetails.innerHTML = [
-            ["Target runtime", "v" + s.pub], ["Phase", phaseLabel], ["Health window", String(rollout.healthy_seconds || 60) + " seconds"], ["Batch size", String(rollout.batch_percent || 25) + "%"], ["Targets", (rollout.targets || []).join(", ") || "None"], ["Plan created", rollout.started_at ? new Date(Number(rollout.started_at) * 1000).toLocaleString() : "Not reported"]
+            ["Target runtime", versionLabel(s.pub)], ["Phase", phaseLabel],
+            ["Health window", Number.isFinite(rollout.healthy_seconds) ? rollout.healthy_seconds+" seconds" : "Not reported"],
+            ["Batch size", Number.isFinite(rollout.batch_percent) ? rollout.batch_percent+"%" : "Not reported"],
+            ["Selected for this runtime update", Array.isArray(targets) ? targets.length ? targets.join(", ") : "None selected. Existing workloads keep their assignments." : "Selection not reported"],
+            ["Plan created", rollout.started_at ? new Date(Number(rollout.started_at) * 1000).toLocaleString() : "Not reported"]
           ].map(function (m) { return '<div><span>' + esc(m[0]) + '</span><code>' + esc(m[1]) + '</code></div>'; }).join("");
 
           var demo = window.APP_STATE && APP_STATE.demo_mode;
           var tgl = document.getElementById("upd-auto-toggle"), knob = document.getElementById("upd-auto-knob");
           if (tgl && knob) {
+            tgl.disabled=!!demo||!window.ivWorkspace?.allowed("release.manage");
             tgl.setAttribute("aria-checked", s.auto ? "true" : "false");
             tgl.style.background = s.auto ? "#2563eb" : "var(--panel-border)";
             knob.style.transform = s.auto ? "translateX(20px)" : "translateX(0)";
@@ -157,7 +142,7 @@
           if (note) {
             var msg = "";
             if (demo) msg = "Demo runtimes check for approved updates automatically. Viewing this page does not approve a release; your release-approval policy still applies.";
-            else if (s.veto) msg = "Offline approval is active — new releases wait for your signed approval no matter what this is set to.";
+            else if (s.veto) msg = "Your approval is required before any new release can run.";
             note.textContent = msg;
             note.classList.toggle("hidden", !msg);
           }
@@ -171,7 +156,7 @@
               return '<div class="rounded-2xl p-5" style="background:var(--panel-bg);border:1px solid ' +
                 (current ? "rgba(96,165,250,0.45)" : "var(--panel-border)") + '">' +
                 '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
-                '<span style="font-size:15px;font-weight:600;color:var(--text-main)">v' + esc(rel.version) + "</span>" +
+                '<span style="font-size:15px;font-weight:600;color:var(--text-main)">' + esc(versionLabel(rel.version)) + "</span>" +
                 (current ? '<span style="padding:2px 8px;border-radius:99px;font-size:10px;font-weight:700;background:rgba(37,99,235,0.18);color:#93c5fd">CURRENT</span>' : "") +
                 '<span style="margin-left:auto;font-size:12px;color:var(--text-subtle)">' + esc(rel.date) + "</span></div>" +
                 '<div style="margin-top:4px;font-size:13px;color:var(--text-muted)">' + esc(rel.title) + "</div>" +
@@ -184,7 +169,7 @@
             if (window.showToast) showToast("Demo workspaces always auto-update.", "error");
             return;
           }
-          if (!state) return;
+          if (!state||!window.ivWorkspace?.allowed("release.manage")||window.ivWorkspace.stale) return;
           var next = !state.auto;
           fetch("/client/api/updates/auto", {
             method: "POST", credentials: "same-origin",
@@ -195,7 +180,6 @@
               if (res && res.success) {
                 state.auto = !!res.auto_update;
                 window.renderUpdatesView();
-                paintToast();
                 if (window.showToast) showToast(state.auto ? "Auto-updates on." : "Auto-updates paused.", "success");
               } else if (window.showToast) { showToast("Couldn't change auto-updates.", "error"); }
             }).catch(function () { if (window.showToast) showToast("Couldn't change auto-updates.", "error"); });

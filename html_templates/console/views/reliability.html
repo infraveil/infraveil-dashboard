@@ -1,10 +1,7 @@
 <section id="view-reliability" class="view-section hidden iv-reliability" aria-labelledby="reliability-title">
+  {% if app_config.demo_mode %}<p class="ns-pad">HTTPS preview · Monitor drafts reset on reload. No network checks or alerts are sent.</p>{% endif %}
   <header class="iv-rel-header">
-    <div class="iv-rel-heading">
-      <div class="iv-rel-eyebrow">Monitor / Reliability</div>
-      <h2 id="reliability-title">Endpoint health</h2>
-      <p>See what reaches your application from outside its local agent.</p>
-    </div>
+    <h2 class="iv-rel-sr" id="reliability-title">HTTPS checks</h2>
     <div class="iv-rel-actions">
       <button type="button" class="btn-secondary iv-rel-action" id="reliability-refresh">Refresh</button>
       <button type="button" class="btn-primary iv-rel-action" id="reliability-add" aria-controls="reliability-editor" aria-describedby="reliability-add-reason" aria-expanded="false" disabled><span aria-hidden="true">+</span> Add monitor</button>

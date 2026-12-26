@@ -2,29 +2,17 @@
             id="view-capacity-audit"
             class="view-section hidden max-w-7xl mx-auto space-y-6"
           >
-            <div class="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-5">
-              <div>
-                <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Capacity Audit</div>
-                <h2 class="text-2xl text-white mt-2">Server capacity diagnostics</h2>
-                <p class="text-sm mt-2 max-w-4xl" style="color: var(--text-muted)">
-                  Compare server load, resource pressure, and reported placement estimates.
-                  Estimates depend on the workloads measured; they are not reserved capacity.
-                </p>
-              </div>
-              <div class="flex flex-wrap gap-3">
-                <button id="capacity-inventory" onclick="switchView('launcher')" class="btn-secondary px-5 py-3 rounded-xl">Server inventory</button>
-                <button onclick="hydrateFleetSurface('capacity-audit',{force:true})" class="btn-secondary px-5 py-3 rounded-xl">Refresh reports</button>
-              </div>
+            <div class="ns-actions">
+              <button type="button" id="capacity-inventory" onclick="switchView('launcher')" class="ns-small">Servers</button>
+              <button type="button" onclick="hydrateFleetSurface('capacity-audit',{force:true})" class="ns-small">Refresh reports</button>
             </div>
-            <div id="capacity-audit-summary" class="grid md:grid-cols-2 xl:grid-cols-4 gap-4"></div>
-            <div class="acrylic-panel rounded-2xl p-6 space-y-4">
+            <div class="space-y-4">
               <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div>
-                  <div class="text-[10px] uppercase tracking-widest font-bold" style="color: var(--text-subtle)">Latest Reports</div>
                   <div class="text-sm mt-1" id="capacity-result" role="status">Loading reports…</div>
                   <div id="capacity-guidance" class="text-sm mt-1">Compare available capacity reports below.</div>
 {% if app_config.demo_mode %}                  <details class="text-sm mt-2"><summary>Example capacity report · sample data</summary>
-                    <p>Placement limit 25 · estimated steady total 16 · running 15 · estimated room for 1 more. A healthy resource sample can still leave little room for growth.</p>
+                    <p>Example · A server estimates 21 workloads with low confidence. A placement limit of 10 still caps assignments at 10. Workspace limits and required labels can reduce eligibility.</p>
                   </details>{% endif %}{% if not app_config.demo_mode %}<details class="text-sm mt-2"><summary>How to read capacity</summary><p>Compare the placement limit, the estimated steady total and the running count. A healthy resource report can still leave little room for growth.</p></details>{% endif %}
                 </div>
                 <div class="grid sm:grid-cols-2 gap-3 lg:w-[460px]">
@@ -42,8 +30,9 @@
                   </select></label>
                 </div>
               </div>
-              <div id="capacity-audit-list" class="space-y-5">
-                <div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-5 py-5 text-sm" style="color: var(--text-muted)">No capacity reports loaded yet.</div>
-              </div>
+              <div id="capacity-audit-list" class="space-y-5"><p role="status">Loading capacity reports…</p></div>
             </div>
+            <details class="ns-more"><summary>Estimates across servers</summary>
+              <div id="capacity-audit-summary" class="grid md:grid-cols-2 xl:grid-cols-4 gap-4"></div>
+            </details>
           </div>

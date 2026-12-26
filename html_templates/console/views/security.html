@@ -18,10 +18,7 @@
                   id="sec-inherit-toggle-wrap"
                   class="hidden flex items-center gap-2"
                 >
-                  <span
-                    class="text-[10px] uppercase tracking-widest font-bold"
-                    style="color: var(--text-subtle)"
-                    >Inherit settings</span
+                  <span id="policy-inherit-label">Use workspace settings</span
                   >
                   <label class="toggle-switch toggle-switch-sm"
                     ><input
@@ -54,6 +51,12 @@
     <button type="button" id="policy-back" class="iv-button"><i data-lucide="arrow-left" aria-hidden="true"></i>All protections</button>
     <strong id="policy-current"></strong><span class="iv-caption" id="policy-current-source"></span>
   </div>
+  <section id="rate-result" aria-label="Rate limit status" hidden>
+    <div><strong id="rate-outcome" role="status">Checking the saved limit…</strong><p id="rate-advice"></p>
+      <details class="rate-traffic"><summary>Recent traffic across all rules</summary><p id="rate-impact" hidden></p></details></div>
+    <div class="ns-actions"><button type="button" class="ns-small" id="rate-custom" hidden>Customize for this app</button>
+      <button type="button" class="ns-small" id="rate-check">Check now</button></div>
+  </section>
   <div id="sec-panel-policy" class="sec-panel">
     <section class="policy-list" aria-label="Configured protections">
       <div class="policy-fields" aria-hidden="true"><span>Protection</span><span>Source</span><span>Setting</span></div>
@@ -88,7 +91,7 @@
     </section>
             <details id="gateway-groups" class="protection-composer waf-editor">
               <summary>Shared protection policies</summary>
-              <p class="iv-caption">Assign saved settings to many workloads or launcher hosts. A workload group takes precedence over a host group. Individual workload overrides have highest priority.</p>
+              <p class="iv-caption">Set rules for a group of apps or servers. App settings take priority, then app groups, then server groups.</p>
               <label>Saved group<select id="gg-groups"><option value="">New group</option></select></label>
               <div class="waf-form-grid"><label>Group name<input id="gg-name" maxlength="100" disabled></label><label>Assign to<select id="gg-kind" disabled><option value="hosts">Launcher hosts and their workloads</option><option value="agents">Workloads</option></select></label></div>
               <fieldset><legend>Copy from the saved edit target</legend><div class="check-list"><label><input type="checkbox" value="waf" checked> Firewall</label><label><input type="checkbox" value="rate"> Rate limits</label><label><input type="checkbox" value="geo"> Country rules</label><label><input type="checkbox" value="decoy"> Honeypots</label></div></fieldset>
@@ -357,24 +360,16 @@
               </div>
             </div>
             <fieldset disabled data-policy-editor aria-label="Rate limit policy" id="sec-panel-ratelimit" class="sec-panel hidden space-y-6 min-w-0">
-              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div class="acrylic-panel p-6 rounded-2xl space-y-6">
-                  <div
-                    class="flex items-center justify-between border-b pb-4"
-                    style="border-color: var(--table-border)"
-                  >
+              <div class="rate-options">
+                <div class="rate-basic">
+                  <div class="rate-toggle">
                     <div>
-                      <div
-                        class="text-[10px] uppercase tracking-widest font-bold"
-                        style="color: var(--text-subtle)"
-                      >
-                        Rate limiting
-                      </div>
+                      <label for="sec-rl-enabled">Limit requests</label>
                       <div
                         class="text-[10px] mt-1"
                         style="color: var(--text-subtle)"
                       >
-                        Set a request budget for each client IP on this gateway.
+                        Per client IP at this gateway.
                       </div>
                     </div>
                     <label class="toggle-switch"
@@ -384,20 +379,13 @@
                     ></label>
                   </div>
                   <div>
-                    <label
-                      class="block text-[10px] uppercase font-bold tracking-widest mb-2"
-                      style="color: var(--text-subtle)"
-                      >Requests / Minute</label
+                    <label for="sec-rl-rpm" class="policy-field">Requests per minute</label
                     >
                     <div class="flex items-center gap-3">
                       <input
-                        type="range"
+                        type="number" inputmode="numeric" required
                         id="sec-rl-rpm"
-                        min="10"
-                        max="1000"
-                        step="10"
-                        value="120"
-                        class="flex-1 accent-blue-500 h-1"
+                        min="1" max="1000000" step="1" value="120" class="ink-input w-full"
                         oninput="
                           document.getElementById(
                             'sec-rl-rpm-val',
@@ -405,27 +393,20 @@
                         "
                       />
                       <span
-                        id="sec-rl-rpm-val"
+                        id="sec-rl-rpm-val" hidden
                         class="font-mono-cli text-sm text-blue-400 w-12 text-right"
                         >120</span
                       >
                     </div>
                   </div>
                   <div>
-                    <label
-                      class="block text-[10px] uppercase font-bold tracking-widest mb-2"
-                      style="color: var(--text-subtle)"
-                      >Burst Allowance</label
+                    <label for="sec-rl-burst" class="policy-field">Burst allowance</label
                     >
                     <div class="flex items-center gap-3">
                       <input
-                        type="range"
+                        type="number" inputmode="numeric" required
                         id="sec-rl-burst"
-                        min="5"
-                        max="200"
-                        step="5"
-                        value="30"
-                        class="flex-1 accent-blue-500 h-1"
+                        min="1" max="100000" step="1" value="30" class="ink-input w-full"
                         oninput="
                           document.getElementById(
                             'sec-rl-burst-val',
@@ -433,17 +414,11 @@
                         "
                       />
                       <span
-                        id="sec-rl-burst-val"
+                        id="sec-rl-burst-val" hidden
                         class="font-mono-cli text-sm text-blue-400 w-12 text-right"
                         >30</span
                       >
                     </div>
-                    <p
-                      class="text-[10px] mt-2"
-                      style="color: var(--text-subtle)"
-                    >
-                      Max requests allowed in a single burst before throttling.
-                    </p>
                   </div>
                   <label class="policy-field" for="sec-rl-enforcement">When the budget runs out
                     <select id="sec-rl-enforcement" class="ink-input w-full rounded-lg px-3 py-2 text-sm">
@@ -454,7 +429,7 @@
                   </label>
                   <p id="sec-rate-summary" class="iv-caption" role="status"></p>
                   <details id="sec-rate-advanced" class="policy-disclosure">
-                    <summary>Advanced filters</summary>
+                    <summary>Exceptions and request rules</summary>
                     <div class="space-y-4">
                       <div>
                         <label
@@ -503,18 +478,10 @@
                     </div>
                   </details>
                 </div>
-                <div class="acrylic-panel p-6 rounded-2xl space-y-6">
-                  <div
-                    class="flex items-center justify-between border-b pb-4"
-                    style="border-color: var(--table-border)"
-                  >
+                <details class="policy-disclosure rate-escalation"><summary>Temporarily block repeat offenders</summary><div class="space-y-6">
+                  <div class="flex items-center justify-between gap-3">
                     <div>
-                      <div
-                        class="text-[10px] uppercase tracking-widest font-bold"
-                        style="color: var(--text-subtle)"
-                      >
-                        Auto-Block Escalation
-                      </div>
+                      <label for="sec-ab-enabled">Automatic blocking</label>
                       <div
                         class="text-[10px] mt-1"
                         style="color: var(--text-subtle)"
@@ -592,7 +559,7 @@
                       >
                     </div>
                   </div>
-                </div>
+                </div></details>
               </div>
               <div class="flex justify-end">
                 <button
@@ -600,8 +567,7 @@
                   onclick="saveSecuritySettings()"
                   class="btn-primary px-8 py-2.5 rounded-lg text-xs font-bold uppercase tracking-widest flex items-center gap-2"
                 >
-                  <i data-lucide="save" class="w-4 h-4"></i> Save Rate Limit
-                  Policy
+                  <i data-lucide="save" class="w-4 h-4"></i> Save rate limit
                 </button>
               </div>
             </fieldset>
@@ -1243,6 +1209,7 @@
                       >
                     </div>
                   </div>
+                  <button type="button" hidden id="sec-hp-inherit" onclick="saveSecuritySettings()" class="ns-small">Restore inherited policy</button>
                   <button
                     onclick="saveHoneypotSettings()"
                     class="btn-primary w-full py-2.5 rounded-lg text-xs font-bold uppercase tracking-widest flex justify-center items-center gap-2"

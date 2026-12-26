@@ -180,6 +180,8 @@
           if(!view||!panel||!button)return;
           const nested=button.classList.contains("policy-rule");
           view.dataset.policySection=key;
+          const rate=document.getElementById("rate-result");
+          if(rate)rate.hidden=key!=="ratelimit";
           view.querySelectorAll(".sec-tab").forEach(tab=>{
             const current=tab===button, group=current||(nested&&tab.id==="sec-tab-policy");
             tab.classList.toggle("active",group);
@@ -234,6 +236,7 @@
           const basis=!local?"Default settings for workloads without overrides.":
             custom?"This workload has custom settings.":Object.keys(inherited).length?"Inherits workspace and group settings.":"Inherits workspace settings.";
           put(note,saved?draft||basis:"");
+          window.ivRateResult?.paint();
         }
         let pendingPolicyRead = null, policyEditor = null, policyDraftVersion = 0;
         window.addEventListener("infraveil:preview-role-changing", () => {
@@ -310,7 +313,8 @@
             return response.json();
           }
           if (!policyEditor) setPolicyEditorAvailability(false, "Loading the selected policy…");
-          const settings = json("/client/api/security?target=" + encodeURIComponent(target)).then(({policy}) => {
+          const rateReadAt=performance.now();
+          const settings = json("/client/api/security?target=" + encodeURIComponent(target)).then(({policy,rate_application}) => {
             if (!current()) return;
             const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
             if (policy?.edit_target !== target || typeof policy.edit_revision !== "string" || !policy.edit_revision.trim() ||
@@ -331,10 +335,12 @@
             renderHoneypotUI(!previous);
             renderTrafficChart();
             policyEditor = fieldsChanged ? {id: target, revision: policy.edit_revision} : previous;
+            window.ivRateResult?.observe(rate_application,rateReadAt);
             setPolicyEditorAvailability(true);
           }).catch(() => {
             if (!current()) return;
             if (policyEditor) {
+              window.ivRateResult?.observe(null,rateReadAt);
               showToast("Failed to refresh security settings", "error");
             } else {
               _securityPolicy = null;
@@ -370,6 +376,7 @@
           if (!policyEditor || policyEditor.id !== document.getElementById("sec-scope-select").value) return;
           _securityPolicyDirty = true;
           policyDraftVersion++;
+          window.ivRateResult?.edited();
           showPolicySummary();
         }
         function onSecurityInheritChange() {

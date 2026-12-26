@@ -2,14 +2,12 @@
             id="view-rollout"
             class="view-section hidden ns-workspace"
           >
-            <header class="ns-spread">
-              <span>Choose default placement or assign apps to specific servers.</span>
-            </header>
-            <p id="placement-sample-note" hidden>Sample data. Try reordering apps and review your draft here. Placement changes and maintenance require a connected or private workspace.</p>
-<section class="desk-panel" id="order-board"><header><h2>Startup sequence</h2><button type="button" id="order-load" class="btn-secondary">Load current sequence</button></header>
+            <p id="rollout-reading" class="ns-pad" role="status">Loading placement settings and assignments…</p>
+            <p id="placement-sample-note" hidden>Sample only. You can review a draft order. Assignments won’t change.</p>
+<details class="ns-more order-settings"><summary>Change startup order</summary><section class="desk-panel" id="order-board"><header><button type="button" id="order-load" class="btn-secondary">Load current sequence</button></header>
 <label>Sequence <select id="order-lane"><option value="launcher_order">Servers</option><option value="api_order">Workloads</option></select></label>
 <ol id="order-steps" aria-label="Startup order"></ol><p id="order-state" role="status">Load the saved order to adjust startup positions and delays.</p>
-<button type="button" class="btn-primary" id="order-save" disabled>Review and save sequence</button></section>
+<button type="button" class="btn-primary" id="order-save" disabled>Review and save sequence</button></section></details>
             <div class="ns-spread">
               <div class="ns-segment" role="group" aria-label="Placement settings">
                 <button type="button" aria-pressed="true" data-ns-placement="1" aria-controls="rollout-step-1">Defaults</button>
@@ -18,7 +16,7 @@
               </div>
               <button type="button" onclick="toggleRolloutAdvanced()" class="ns-link" aria-controls="rollout-advanced-settings"><span id="rollout-advanced-label">Show advanced</span></button>
             </div>
-            <details class="ns-panel ns-more ns-placement-test"><summary>How placement works and how to test it</summary>
+            <details class="ns-panel ns-more ns-placement-test"><summary>How placement works</summary>
             <div class="grid xl:grid-cols-[1fr_0.85fr] gap-6">
               <div class="acrylic-panel rounded-2xl p-6">
                 <div

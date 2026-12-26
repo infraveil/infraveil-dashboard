@@ -21,7 +21,7 @@ const starPolicyInheritance=(()=>{
     for(const [id,key,usual,maximum] of budgets){
       const field=document.getElementById(id)
       const value=Number(policy[key])
-      const max=Number.isSafeInteger(value)?Math.min(maximum,Math.max(usual,value)):usual
+      const max=field.type==='number'?maximum:Number.isSafeInteger(value)?Math.min(maximum,Math.max(usual,value)):usual
       field.dataset.preciseMax=String(maximum)
       if(field.min!=='1')field.min='1'
       if(field.step!=='1')field.step='1'
@@ -67,20 +67,29 @@ const starPolicyInheritance=(()=>{
     changes.disconnect()
     const inherited=target.value!=='global'&&toggle.checked
     const pending=inherited&&restoring()
+    const name=target.selectedOptions?.[0]?.textContent||'this workload'
+    const restore=document.getElementById('sec-hp-inherit')
+    if(restore){
+      restore.hidden=!pending
+      restore.setAttribute('aria-label','Restore inherited policy for '+name)
+      const save=restore.parentElement.querySelector('[onclick="saveHoneypotSettings()"]')
+      if(save)save.hidden=pending
+    }
     if(!inherited){
       for(const [field,key] of protectedControls)field[key]=false
       protectedControls.clear()
     }
     for(const [button,{caption,original}] of saves){
-      const text=pending?' Restore inherited policy':original
+      const text=pending?' Restore inherited policy':button.id==='sec-save-btn'&&window.ivWorkspace?.context?.synthetic?' Simulate limit':original
       if(caption.textContent!==text)caption.textContent=text
       if(pending&&protectedControls.delete(button))button.disabled=false
     }
     for(const [editor,note] of notes){
       note.hidden=!inherited
       if(!inherited)continue
-      const explain=pending?'Review the inherited settings. Choose Restore inherited policy under Rate Limiting or Firewall to replace the saved override.':
-        'Turn off Inherit settings to edit this workload. Review the draft before saving.'
+      const explain=pending?'Restore inherited policy replaces all gateway overrides for '+name+', including firewall, rate limits and honeypots. Other workloads keep their settings.':
+        editor.id==='sec-panel-ratelimit'?'':'Turn off Use workspace settings to edit this app.'
+      note.hidden=!explain
       if(note.textContent!==explain)note.textContent=explain
       for(const field of editor.querySelectorAll(inputs))lock(field)
       changes.observe(editor,{childList:true,subtree:true})
@@ -698,6 +707,12 @@ const starPolicyInheritance=(()=>{
           if (!target) return;
           const t = target.snapshot.id === "global";
           const inherited=!t && document.getElementById("sec-inherit-toggle").checked;
+          if(!inherited){
+            for(const id of ['sec-rl-rpm','sec-rl-burst','sec-rl-burst-multiplier']){
+              const field=document.getElementById(id);
+              if(field?.checkValidity && !field.checkValidity()){field.reportValidity();return;}
+            }
+          }
           if(inherited && starPolicyInheritance && !starPolicyInheritance.restoring()){
             showToast("This workload already uses inherited settings. Turn off Use workspace settings to edit an override.","info");return;
           }
@@ -725,12 +740,8 @@ const starPolicyInheritance=(()=>{
               const [wafEnabled,wafMode]=window.ivWafEditor.savedMode("sec-waf-enabled","sec-waf-mode");
               const o = {
                 rate_limit_enabled: rateEnabled,
-                rate_limit_rpm: parseInt(
-                  document.getElementById("sec-rl-rpm").value,
-                ),
-                rate_limit_burst: parseInt(
-                  document.getElementById("sec-rl-burst").value,
-                ),
+                rate_limit_rpm: Number(document.getElementById("sec-rl-rpm").value),
+                rate_limit_burst: Number(document.getElementById("sec-rl-burst").value),
                 rate_limit_burst_multiplier: parseFloat(
                   document.getElementById("sec-rl-burst-multiplier").value,
                 ),
@@ -785,6 +796,9 @@ const starPolicyInheritance=(()=>{
                   control_plane_exempt_paths: listField("sec-waf-control-paths"),
                 },
               };
+          if(window.ivWorkspace?.context?.synthetic===true&&document.getElementById("view-security")?.dataset.policySection==="ratelimit"){
+            return window.ivRateResult?.simulate(o);
+          }
           showActionPrompt(t?"Save workspace gateway policy":inherited&&starPolicyInheritance?"Restore inherited policy for "+target.label:"Save gateway policy for "+target.label,async (n)=>{
               try {
                 const r=await writeProtectionSection(target,inherited?{}:o,n,inherited);
@@ -1161,8 +1175,8 @@ const marker=document.getElementById('star-rule-identifier')
     const rpm=Number(val("sec-rl-rpm")),burst=Math.max(1,Math.floor(Number(val("sec-rl-burst"))*Number(val("sec-rl-burst-multiplier"))));
     const result=!get("sec-rl-enabled").checked||mode==="disabled"
       ?"Disabled. This limit does not count or reject requests."
-      :(mode==="observe"?"Observe only. Record excess requests and let them continue to the next check. ":"Enforce. Return HTTP 429 when the budget runs out. ")+
-        Math.round(rpm)+" requests per minute per client on each gateway, with a burst of "+burst+". An empty budget takes "+Number((60*burst/Math.max(1,rpm)).toFixed(1))+" seconds to refill.";
+      :(mode==="observe"?"Excess requests continue and are counted. ":"Excess requests get HTTP 429. ")+
+        "A burst of "+burst+" refills in "+Number((60*burst/Math.max(1,rpm)).toFixed(1))+" seconds.";
     get("sec-rate-summary").textContent=result;
     const firewall=val("sec-waf-mode");
     get("sec-waf-behavior").textContent=!get("sec-waf-enabled").checked||firewall==="off"
@@ -1205,3 +1219,92 @@ const marker=document.getElementById('star-rule-identifier')
   for(const id of ["sec-rl-rpm","sec-rl-burst","sec-rl-burst-multiplier"])get(id).addEventListener("input",rateSummary);
   window.ivWafEditor={refresh,leave,rateSummary,loadModes,savedMode,resetTarget(){previousTarget="";listSignature="";}};display();
 })();
+
+// A rate rule is active only when a current report matches the saved target.
+// Traffic counts are independent observations and can span more than one policy.
+window.ivRateResult=(()=>{
+  const by=id=>document.getElementById(id)
+  const card=by('rate-result')
+  if(!card)return
+  const picker=by('sec-scope-select'),inherit=by('sec-inherit-toggle'),custom=by('rate-custom')
+  const outcome=by('rate-outcome'),advice=by('rate-advice'),check=by('rate-check')
+  let report,received=0,expires,trial
+  const set=(el,value)=>{if(el.textContent!==value)el.textContent=value}
+  const sample=()=>window.ivWorkspace?.context?.synthetic===true
+  const valid=()=>policyEditor&&policyEditor.id===picker.value&&!window.ivWorkspace?.stale&&
+    !window.ivWorkspace?.checkingAccess&&!window.ivDashboardAccess?.paused&&
+    !!window.ivWorkspace?.allowed('security.manage')&&(!window.ivPolicyScopeMatches||window.ivPolicyScopeMatches(picker.value))
+  const time=at=>new Date(at*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'})
+  function paint(){
+    clearTimeout(expires)
+    const ready=valid(),global=picker.value==='global',subject=global?'Workspace defaults':picker.selectedOptions[0]?.textContent||'This app'
+    const show=(title,help,state='idle')=>{
+      set(outcome,title);set(advice,help)
+      card.dataset.state=state
+      advice.hidden=!help
+    }
+    custom.hidden=!ready||global||!inherit.checked
+    check.hidden=sample()||!ready||_securityPolicyDirty
+    if(!ready)return show('Checking rate limits…','Wait for the selected settings or retry the read.')
+    if(sample()&&trial?.target===picker.value&&trial.revision===policyEditor.revision)
+      return show('Simulated · '+trial.label,subject+' · '+trial.detail+' No live traffic changed.')
+    if(_securityPolicyDirty)return show('Draft · '+subject,sample()?'Simulate the rule in this tab. No requests are sent.':
+      'Save to apply these edits. The gateway still uses its last loaded settings.')
+    if(sample())return show('Sample settings · '+subject,'Try a limit here without sending requests or changing a server.')
+    const r=report
+    const counts=r&&[r.matched,r.different,r.unknown,r.total,r.excluded]
+    if(!r||r.sample!==false||r.target!==picker.value||r.revision!==policyEditor.revision||
+       counts.some(x=>!Number.isSafeInteger(x)||x<0)||r.matched+r.different+r.unknown!==r.total||
+       !Number.isFinite(r.checked_at)||!['enforce','disabled','observe'].includes(r.mode)||!Number.isSafeInteger(r.rpm))
+      return show('Application unconfirmed','Check again for a current report for '+subject+'.')
+    const label=r.mode==='disabled'?'Off':r.rpm.toLocaleString()+' requests/min per IP'+(r.mode==='observe'?' · Observe only':'')
+    const where=global?subject:subject+(r.server?' on '+r.server:'')
+    const excluded=r.excluded?' '+r.excluded+' use separate rules.':''
+    const elapsed=performance.now()-received
+    const age=Number.isFinite(r.oldest)&&r.oldest>0?r.checked_at-r.oldest:null
+    const left=age!==null&&age>=0?(70-age)*1000-elapsed:0
+    if(!r.total)return show(label+' · No apps using this rule','Check the assignments and any app or group overrides.'+excluded)
+    if(r.matched+r.different>0&&(!(left>0)||elapsed<0))return show('Saved · Last report expired',where+' · Check the connection and refresh.','warn')
+    if(left>0)expires=setTimeout(paint,Math.ceil(left)+1)
+    if(r.matched===r.total){
+      const text=r.mode==='enforce'?'Active':r.mode==='observe'?'Monitoring':'Confirmed'
+      const c=r.counts
+      const known=!global&&r.mode!=='disabled'&&c&&Number.isFinite(c.since)&&Number.isFinite(c.until)&&
+        c.since>0&&c.since<=c.until&&Math.abs(c.until-r.oldest)<=30&&Number.isSafeInteger(c.evaluated)&&
+        Number.isSafeInteger(c.exceeded)&&c.exceeded>=0&&c.exceeded<=c.evaluated
+      const date=at=>new Date(at*1000).toLocaleDateString()
+      const start=known?(date(c.since)===date(c.until)?'':date(c.since)+' ')+time(c.since):''
+      const traffic=known?' · '+c.exceeded.toLocaleString()+' of '+c.evaluated.toLocaleString()+' requests '+
+        (r.mode==='observe'?'over the limit, allowed':'limited')+' by this rule · '+
+        start+' – '+time(c.until):''
+      return show(text+' · '+label,where+(global?' · '+r.matched+' of '+r.total+' apps':'')+(known?traffic:' · Reported '+time(r.oldest))+excluded,'good')
+    }
+    if(global)return show(r.matched+' of '+r.total+' apps confirmed · '+label,
+      r.different+' differ and '+r.unknown+' are unconfirmed.'+excluded+' Choose an app to check its rule.','warn')
+    return show('Saved · '+label,r.different?where+' is using a different rule. Check again after the next update.':
+      where+' has no current confirmation. Check its server and gateway, then refresh.','warn')
+  }
+  custom.onclick=()=>{
+    if(!valid()||!inherit.checked||inherit.disabled)return
+    inherit.click()
+    queueMicrotask(()=>{if(valid()&&!inherit.checked){by('sec-rl-rpm').focus();by('sec-rl-rpm').select()}})
+  }
+  check.onclick=async()=>{
+    if(!valid()||_securityPolicyDirty||check.disabled)return
+    check.disabled=true
+    try{await fetchSecuritySettings()}finally{check.disabled=false}
+  }
+  const reset=()=>{trial=report=null;clearTimeout(expires);set(outcome,'Checking saved settings…');set(advice,'');by('rate-impact').hidden=true}
+  for(const event of ['infraveil:workspace-stale','infraveil:preview-role-changing','infraveil:access-paused','iv:fleet-scope-change','pagehide'])window.addEventListener(event,reset)
+  return {paint,edited(){trial=null},observe(value,at){trial=null;report=value;received=at;paint()},
+    simulate(rule){
+      if(!valid()||!sample())return
+      const mode=rule.rate_limit_enabled?rule.rate_limit_enforcement_mode:'disabled'
+      const burst=Math.max(1,Math.floor(rule.rate_limit_burst*rule.rate_limit_burst_multiplier))
+      const detail=mode==='disabled'?'Requests pass this rule.':
+        'For one non-exempt IP, request '+(burst+1)+' in a single burst '+
+          (mode==='observe'?'would be recorded and allowed.':'would receive HTTP 429.')
+      trial={target:picker.value,revision:policyEditor.revision,label:mode==='disabled'?'Off':rule.rate_limit_rpm+' requests/min per IP',detail}
+      paint();outcome.tabIndex=-1;outcome.focus();outcome.scrollIntoView({block:'nearest'})
+    }}
+})()

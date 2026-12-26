@@ -15,6 +15,7 @@
     (view==="security" || summaries.some(s=>s.closest(".view-section")?.id==="view-"+view));
   function clear(){
     clearTimeout(expiryTimer);last=null;signature="";selectedMinute=null;
+    const impact=document.getElementById("rate-impact");if(impact)impact.hidden=true;
     const scope=window.getFleetScope?.()||{};
     set(get("scope"),scope.kind==="fleet"?"Entire workspace":scope.label||"Selected scope");
     get("earlier").disabled=true;
@@ -94,13 +95,13 @@
       selectedMinute=Number(focused.dataset.minute);
     drawPoint(data);
     const findings=get("findings");findings.replaceChildren();
-    for(const item of data.findings){const row=el("article");row.append(el("strong",item.title),el("span",item.detail));findings.append(row);}
+    for(const item of data.findings){const row=el("article");row.append(el("strong",findingTitle(item,data)),el("span",!data.cohort&&['distributed-pressure','traffic-surge'].includes(item.id)?"Too few comparable reports to confirm an increase.":item.detail));findings.append(row);}
     if(!data.findings.length)findings.append(el("p",data.requests<30?"Limited evidence in this window.":"No correlated pressure finding in the received window."));
     const drivers=get("drivers");drivers.replaceChildren();
     for(const driver of data.drivers){
       const row=el("div");row.append(el("span",driver.label),el("strong",driver.points+" points"));drivers.append(row);
     }
-    const baseline=data.cohort?count(data.cohort,"comparable workload")+" · "+num(Math.round(data.current_rpm))+" requests/min now · "+num(Math.round(data.baseline_rpm))+" requests/min in the preceding hour.":"A baseline needs the same gateways to report five full recent minutes and the preceding hour.";
+    const baseline=data.cohort?count(data.cohort,"comparable workload")+" · "+num(Math.round(data.current_rpm))+" requests/min now · "+num(Math.round(data.baseline_rpm))+" requests/min in the preceding hour.":"No traffic baseline yet. The same gateways must report five full minutes and the preceding hour. The 5xx rule uses this window alone.";
     set(get("baseline"),baseline);
     const familyBox=get("families"), choices=[{id:"signals",label:"All signals",requests:data.signals},...data.families,
       {id:"hotspot",label:"Traffic hotspots",requests:data.hotspot_workloads}];
@@ -134,6 +135,30 @@
     get("families").hidden=data.requests===0&&family==="signals";
     set(get("page"),data.matches?count(data.matches,"workload")+" · page "+page+" of "+data.pages:"No matching workload");
   }
+  // A 5xx finding uses a fixed share of requests, independent of the hourly baseline.
+  function rateImpact(data,query){
+    const target=document.getElementById("rate-impact"),scope=window.getFleetScope?.();
+    if(!target)return;
+    target.hidden=true;
+    const editor=document.getElementById("sec-scope-select")?.value;
+    if(!scope||!window.ivWorkspace?.allowed("logs.read")||!window.ivWorkspace?.allowed("security.manage")||
+      (scope.kind==="agent" ? !scope.id||scope.id!==editor||query.get("scope_id")!==scope.id||query.get("scope_kind")!=="agent":
+        scope.kind!=="fleet"||editor!=="global"||!["fleet",null].includes(query.get("scope_kind"))))return;
+    if(!Array.isArray(data.minutes)||data.minutes.length!==5||!Number.isFinite(data.start)||data.end-data.start!==300)return;
+    const observed=data.minutes.filter((m,i)=>m.minute===data.start+i*60&&Number.isSafeInteger(m.limited)&&m.limited>=0&&Number.isSafeInteger(m.requests)&&m.requests>=m.limited);
+    const limited=observed.reduce((n,m)=>n+m.limited,0);
+    const volume=observed.reduce((n,m)=>n+m.requests,0);
+    const coverage=observed.length<5||data.complete<data.enrolled?" · Partial reports":"";
+    set(target,(data.synthetic?"Simulated · ":"")+time(data.start)+"–"+time(data.end)+" · "+
+      (scope.kind==="agent"?scope.label||"This app":"All apps")+" · "+
+      (observed.length?num(limited)+" of "+num(volume)+" requests limited across all gateway rules"+coverage:"No traffic reports"));
+    target.hidden=false;
+  }
+  function findingTitle(item,data){
+    if(item.id==='service-errors')return '5xx responses · at least 5% of requests'
+    if(!data.cohort&&['distributed-pressure','traffic-surge'].includes(item.id))return 'Traffic signals · no baseline'
+    return item.title
+  }
   function drawPoint(data){
     const m=data.minutes.find(item=>item.minute===selectedMinute)||data.minutes[data.minutes.length-1];
     selectedMinute=m.minute;
@@ -150,11 +175,11 @@
       if(!response.ok)throw Error();
       const data=await response.json();if(seq!==version||!eligible())return;
       last=data;rolloutAt=requestedAt;
-      if(view==="security")inspect(data);
+      if(view==="security"){inspect(data);rateImpact(data,query);}
       for(const box of summaries){
         const relevant=box.closest(".view-section")?.id==="view-"+view;
         box.hidden=!relevant || !window.ivWorkspace.canView("security") || !data.findings.length;
-        if(!box.hidden)set(box.querySelector("p"),data.findings.map(f=>f.title).join(" · ")+" · priority "+data.score+" / 100");
+        if(!box.hidden)set(box.querySelector("p"),(data.synthetic?"Separate sample · ":"")+time(data.start)+"–"+time(data.end)+" · "+data.findings.map(f=>findingTitle(f,data)).join(" · ")+" · priority "+data.score+" / 100"+(!data.cohort?" · No hourly baseline":""));
       }
     }catch(e){
       if(seq!==version||e.name==="AbortError")return;

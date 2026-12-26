@@ -68,7 +68,7 @@
             const anchor = view === "deployments"
               ? root.querySelector(".workload-table-shell")
               : view === "launcher" ? root.querySelector("#launcher-host-grid")
-              : view === "capacity-audit" ? root.querySelector("#capacity-audit-list") : root.querySelector(".ns-frame, #gateway-routes-summary");
+              : view === "capacity-audit" ? root.querySelector("#capacity-audit-list") : root.querySelector(".ns-frame, #gateway-routes-grid");
             const panel = root.querySelector(".ns-panel");
             const inventory=view==="deployments"&&root.querySelector("#ns-inventory-foot");
             if(inventory?.classList?.contains?.("ns-foot")){
@@ -219,6 +219,10 @@
               (unavailable ? "Reports unavailable" : "Loading servers…");
           }
           if (label) label.textContent = waiting ? "" : `Page ${number.toLocaleString()} of ${pages.toLocaleString()}`;
+          const pager=info.querySelector(".iv-inventory-pager");
+          if (pager && ["process-supervisor","launcher","capacity-audit","cache-queue","gateway-routes"].includes(view))
+            pager.hidden = !waiting && pages===1 && !page.has_previous && !page.has_next;
+          if(view==="gateway-routes")toolbar.hidden=pages===1&&!page.has_next&&!page.has_previous&&!state.query;
           if (previous) previous.disabled = waiting || !page.has_previous || state.loading;
           if (next) next.disabled = waiting || !page.has_next || state.loading;
         }
@@ -524,7 +528,29 @@ if (document.body?.classList?.contains("iv-signed")) {
           const ids=items.map(row=>row?.[identity]);
           return ids.every(id=>typeof id==="string" && id.trim()) && new Set(ids).size===ids.length;
         }
+        function fleetReadNotice(view) {
+          if (!["rollout","runtime-evidence"].includes(view) || getCurrentViewId() !== view) return;
+          const notice = document.getElementById(view+"-reading");
+          if (!notice) return;
+          const state = fleetSurfaceReadState(view), waiting = state === "loading";
+          const owner = notice.parentElement, show = state !== "current";
+          owner.setAttribute("aria-busy",String(waiting));
+          notice.hidden = !show;
+          if (show) {
+            const label = view === "rollout" ? "placement settings and assignments" : "server and workload reports";
+            notice.textContent = waiting ? "Loading "+label+"…" : "Couldn’t refresh "+label+". Review the latest data before acting. ";
+            if (!waiting) {
+              const retry = document.createElement("button");
+              retry.type = "button"; retry.className = "ns-link"; retry.textContent = "Try again";
+              retry.onclick = () => hydrateFleetSurface(view,{force:true});
+              notice.append(retry);
+            }
+          }
+          // Keep local drafts intact, but don't show stale rows for a different scope.
+          owner.toggleAttribute("data-awaiting-inventory",show && !fleetSurfacePayload(view));
+        }
         async function hydrateFleetSurface(view, options = {}) {
+          fleetReadNotice(view);
           if ((view === "deployments" || view === "launcher") && !fleetSurfacePayload(view)) setInventoryPending(true,view);
           if (dashboardAccess.paused) return false;
           if (!FLEET_SURFACES[view]) return true;
@@ -595,6 +621,7 @@ if (document.body?.classList?.contains("iv-signed")) {
               state.errorContext = null;
               setTelemetryReadState(view, false, "inventory");
               getCurrentViewId() === view && renderFleetSurface(view, state);
+              fleetReadNotice(view);
             } while (state.refreshQueued);
             return true;
           })();
@@ -606,6 +633,7 @@ if (document.body?.classList?.contains("iv-signed")) {
             if (context?.scopeGeneration === (window.__ivFleetScopeGeneration || 0) && context.accessEpoch === (dashboardAccess.epoch || 0) && context.queryRevision === state.queryRevision &&
                 context.resourceUrl === fleetResourceUrl(view, FLEET_SURFACES[view], state)) {
               state.errorContext = context;
+              fleetReadNotice(view);
               if (getCurrentViewId() === view && (view === "deployments" || view === "launcher")) {
                 setInventoryPending(true,view);
                 const count = document.getElementById(view === "launcher" ? "launcher-fleet-count" : "ns-workload-total");

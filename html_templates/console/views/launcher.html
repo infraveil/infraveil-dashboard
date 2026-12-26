@@ -4,14 +4,14 @@
           >
             <section class="ns-servers">
               <div class="ns-actions ns-server-head">
-                <h3 class="ns-title">Server inventory <span class="ns-count" id="launcher-fleet-count">—</span></h3>
+                <span class="ns-title" id="launcher-fleet-count" role="status">Checking servers…</span>
                 <div class="ns-actions ns-server-actions">
                   <button data-capability="fleet.manage" id="ns-new-server" aria-expanded="false" aria-controls="ns-register" class="btn-primary" type="button"><i data-lucide="plus"></i> Add server</button>
                   <button data-capability="release.manage" class="ns-btn" type="button" data-star="connect-server"><i data-lucide="plug"></i> Connect server</button>
                 </div>
               </div>
               <div id="ns-register" role="region" aria-label="Register server" class="ns-register ns-panel" hidden>
-                <p class="text-sm">{% if app_config.demo_registration_version == 1 %}Name this server to assign its starter apps. Then connect its launcher.{% else %}Name an empty server in this workspace. Registration does not install software or create an application. Connect its launcher in the next step.{% endif %}</p>
+                <p class="text-sm">{% if app_config.demo_registration_version == 1 %}Name this server to assign its starter apps. Then connect it.{% else %}Name an empty server in this workspace. Connect it in the next step before adding apps.{% endif %}</p>
                 {% if commercial_documents|default(none) and not (app_config|default({})).demo_mode|default(false) %}{% from 'identity/commercial-fields.html' import host_country %}<div class="min-w-0">{{ host_country('fleet-host-country',commercial_documents,commercial_countries) }}</div>{% endif %}
 <label class="ns-host-name" data-capability="fleet.manage">Server name
 <input id="launcher-host-name" type="text" maxlength="48" placeholder="e.g. prod-us-01" autocomplete="off" />
@@ -30,19 +30,19 @@ class="hidden items-center gap-3 rounded-xl border px-3 py-2"
 style="border-color: var(--table-border); background: rgba(0,0,0,0.18)"
 >
 <span id="launcher-selected-count" class="text-[10px] uppercase tracking-widest" style="color: var(--text-subtle)">0 selected</span>
-<button onclick="sendSelectedLauncherCommand('restart')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart</button>
-<button onclick="sendSelectedLauncherCommand('restart-agents')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart APIs</button>
-<button onclick="sendSelectedLauncherCommand('stop-agents')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Kill APIs</button>
+<button onclick="sendSelectedLauncherCommand('restart')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart connections</button>
+<button onclick="sendSelectedLauncherCommand('restart-agents')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Restart apps</button>
+<button onclick="sendSelectedLauncherCommand('stop-agents')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Stop apps</button>
 <button id="launcher-bulk-diagnose" disabled onclick="sendSelectedLauncherCommand('capacity-diagnostic')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Diagnose</button>
 <button onclick="sendSelectedLauncherCommand('clear-workspace')" class="btn-secondary px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Clear</button>
-<button onclick="sendSelectedLauncherCommand('stop')" class="btn-danger px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Kill</button>
+<button onclick="sendSelectedLauncherCommand('stop')" class="btn-danger px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Disconnect</button>
 <button onclick="deleteSelectedLauncherHosts()" class="btn-danger px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest">Delete</button>
 </div>
               <div id="launcher-host-grid" class="iv-server-inventory ns-scroll" tabindex="0" role="region" aria-label="Server inventory">
                 <div class="ns-empty">Waiting for the server inventory…</div>
               </div>
-              <details id="launcher-maintenance" class="ns-server-maintenance" data-capability="fleet.manage"><summary>Destructive maintenance · Clear launcher workspaces</summary>
-                <p class="text-sm">This affects every server shown on this page, including unchecked servers. It stops agents and their managed apps, interrupts traffic and removes local working files and runtime logs. Servers stay registered. Assigned apps can start again on sync. This does not revoke approvals or erase all cached data. There is no undo. Restore missing files from your own backups.</p>
+              <details id="launcher-maintenance" class="ns-server-maintenance" data-capability="fleet.manage"><summary>Remove local files from all listed servers</summary>
+                <p class="text-sm">This affects every server shown on this page, including unchecked servers. It stops managed apps, interrupts traffic and removes local working files and runtime logs. Servers stay registered. Assigned apps can start again on sync. This does not revoke approvals or erase all cached data. There is no undo. Restore missing files from your own backups.</p>
                 <button type="button" id="launcher-maintenance-review" disabled onclick="clearAllLaunchers()" class="btn-danger px-4 py-2 rounded-lg">Waiting for servers</button>
               </details>
             </section>

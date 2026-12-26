@@ -380,42 +380,40 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
 
 <noscript>JavaScript is required to load your authorized workspace.</noscript>
 <template id="ns-destinations">
-  <section data-menu="primary" aria-label="Infrastructure">
-    <button type="button" id="nav-overview" class="diropt" data-star="go:overview" data-entry data-icon="layout-grid" data-terms="home fleet health"><span>Fleet overview</span></button>
-    <button type="button" id="nav-deployments" class="diropt" data-star="go:deployments" data-entry data-icon="boxes" data-terms="applications bulk controls create deployment"><span>Workloads</span></button>
-    <button type="button" id="nav-launcher" class="diropt" data-star="go:launcher" data-entry data-icon="server" data-terms="launcher enroll connect"><span>Servers</span></button>
-    <button type="button" id="nav-map" class="diropt" data-star="go:map" data-entry data-icon="network" data-terms="topology placement"><span>Fleet map</span></button>
-    <button type="button" id="nav-catalog" class="diropt" data-star="go:catalog" data-entry data-icon="library" data-terms="inventory"><span>Service catalog</span></button>
-    <button type="button" id="nav-capacity-audit" class="diropt" data-star="go:capacity-audit" data-entry data-icon="gauge" data-terms="resource usage diagnostics"><span>Capacity audit</span></button>
+  <section data-menu="primary" aria-label="Run">
+    <button type="button" id="nav-overview" class="diropt" data-star="go:overview" data-entry data-icon="boxes" data-terms="home fleet overview workloads services restart ports"><span>Apps</span></button>
+    <button type="button" id="nav-launcher" class="diropt" data-star="go:launcher" data-entry data-icon="server" data-terms="inventory linux setup connect host"><span>Servers</span></button>
+    <button type="button" id="nav-updates" class="diropt" data-star="go:updates" data-entry data-icon="git-branch" data-terms="version deploy roll back approve changes"><span>Releases</span></button>
     <button type="button" id="nav-protected-workloads" class="diropt" data-star="go:protected-workloads" data-entry data-icon="shield-check" data-terms="virtual machines VM freeze restore quarantine"><span>Protected workloads</span></button>
   </section>
-  <section data-menu="primary" aria-label="Activity">
-    <button type="button" id="nav-incidents" class="diropt" data-star="go:incidents" data-entry data-icon="activity" data-terms="503 investigations attention"><span>Incidents</span></button>
-    <button type="button" id="nav-app-logs" class="diropt" data-star="go:app-logs" data-entry data-icon="list" data-terms="output stdout stderr"><span>Application logs</span></button>
-    <button type="button" id="nav-console" class="diropt" data-star="go:console" data-entry data-icon="terminal" data-terms="agent logs diagnostics"><span>Runtime logs</span></button>
-    <button type="button" id="nav-network" class="diropt" data-star="go:network" data-entry data-icon="route" data-terms="gateway requests traffic HTTP"><span>Request history</span></button>
+  <section data-menu="primary" aria-label="Check">
+    <button type="button" id="nav-incidents" class="diropt" data-star="go:incidents" data-entry data-icon="activity" data-terms="errors failed requests attention"><span>Incidents</span></button>
+    <button type="button" id="nav-app-logs" class="diropt" data-star="go:app-logs" data-entry data-icon="list" data-terms="logs output stdout stderr application"><span>App logs</span></button>
+    <button type="button" id="nav-network" class="diropt" data-star="go:network" data-entry data-icon="route" data-terms="history gateway traffic HTTP"><span>Requests</span></button>
+    <button type="button" id="nav-trust-receipts" class="diropt" data-star="go:trust-receipts" data-entry data-icon="history" data-terms="recent operations changes results approvals"><span>Activity</span></button>
+  </section>
+  <section data-menu="primary" aria-label="Control">
+    <button type="button" id="nav-security" class="diropt" data-star="go:security" data-entry data-icon="shield-check" data-terms="firewall rate limits per minute protection policy WAF honeypot traffic"><span>Security</span></button>
+    <button type="button" id="nav-pipelines" class="diropt" data-star="go:pipelines" data-entry data-icon="workflow" data-terms="rules stages response pipeline builder"><span>Pipelines</span></button>
+    <button type="button" id="nav-reliability" class="diropt" data-star="go:reliability" data-entry data-icon="heart-pulse" data-terms="endpoint monitoring availability"><span>HTTPS checks</span></button>
+    <button type="button" id="nav-remediation" class="diropt" data-star="go:remediation" data-entry data-icon="plug-zap" data-terms="AI client agent tools"><span>MCP connections</span></button>
+  </section>
+  <section data-menu="more" aria-label="App tools">
+    <button type="button" id="nav-deployments" class="diropt" data-star="go:deployments" data-entry data-icon="list-checks" data-terms="select bulk add create workload inventory"><span>Manage apps</span></button>
+    <button type="button" id="nav-editor" class="diropt" data-star="go:editor" data-entry data-icon="file-code" data-terms="runtime contract ports startup deploy configuration"><span>App settings</span></button>
+    <button type="button" id="nav-gateway-routes" class="diropt" data-star="go:gateway-routes" data-entry data-icon="network" data-terms="gateway paths ports"><span>Routes</span></button>
     <button type="button" id="nav-pipeline-logs" class="diropt" data-star="go:pipeline-logs" data-entry data-icon="workflow" data-terms="analytics decisions"><span>Pipeline events</span></button>
-    <button type="button" id="nav-reliability" class="diropt" data-star="go:reliability" data-entry data-icon="heart-pulse" data-terms="SLO error budget monitors endpoint health"><span>HTTPS checks</span></button>
-    <button type="button" id="nav-trust-receipts" class="diropt" data-star="go:trust-receipts" data-entry data-icon="history" data-terms="receipts trust approvals setup history"><span>Recent operations</span></button>
+    <button type="button" id="nav-status-page" class="diropt" data-star="go:status-page" data-entry data-icon="radio-tower" data-terms="share public availability"><span>Status page</span></button>
+    <button type="button" id="nav-activity" class="diropt" data-star="go:activity" data-entry data-icon="bot" data-terms="assistant requests worker investigations"><span>MCP activity</span></button>
   </section>
-  <section data-menu="primary" aria-label="Controls">
-    <button type="button" id="nav-security" class="diropt" data-star="go:security" data-entry data-icon="shield-check" data-terms="WAF inheritance overrides IP limits traffic rules threat"><span>Security policy</span></button>
-    <button type="button" id="nav-gateway-routes" class="diropt" data-star="go:gateway-routes" data-entry data-icon="network" data-terms="endpoints map"><span>Gateway routes</span></button>
-    <button type="button" id="nav-process-supervisor" class="diropt" data-star="go:process-supervisor" data-entry data-icon="cpu" data-terms="supervisor restart application"><span>Processes</span></button>
-    <button type="button" id="nav-runtime-evidence" class="diropt" data-star="go:runtime-evidence" data-entry data-icon="fingerprint" data-terms="control service status"><span>Runtime evidence</span></button>
-    <button type="button" id="nav-updates" class="diropt" data-star="go:updates" data-entry data-icon="git-branch" data-terms="updates versions automatic"><span>Releases</span></button>
-    <button type="button" id="nav-cache-queue" class="diropt" data-star="go:cache-queue" data-entry data-icon="database" data-terms="delivery backlog"><span>Cache &amp; queue</span></button>
-    <button type="button" id="nav-status-page" class="diropt" data-star="go:status-page" data-entry data-icon="radio-tower" data-terms="public share availability"><span>Status page</span></button>
-  </section>
-  <section data-menu="more" aria-label="Operations">
-    <button type="button" id="nav-editor" class="diropt" data-star="go:editor" data-entry data-icon="file-code" data-terms="source package deployment setup wizard configuration"><span>Runtime contract</span></button>
-    <button type="button" id="nav-rollout" class="diropt" data-star="go:rollout" data-entry data-icon="list-ordered" data-terms="move rebalance drain startup"><span>Placement and order</span></button>
-    <button type="button" id="nav-internal-network" class="diropt" data-star="go:internal-network" data-entry data-icon="waypoints" data-terms="control plane calls traces"><span>Control history</span></button>
-    <button type="button" id="nav-pipelines" class="diropt" data-star="go:pipelines" data-entry data-icon="workflow" data-terms="rules stages defense response"><span>Pipeline builder</span></button>
-    <button type="button" id="nav-remediation" class="diropt" data-star="go:remediation" data-entry data-icon="plug-zap" data-terms="AI client agent"><span>MCP connections</span></button>
-    <button type="button" id="nav-activity" class="diropt" data-star="go:activity" data-entry data-icon="bot" data-terms="reviews requests investigations worker"><span>Agent Activity</span></button>
-    <button type="button" id="nav-integrations" class="diropt" data-star="go:integrations" data-entry data-icon="blocks" data-terms="events webhooks notifications"><span>Integrations</span></button>
-    <button type="button" id="nav-export-data" class="diropt" data-star="go:export-data" data-entry data-icon="download" data-terms="audit evidence proof packet"><span>Export data</span></button>
+  <section data-menu="more" aria-label="Server tools">
+    <button type="button" id="nav-rollout" class="diropt" data-star="go:rollout" data-entry data-icon="list-ordered" data-terms="move order rebalance drain startup"><span>Placement</span></button>
+    <button type="button" id="nav-capacity-audit" class="diropt" data-star="go:capacity-audit" data-entry data-icon="gauge" data-terms="server measurements resources"><span>Capacity report</span></button>
+    <button type="button" id="nav-map" class="diropt" data-star="go:map" data-entry data-icon="network" data-terms="topology servers"><span>Fleet map</span></button>
+    <button type="button" id="nav-console" class="diropt" data-star="go:console" data-entry data-icon="terminal" data-terms="agent launcher server diagnostics"><span>Runtime logs</span></button>
+    <button type="button" id="nav-internal-network" class="diropt" data-star="go:internal-network" data-entry data-icon="file-search" data-terms="outbound HTTP requests transparency control traffic export"><span>What we send</span></button>
+    <button type="button" id="nav-integrations" class="diropt" data-star="go:integrations" data-entry data-icon="blocks" data-terms="alerts notifications events webhooks"><span>Integrations</span></button>
+    <button type="button" id="nav-export-data" class="diropt" data-star="go:export-data" data-entry data-icon="download" data-terms="proof history records"><span>Export data</span></button>
   </section>
   <section data-menu="more" aria-label="Workspace">
     {% if not app_config.workspace_context.demo and app_config.workspace_context.experience == 'teams' %}<button type="button" id="nav-teams" class="diropt" data-star="go:teams" data-entry data-icon="users" data-terms="existing access"><span>Workspace access</span></button>{% endif %}
@@ -446,10 +444,9 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
       >
         <div id="dashboard-page-scroll" tabindex="-1" class="iv-dashboard-page-scroll flex-1 min-h-0 overflow-y-auto custom-scroll p-10 pt-4">
           {% if app_config.workspace_context.synthetic %}<aside class="teams-notice ns-demo-banner" aria-label="Demo boundary">
-            <span><strong>Sample data</strong> · Normal includes five workloads. The sixth in this sample fleet would cost extra. No payments or live actions.</span>
-            <details><summary>Demo ID</summary><code>{{ app_config.workspace_context.workspace_id }}</code></details>
-            <time id="ns-demo-time"></time>
-            <a href="/client/demos">Choose a different demo</a>
+            <strong>Sample data</strong><time id="ns-demo-time"></time>
+            <details><summary>About this sample</summary><p>No payments or live actions. Normal includes five workloads. The sixth in this sample fleet would cost extra.</p>
+              <a href="/client/demos">Choose a different demo</a><code>Demo ID · {{ app_config.workspace_context.workspace_id }}</code></details>
           </aside>{% elif app_config.workspace_context.demo %}<aside class="teams-notice ns-demo-banner" aria-label="Demo boundary">
             <span id="connected-live-boundary"><strong>Connected evaluation</strong> · Commands run on your server.</span>
             <time id="ns-demo-time"></time>

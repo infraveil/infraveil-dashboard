@@ -670,6 +670,15 @@
           },
           readCurrentTab: () => currentTab,
           readTargetId: () => typeof currentAgentId !== "undefined" ? String(currentAgentId || "") : "",
+          readPortReport(id) {
+            if (!id || window.ivWorkspace?.stale || window.ivWorkspace?.checkingAccess ||
+              !window.ivWorkspace?.allowed("workspace.read") || window.ivDashboardAccess?.paused) return null;
+            const assignment = loadedWiring?.assignment;
+            if (!assignment || assignment.agent.agent_id !== id) return null;
+            const {agent,asOf,received} = assignment;
+            const now = Number.isFinite(asOf) ? asOf+(performance.now()-received)/1000 : null;
+            return {agent, report:window.ivGatewayRouteReport?.(agent,agent.runtime_status,now)};
+          },
           readTarget: () => typeof currentAgentId !== "undefined" && currentAgentId
             ? agentNames[currentAgentId] || String(currentAgentId) : "Selected workload",
           isDemo: () => APP_STATE.demo_mode,

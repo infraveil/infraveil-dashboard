@@ -22,7 +22,7 @@
                   onclick="createAgentNode()" data-capability="deployments.write" data-live-only="true"
                   class="btn-secondary px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center gap-2"
                 >
-                  <i data-lucide="plus" class="w-4 h-4"></i> Add Workload
+                  <i data-lucide="plus" class="w-4 h-4"></i> Add app
                 </button>
               </div>
             </div>
@@ -38,7 +38,7 @@
               </div>
             </details>
             <section class="ns-panel ns-inventory-panel">
-              <header class="ns-head"><h2 class="ns-title">Workloads <span class="ns-count" id="ns-workload-total">—</span></h2>
+              <header class="ns-head"><h2 class="ns-title">Apps <span class="ns-count" id="ns-workload-total">—</span></h2>
                 <div class="ns-actions ns-inventory-actions">
                   <button type="button" class="ns-small" aria-expanded="false" id="ns-filter-button" aria-controls="ns-filters"><i data-lucide="list-filter"></i>Filter</button>
                   <div class="ns-segment" role="group" aria-label="Workload layout">
@@ -48,7 +48,7 @@
                 </div>
               </header>
               <div id="ns-filters" class="ns-tools" hidden>
-                <label>Agent connection<select id="ns-filter-state" class="ink-input"><option value="all">All states</option></select></label>
+                <label>Connection<select id="ns-filter-state" class="ink-input"><option value="all">All states</option></select></label>
                 <label>App health<select id="ns-filter-health" class="ink-input"><option value="all">All reports</option><option value="healthy">Healthy</option><option value="unhealthy">Unhealthy</option><option value="blocked">Recovery stopped</option><option value="recovering">Recovering</option></select></label>
                 <label>Runtime<select id="ns-filter-runtime" class="ink-input"><option value="all">All runtimes</option></select></label>
                 <label>Order<select id="ns-workload-sort" class="ink-input"><option value="state">Connection status</option><option value="name">Name</option><option value="recent">Recent reports</option></select></label>
@@ -67,7 +67,7 @@
                     <th class="px-6 py-5 font-bold w-10">
                       <input id="workload-select-all" type="checkbox" class="infraveil-check" onclick="toggleAllWorkloads(this.checked)" aria-label="Select all workloads" />
                     </th>
-                    <th>Workload</th><th>Status</th><th>Server</th><th>Host CPU</th><th>Host memory</th><th>Health</th>
+                    <th>App</th><th>Status</th><th>Server</th><th>Server CPU</th><th>Memory</th><th>Last report</th>
                     <th><span class="iv-rel-sr">Actions</span></th>
                   </tr>
                 </thead>
