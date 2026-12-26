@@ -1,3 +1,63 @@
+<style>
+  #view-support, #view-support .acrylic-panel, #support-ticket-list, #support-ticket-list textarea {min-width:0}
+  #support-ticket-list [hidden] {display:none!important}
+  #support-ticket-list [data-ticket-action="toggle"][aria-expanded="true"] [data-lucide="chevron-down"] {transform:rotate(180deg)}
+  #support-ticket-list, #view-support .ticket-files, #ticket-image-title {overflow-wrap:anywhere}
+  #view-support .ticket-files, #view-support .ticket-file-list:not(:empty) {
+    display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;
+    color:var(--text-muted);font-size:.875rem;line-height:1.5;
+  }
+  #view-support .ticket-files :is([hidden],:empty[data-file-status],:empty[data-selection]) {display:none}
+  #view-support .ticket-file-bar {display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+  #view-support .ticket-file {
+    display:grid;grid-template-columns:minmax(0,1fr);gap:8px;
+    padding:12px;border:1px solid var(--table-border);border-radius:8px;background:var(--panel-bg);
+  }
+  #view-support .ticket-file-name {flex:1 1 9rem;min-width:0;color:var(--text-main)}
+  #view-support .ticket-file-name small {display:block;font-size:.8125rem;color:var(--text-muted)}
+  #view-support .ticket-files button, #ticket-image-viewer button {
+    display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+    max-width:100%;gap:8px;padding:8px 12px;color:var(--text-main);
+    background:var(--panel-bg);border:1px solid var(--input-border);border-radius:8px;
+    font-size:.875rem;font-weight:600;line-height:1.35;
+  }
+  #view-support .ticket-files button:enabled:hover, #ticket-image-viewer button:hover {border-color:var(--accent)}
+  #view-support .ticket-files button:focus-visible, #ticket-image-viewer button:focus-visible {
+    outline:2px solid var(--accent);outline-offset:2px;
+  }
+  #view-support .ticket-files button:disabled {opacity:.65;cursor:not-allowed}
+  #view-support .ticket-files [data-file-status][data-error] {color:var(--danger-color,var(--text-main));font-weight:600}
+  #view-support .ticket-files .ticket-image-preview {display:grid;width:100%;padding:8px}
+  #view-support .ticket-image-preview img {width:100%;height:96px;object-fit:contain}
+  #view-support .ticket-file pre {
+    max-height:9rem;overflow:auto;padding:8px;white-space:pre-wrap;font-size:.8125rem;
+    border:1px solid var(--table-border);border-radius:4px;color:var(--text-main);
+  }
+  #view-support .ticket-file summary {cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding-block:12px}
+  #view-support .ticket-reply-actions {display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+  #view-support .ticket-reply-actions button {min-height:44px}
+  #ticket-image-viewer {
+    margin:auto;padding:16px;width:fit-content;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);
+    overflow:auto;color:var(--text-main);background:var(--panel-solid);
+    border:1px solid var(--input-border);border-radius:12px;
+  }
+  #ticket-image-viewer::backdrop {background:rgb(0 0 0 / 72%)}
+  #ticket-image-viewer header {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px}
+  #ticket-image-title {flex:1 1 10rem;min-width:0}
+  #ticket-image-viewer .ticket-image-pane {overflow:auto;max-height:66dvh}
+  #ticket-image-viewer img {display:block;max-width:100%;max-height:66dvh;margin:auto;object-fit:contain}
+  #ticket-image-viewer .ticket-image-pane[data-zoom] img {max-width:none;max-height:none}
+  @media(max-width:767px) {
+    #view-support #support-ticket-list {max-height:none;min-height:0;overflow:visible}
+  }
+  @media(max-width:480px) {
+    #ticket-image-title {flex-basis:100%}
+    #view-support .ticket-card {padding:12px}
+    #view-support .ticket-message {padding:12px}
+    #view-support .ticket-file {padding:8px}
+    #view-support .ticket-reply-actions button:first-child {width:100%}
+  }
+</style>
 <div
             id="view-support"
             class="view-section hidden max-w-6xl mx-auto space-y-6"
@@ -20,12 +80,12 @@
                 </p>
                 {% if app_config.support_conversations_available|default(false) and not app_config.demo_mode and app_config.workspace_context and 'support.manage' in app_config.workspace_context.capabilities %}
                 <p class="text-sm mt-3" style="color: var(--text-muted)">
-                  To share a file or continue a separate conversation with the support team,
+                  To continue a separate conversation with the support team,
                   <a href="/support?workspace={{ app_config.workspace_context.workspace_id|urlencode }}" class="underline">open Support conversations</a>.
                 </p>
                 {% endif %}
               </div>
-              <div class="grid grid-cols-2 gap-3 min-w-[260px]">
+              <div class="grid grid-cols-2 gap-3 min-w-0">
                 <div
                   class="rounded-2xl border p-4"
                   style="
@@ -167,6 +227,38 @@
                     placeholder="What happened, what you expected, steps to reproduce, and anything urgent the operator should know."
                   ></textarea>
                 </div>
+                {% if not app_config.demo_mode and app_config.workspace_context and not app_config.workspace_context.synthetic and 'support.manage' in app_config.workspace_context.capabilities %}
+                <div id="support-create-files"></div>
+                <template id="support-file-controls">
+                  <div class="ticket-files" role="group" aria-label="Optional attachments">
+                    <div class="ticket-file-bar">
+                      <button type="button" data-file-add>
+                        <i data-lucide="paperclip" class="w-4 h-4" aria-hidden="true"></i>
+                        Attach files
+                      </button>
+                      <input type="file" multiple hidden accept=".png,.jpg,.jpeg,.txt,.log,.json" aria-label="Choose files">
+                      <span data-file-count></span>
+                    </div>
+                    <p data-file-help>
+                      Static PNG or JPG up to 8 MiB each, or UTF-8 TXT, LOG or JSON up to 256 KiB each.
+                      Images are resized to fit 2 MiB each and 3 MiB total.
+                      Remove secrets before attaching. Files expire after 7 days.
+                    </p>
+                    <div class="ticket-file-list" data-selection></div>
+                    <p role="status" aria-live="polite" data-file-status></p>
+                  </div>
+                </template>
+                <dialog id="ticket-image-viewer" aria-labelledby="ticket-image-title">
+                  <header>
+                    <strong id="ticket-image-title"></strong>
+                    <button type="button" data-image-zoom aria-pressed="false">Actual size</button>
+                    <button type="button" data-image-close autofocus>Close</button>
+                  </header>
+                  <div class="ticket-image-pane" role="region" aria-label="Image preview" tabindex="0">
+                    <img alt="">
+                  </div>
+                </dialog>
+                {% endif %}
                 <button
                   id="support-create" type="button" onclick="submitSupportTicket()" {% if app_config.workspace_context.synthetic %}disabled{% endif %}
                   class="btn-primary w-full px-6 py-3 rounded-lg text-[10px] font-bold uppercase tracking-widest"
