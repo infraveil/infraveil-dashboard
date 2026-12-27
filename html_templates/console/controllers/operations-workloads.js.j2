@@ -275,12 +275,12 @@
           e.recentNetworkLogs.length >= 100 &&
             t.push({
               severity: "SEV4",
-              status: "Monitoring",
-              title: `${e.recentNetworkLogs.length} requests in 15 minutes`,
-              detail: "Request volume is elevated for the current workspace window.",
+              status: "Observed",
+              title: `${e.recentNetworkLogs.length} saved requests in 15 minutes`,
+              detail: "Includes any startup checks and endpoint tests. A count alone cannot show a surge.",
               owner: "Operations",
-              impact: "Watch latency, errors, and rate-limit behavior.",
-              actions: ["Open Request Trace", "Review rate limits", "Check status page"],
+              impact: "Review response codes and timing in Requests.",
+              actions: ["Check Request Trace"],
               view: "network",
             });
           return t;
@@ -372,7 +372,7 @@
           if(!visible.length){
             if(!contained&&routeApps.size&&activityAvailable){o.replaceChildren();return}
             const title=!activityAvailable ? "Monitoring data unavailable." : contained ?
-              "No contained events reported." : healthUnknown ? "Runtime health unknown." : "No active incidents reported.";
+              "No other activity reported." : healthUnknown ? "Runtime health unknown." : "No active incidents reported.";
             const description=!activityAvailable?"Recent activity is unavailable. Check the latest server and workload reports.":
               contained?"This view shows observed or contained events without a confirmed wider impact.":
               healthUnknown?"Check server connections for a current app report.":
@@ -462,7 +462,8 @@
               if(window.ivWorkspace?.canView?.(entry.view)){
                 const link=document.createElement("button");
                 link.type="button";link.className="ns-small";link.dataset.view=entry.view;link.dataset.investigation="true";
-                link.innerHTML='<i data-lucide="search"></i>Investigate';
+                if(entry.status==="Observed"&&entry.view==="network")link.textContent="View requests";
+                else link.innerHTML='<i data-lucide="search"></i>Investigate';
                 row.append(link);
               }
               // The app's top failure is already actionable. Keep its other

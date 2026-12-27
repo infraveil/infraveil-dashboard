@@ -89,7 +89,7 @@ const starPolicyInheritance=(()=>{
       if(!inherited)continue
       const explain=pending?'Restore inherited policy replaces all gateway overrides for '+name+', including firewall, rate limits and honeypots. Other workloads keep their settings.':
         editor.id==='sec-panel-ratelimit'?'':'Turn off Use workspace settings to edit this app.'
-      note.hidden=!explain
+      note.hidden=!explain||editor.id==='sec-panel-ratelimit'&&!window.ivWorkspace?.context?.synthetic
       if(note.textContent!==explain)note.textContent=explain
       for(const field of editor.querySelectorAll(inputs))lock(field)
       changes.observe(editor,{childList:true,subtree:true})
@@ -1169,7 +1169,13 @@ const marker=document.getElementById('star-rule-identifier')
     if(_securityPolicyDirty && !(window.ivNorthStar ? await window.ivNorthStar.confirmDiscard("Discard the unsaved gateway policy changes?") : window.confirm("Discard unsaved gateway policy changes?")))return false;
     return true;
   }
-  get("waf-reload-policy").onclick=async()=>{if(await leave() && !window.ivWorkspace?.stale)reloadSecurityTarget();};
+  async function reloadSavedPolicy(){
+    const editor=policyEditor,version=policyDraftVersion;
+    if(await leave() && !window.ivWorkspace?.stale && policyEditor===editor&&policyDraftVersion===version&&
+      (!editor||editor.id===get("sec-scope-select").value))reloadSecurityTarget();
+  }
+  get("waf-reload-policy").onclick=reloadSavedPolicy;
+  if(get("policy-draft-reload"))get("policy-draft-reload").onclick=reloadSavedPolicy;
   function rateSummary(){
     const mode=val("sec-rl-enforcement");
     const rpm=Number(val("sec-rl-rpm")),burst=Math.max(1,Math.floor(Number(val("sec-rl-burst"))*Number(val("sec-rl-burst-multiplier"))));
@@ -1238,18 +1244,36 @@ window.ivRateResult=(()=>{
   function paint(){
     clearTimeout(expires)
     const ready=valid(),global=picker.value==='global',subject=global?'Workspace defaults':picker.selectedOptions[0]?.textContent||'This app'
+    const draft=ready&&_securityPolicyDirty&&!sample(),baseline=by('rate-saved')
+    const saved=ready&&_securityPolicy?.agents?.[picker.value]
+    const sourceFor=field=>saved?.inherit===false&&Object.hasOwn(saved,field)?'app':
+      !global&&Object.hasOwn(_securityPolicy?.inherited_settings||{},field)?'group':'workspace'
+    const sources=ready?[...new Set(['rate_limit_enabled','rate_limit_rpm','rate_limit_burst','rate_limit_enforcement_mode'].map(sourceFor))]:[]
+    const source=sources.length>1?'Combined '+sources.join(' and ')+' settings':
+      sources[0]==='app'?'App rule':sources[0]==='group'?'Group rule':'Workspace rule'
     const show=(title,help,state='idle')=>{
+      if(baseline){
+        baseline.hidden=!draft
+        set(baseline,draft?source+' · '+title+(help?' · '+help:''):'')
+      }
+      if(draft){
+        const restoring=!global&&inherit.checked
+        title=restoring?'Draft · Restore inherited settings':'Draft · '+subject
+        help=global?'Saving updates apps that use workspace defaults.':
+          restoring?'Saving removes all gateway overrides for '+subject+', including firewall, rate limits and honeypots.':
+          'Saving sets a separate gateway policy for '+subject+' only. Other apps keep their settings.'
+        state='idle'
+      }
       set(outcome,title);set(advice,help)
       card.dataset.state=state
       advice.hidden=!help
     }
-    custom.hidden=!ready||global||!inherit.checked
-    check.hidden=sample()||!ready||_securityPolicyDirty
+    custom.hidden=!ready||global||!inherit.checked||saved?.inherit===false
+    check.hidden=sample()||!ready
     if(!ready)return show('Checking rate limits…','Wait for the selected settings or retry the read.')
     if(sample()&&trial?.target===picker.value&&trial.revision===policyEditor.revision)
       return show('Simulated · '+trial.label,subject+' · '+trial.detail+' No live traffic changed.')
-    if(_securityPolicyDirty)return show('Draft · '+subject,sample()?'Simulate the rule in this tab. No requests are sent.':
-      'Save to apply these edits. The gateway still uses its last loaded settings.')
+    if(sample()&&_securityPolicyDirty)return show('Draft · '+subject,'Simulate the rule in this tab. No requests are sent.')
     if(sample())return show('Sample settings · '+subject,'Try a limit here without sending requests or changing a server.')
     const r=report
     const counts=r&&[r.matched,r.different,r.unknown,r.total,r.excluded]
@@ -1258,7 +1282,7 @@ window.ivRateResult=(()=>{
        !Number.isFinite(r.checked_at)||!['enforce','disabled','observe'].includes(r.mode)||!Number.isSafeInteger(r.rpm))
       return show('Application unconfirmed','Check again for a current report for '+subject+'.')
     const label=r.mode==='disabled'?'Off':r.rpm.toLocaleString()+' requests/min per IP'+(r.mode==='observe'?' · Observe only':'')
-    const where=global?subject:subject+(r.server?' on '+r.server:'')
+    const where=global?subject:subject+(r.server?' on '+r.server:'')+(draft?'':' · '+source)
     const excluded=r.excluded?' '+r.excluded+' use separate rules.':''
     const elapsed=performance.now()-received
     const age=Number.isFinite(r.oldest)&&r.oldest>0?r.checked_at-r.oldest:null
@@ -1290,11 +1314,15 @@ window.ivRateResult=(()=>{
     queueMicrotask(()=>{if(valid()&&!inherit.checked){by('sec-rl-rpm').focus();by('sec-rl-rpm').select()}})
   }
   check.onclick=async()=>{
-    if(!valid()||_securityPolicyDirty||check.disabled)return
+    if(!valid()||check.disabled)return
     check.disabled=true
-    try{await fetchSecuritySettings()}finally{check.disabled=false}
+    check.textContent='Checking…'
+    try{await fetchSecuritySettings()}finally{check.disabled=false;check.textContent='Check now'}
   }
-  const reset=()=>{trial=report=null;clearTimeout(expires);set(outcome,'Checking saved settings…');set(advice,'');by('rate-impact').hidden=true}
+  const reset=()=>{
+    trial=report=null;clearTimeout(expires);set(outcome,'Checking saved settings…');set(advice,'');by('rate-impact').hidden=true
+    if(by('rate-saved')){set(by('rate-saved'),'');by('rate-saved').hidden=true}
+  }
   for(const event of ['infraveil:workspace-stale','infraveil:preview-role-changing','infraveil:access-paused','iv:fleet-scope-change','pagehide'])window.addEventListener(event,reset)
   return {paint,edited(){trial=null},observe(value,at){trial=null;report=value;received=at;paint()},
     simulate(rule){

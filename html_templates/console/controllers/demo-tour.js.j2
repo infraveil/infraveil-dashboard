@@ -301,12 +301,30 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       if(!region)shade.hidden=true
       reposition()
     }
+    // Use the real starter control as the primary action. Returning it to
+    // its original panel keeps ordinary browsing and the guide in sync.
+    function starterPicker(show){
+      const holder=by('evaluation-selection'),picker=by('evaluation-target')
+      const home=by('ns-evaluation-report')
+      if(!holder||!picker||!home)return
+      const inGuide=holder.parentNode===buttons
+      if(show===inGuide)return
+      const focused=document.activeElement===next||document.activeElement===picker
+      next.hidden=show
+      if(show)next.before(holder)
+      else home.before(holder)
+      if(focused)requestAnimationFrame(()=>{
+        if(!live())return
+        const action=show?picker:next
+        if(visible(action)&&!action.disabled)action.focus({preventScroll:true})
+      })
+    }
     function stop(dismiss=false,focus=false){
       if(signal.aborted)return
       if(dismiss)save(false)
       control.abort();cancelAnimationFrame(frame);cancelAnimationFrame(paint);watch.disconnect();cancel?.();point(null);shade.remove()
       find('[data-guide-link]')?.removeAttribute('data-guide-link')
-      dock.remove();companion=null
+      starterPicker(false);dock.remove();companion=null
       if(focus){
         window.ivWorkspaceTour?.resumeControl?.()
         window.ivWorkspaceTour?.skipWelcome?.()
@@ -343,7 +361,8 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     function scheduleUpdate(){
       if(!frame&&!signal.aborted)frame=requestAnimationFrame(render)
     }
-    function display(copy,caption,fn,el=null){
+    function display(copy,caption,fn,el=null,choose=false){
+      starterPicker(choose)
       label(hint,copy);label(next,caption)
       perform=fn;next.disabled=!fn
       point(visible(el)?el:null)
@@ -494,7 +513,8 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
           verified=''
           return display('This server has no assigned apps. In Placement, choose this server for each starter app, then save server settings and assignments.','Open Placement',()=>window.ivNorthStar.guideNavigate('rollout'))
         }
-        if(!visible(by('evaluation-title')))return display('Return to the starter check to continue.','Show starter',jump)
+        const choosing=buttons.contains(by('evaluation-selection'))&&by('view-overview')?.classList.contains('active')
+        if(!choosing&&!visible(by('evaluation-title')))return display('Return to the starter check to continue.','Show starter',jump)
         if(checking)return display('Reading recent GET /api/status requests. No traffic is sent.','Checking history…',null)
         if(by('evaluation-refresh')?.getAttribute('aria-busy')==='true')
           return display('Reading your app and server reports.','Refreshing…',null)
@@ -503,7 +523,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         }
         const state=window.ivEvaluation?.context?.()
         if((state?.needsChoice||state?.missing)&&visible(by('evaluation-target')))
-          return display('Select the starter to continue.','Choose starter',()=>showControl(by('evaluation-target')))
+          return display(state.missing?'That starter moved. Choose its current server.':'Choose the app and server to check.','',null,null,true)
         if(!evidence?.host||!evidence.app?.subject){
           if(!state&&!error)return display('Reading the selected server and starter…','Checking…',null)
           return display(state?.registered&&!state.unavailable?'Waiting for a current health report.':error||by('evaluation-evidence')?.textContent||'Waiting for a fresh server report.',
@@ -830,6 +850,15 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
           decision=key
         }catch{retry('Could not verify the selection. No decision was recorded.');return}
       }
+      if(final&&next.dataset.starterId){
+        const target=window.ivEvaluation?.starter?.()
+        if(!target?.verified||target.id!==next.dataset.starterId||target.hostId!==next.dataset.starterHost)
+          return show(steps.findIndex(item=>item.id==='verify'))
+        exit({restore:false})
+        if(window.ivNorthStar.focusStarter(target.id,target.hostId))follow('focus',target.hostId,true)
+        else window.ivEvaluation.openCheck(target)
+        return
+      }
       if(final)exit({finished:true});else show(index+1)
     }
     try{
@@ -928,7 +957,15 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         note.textContent='The guide stays with you while you use the controls.'
       }
       if(state.id==='focus'){
-        const choose=action('Choose a workload',()=>{
+        const target=!sample()&&window.ivEvaluation?.starter?.()
+        if(target?.verified&&target.id===guidedApp&&target.hostId===guidedServer){
+          heading.textContent='Open '+target.name
+          by('journey-summary').textContent='Keep this app selected across logs, traffic and settings.'
+          next.textContent='Open '+target.name
+          next.dataset.starterId=target.id
+          next.dataset.starterHost=target.hostId
+        }
+        const choose=action(next.dataset.starterId?'Choose another app':'Choose a workload',()=>{
           const interactive=!sample()
           exit({finished:!interactive,restore:false})
           if(interactive)follow('focus')
@@ -1135,11 +1172,25 @@ window.ivWorkspaceTour = (() => {
     const saved=accessible()&&savedTask();
     const guide=accessible()&&window.ivNorthStarGuide?.paused?.();
     if((!saved&&!guide) || panel&&!panel.hidden || $("#north-star-follow") || $("#north-star-guide")){if(bar)bar.hidden=true;return;}
+    // Paused setup remains keyboard-accessible alongside Guide on Apps.
+    // Never float a reminder over another page or its action controls.
+    const tools=$("#star-heading .headtools");
     if(!bar){
       bar=node("div");bar.id="ns-resume";
-      area.prepend(bar);
+      if(tools)tools.append(bar);
+      else area.prepend(bar);
     }
     bar.hidden=false;
+    if(tools){
+      const task=saved&&tracks.find(t=>t.id===saved.id);
+      const label=node("span",task?saved.id==="connect"?connectionLabel():task.title+" · "+task.steps[saved.position].title:guide.label,"sr-only");
+      label.id="ns-resume-label";
+      if(saved?.id==="connect")label.dataset.resumeConnection="";
+      const resume=button("Resume",task?()=>start(saved.id,saved):guide.open,"btn");
+      resume.setAttribute("aria-describedby",label.id);
+      bar.replaceChildren(label,resume);
+      return;
+    }
     if(guide && !saved){
       bar.replaceChildren(node("span",guide.label),
         button(guide.action,guide.open,"iv-button primary"),button("Dismiss",()=>{bar.hidden=true;}));
@@ -1274,6 +1325,11 @@ window.ivWorkspaceTour = (() => {
       focus(panel);return;
     }
     const tasks=tracks.filter(permitted),saved=savedTask();
+    const paused=!saved&&window.ivNorthStarGuide?.paused?.();
+    if(paused){
+      const resume=button(paused.action,()=>{close(false);paused.open();},"iv-button");
+      panel.append(node("p",paused.label,"iv-caption"),resume);
+    }
     if(!tasks.length){panel.append(node("p","There are no guided tasks available for your workspace role.","iv-caption"));focus(panel);return;}
     const connected=tasks.find(t=>t.id==="connect"), relevant=tasks.find(t=>t.steps.some(s=>s.view===view));
     const first=tasks.find(t=>t.id===saved?.id) || tasks.find(t=>t.id==="billing") || (view==="overview" && connected) || relevant || tasks[0];

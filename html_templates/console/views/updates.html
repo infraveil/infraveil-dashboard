@@ -5,6 +5,7 @@
         {% if app_config.workspace_context.synthetic %}
           <button type="button" class="ns-btn" data-capability="release.manage" data-star="practice-release">Practice a release</button>
         {% endif %}
+        <button type="button" class="ns-link" data-star="release-help" aria-haspopup="dialog">Release guide</button>
         <button type="button" id="ns-open-approvals" class="ns-small" hidden onclick="window.ivNorthStar ? ivNorthStar.openOperations('review') : switchView('trust-receipts')"><i data-lucide="shield-check"></i>Approvals</button>
       </div>
       <button type="button" id="ns-release-refresh" class="ns-small"><i data-lucide="refresh-cw"></i>Refresh</button>
@@ -21,9 +22,8 @@
       <span id="ns-release-meta" role="status"></span>
       <button type="button" class="ns-link" onclick="switchView('deployments')">Manage apps <i data-lucide="arrow-right"></i></button>
     </div>
-    <details class="ns-update-help" id="ns-api-update">
-      <summary>How do I update my app?</summary>
-      <div class="ns-update-steps">
+    <template id="ns-api-update">
+      <div class="stack bodycopy">
         {% if app_config.demo_mode %}
         <p class="ns-update-note">This demo only runs the starter API. Use a private workspace to deploy your own code.</p>
         {% endif %}
@@ -36,7 +36,7 @@
         <div><strong>After deployment</strong><p>Complete any required approval. Open the app and check a new request to the route you changed.</p></div>
         <p class="ns-update-note">If you manage the service directly on the server, deploy and roll back there.</p>
       </div>
-    </details>
+    </template>
     {% if not app_config.demo_mode %}
     <details class="ns-update-help" id="server-update-choice" data-capability="release.manage">
       <summary>Automatic server updates</summary>

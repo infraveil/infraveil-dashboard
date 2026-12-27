@@ -545,9 +545,9 @@
           detail?.previousElementSibling?.setAttribute("aria-expanded", String(!detail.classList.contains("hidden")));
         }
         const feedAnchorPositions=new WeakMap();
-        function captureFeedScroll(e) {
+        function captureFeedScroll(e, scroller=e) {
           if (!e) return null;
-          const t = e.getBoundingClientRect();
+          const t = scroller.getBoundingClientRect();
           const visible=row=>{
             if(!row?.id || row.parentElement!==e)return false;
             const rect=row.getBoundingClientRect();
@@ -560,42 +560,43 @@
           const inspected=visible(selected) ? selected :
             Array.from(e.querySelectorAll('[aria-expanded="true"][aria-controls]'),
               node=>node.closest(".operator-log-row")).find(visible);
-          const n=inspected||Array.from(e.children).find(visible);
+          const readingList=scroller===e||e.getBoundingClientRect().top<=t.top;
+          const n=inspected||(readingList?Array.from(e.children).find(visible):null);
           const line=n?.querySelector('[role="button"][aria-controls]')||n;
           const previous=feedAnchorPositions.get(e);
           const offset=line ? line.getBoundingClientRect().top-t.top : null;
           // Some browsers round scrollTop to whole CSS pixels, while line
           // heights are fractional. Retain the original offset across inserts
           // unless the operator scrolled, resized or selected another row.
-          const same=previous && previous.row===n && previous.top===e.scrollTop &&
+          const same=previous && previous.row===n && previous.top===scroller.scrollTop &&
             previous.width===e.clientWidth && Math.abs(previous.offset-offset)<1;
           return {
             focused,
-            top: e.scrollTop,
-            left: e.scrollLeft,
-            pinnedToTop: e.scrollTop <= 2 && !focused && !inspected,
+            top: scroller.scrollTop,
+            left: scroller.scrollLeft,
+            pinnedToTop: scroller.scrollTop <= 2 && !focused && !inspected,
             anchorId: n?.id || "",
             anchorOffset: same ? previous.offset : offset,
           };
         }
-        function restoreFeedScroll(e, t) {
+        function restoreFeedScroll(e, t, scroller=e) {
           if (!(e && t)) return;
           feedAnchorPositions.delete(e);
           if (t.focused && e.contains(t.focused) && document.activeElement===document.body)
             t.focused.focus({preventScroll:true});
           if (t.pinnedToTop) {
-            e.scrollTop = 0;
-            e.scrollLeft = t.left;
+            scroller.scrollTop = 0;
+            scroller.scrollLeft = t.left;
             return;
           }
           const n = t.anchorId ? document.getElementById(t.anchorId) : null;
           if (n && e.contains(n) && null !== t.anchorOffset) {
-            const o = e.getBoundingClientRect();
+            const o = scroller.getBoundingClientRect();
             const line=n.querySelector('[role="button"][aria-controls]')||n;
-            e.scrollTop += line.getBoundingClientRect().top - o.top - t.anchorOffset;
-            feedAnchorPositions.set(e,{row:n,top:e.scrollTop,width:e.clientWidth,offset:t.anchorOffset});
-          } else e.scrollTop = t.top;
-          e.scrollLeft = t.left;
+            scroller.scrollTop += line.getBoundingClientRect().top - o.top - t.anchorOffset;
+            feedAnchorPositions.set(e,{row:n,top:scroller.scrollTop,width:e.clientWidth,offset:t.anchorOffset});
+          } else scroller.scrollTop = t.top;
+          scroller.scrollLeft = t.left;
         }
         function renderPipelineLogs() {
           const e = document.getElementById("pipeline-log-feed"),
@@ -1170,12 +1171,25 @@ const starTraffic = (() => {
     ["allow", "Allowed"], ["block", "Blocked"], ["ratelimit", "Rate limited"],
     ["rate_limit", "Rate limited"], ["deceive", "Decoy"]
   ]);
+  // A client name is an attribution hint only. Never use these labels to
+  // verify a route, suppress an alert or change a policy decision.
+  const checkClients=new Map([
+    ["Infraveil-Starter-Startup/1",["startup","Automatic startup check"]],
+    ["Infraveil-Starter-Test/1",["endpoint-test","Requested endpoint test"]],
+    ["Infraveil-Starter-Check/1",["starter-unspecified","Starter check · type unknown"]]
+  ]);
   function describe(row) {
     const details = row.details || {}, telemetry = details.telemetry || {};
     const raw = String(details.endpoint || details.path || "/unknown");
     const path = raw.split("?", 1)[0] || raw, method = String(details.method || "Unknown method");
     const source = String(row.category || "").replace(/^NODE-/, "");
-    const name = Object.hasOwn(agentNames, source) ? agentNames[source] : source === "NETWORK" || !source ? "Unknown workload" : source;
+    const focus=window.getFleetScope?.();
+    const name = Object.hasOwn(agentNames, source) ? agentNames[source] :
+      focus?.kind==="agent"&&focus.id===source&&focus.label?focus.label:row.app_name||"App name unavailable";
+    const client=checkClients.get(details.user_agent);
+    const clientLabel=client?.[1]||(/^curl\/[0-9.]+$/.test(details.user_agent||"")?"curl":"");
+    const ms=telemetry.duration_ms;
+    const duration=Number.isFinite(ms)&&ms>=0&&ms<=86400000?ms.toLocaleString(undefined,{maximumFractionDigits:2})+" ms":"";
     const decision = String(telemetry.decision || "").trim().toLowerCase();
     const policy = decisions.get(decision) || decision || "Unreported";
     const denied = policy === "Blocked" || policy === "Rate limited";
@@ -1184,9 +1198,11 @@ const starTraffic = (() => {
     const at = new Date(row.time || "").getTime();
     const incomplete = telemetry.transport==="truncated-http"
     return {row, method, raw, path, name, source, code, family, policy, denied, at, incomplete,
+      client:client?.[0],clientLabel,duration,
       key:JSON.stringify([source, method, path])};
   }
   function matches(item, query, choice) {
+    if (["startup","endpoint-test","starter-unspecified"].includes(choice)&&item.client!==choice)return false;
     if (choice === "blocked" && !item.denied) return false;
     if (choice === "honeypot" && !/\/\.env|\/wp-login\.php|\/phpmyadmin\/|\/\.git\/config/i.test(item.path)) return false;
     if (choice === "stacked" && !item.row.details?.telemetry?.stack_runs?.length) return false;
@@ -1194,7 +1210,7 @@ const starTraffic = (() => {
     if (!query) return true;
     if (query.startsWith("request:")) return String(item.row.request_id || "").toLowerCase() === query.slice(8);
     if (query.startsWith("route:")) return matchesGatewayPath(search.value.trim().slice(6), item.raw);
-    return [item.source, item.name, item.method, item.raw, item.row.request_id, item.policy,
+    return [item.source, item.name, item.method, item.raw, item.row.request_id, item.policy, item.clientLabel,
       item.code ? "HTTP " + item.code : "", JSON.stringify(item.row.details)].join(" ").toLowerCase().includes(query);
   }
 
@@ -1203,7 +1219,7 @@ const starTraffic = (() => {
     for (const item of items) {
       let g = groups.get(item.key);
       if (!g) {
-        g = {first:item, size:0, failed:0, client:0, denied:0, missing:0, incomplete:0, codes:new Map(), policies:new Map()};
+        g = {first:item, size:0, failed:0, client:0, denied:0, missing:0, incomplete:0, codes:new Map(), policies:new Map(), origins:new Set()};
         groups.set(item.key, g);
       }
       g.size++;
@@ -1214,6 +1230,7 @@ const starTraffic = (() => {
       if (item.incomplete) g.incomplete++;
       g.codes.set(item.code, (g.codes.get(item.code) || 0) + 1);
       g.policies.set(item.policy, (g.policies.get(item.policy) || 0) + 1);
+      g.origins.add(item.clientLabel);
     }
     return [...groups.values()].sort((a,b) => b.failed - a.failed || b.client - a.client ||
       b.denied - a.denied || b.missing - a.missing || b.size - a.size ||
@@ -1232,9 +1249,10 @@ const starTraffic = (() => {
     return `<span class="iv-request-outcome gt-${type}">${code >= 500 ? warning : ""}${status}${
       total ? " × " + num(total) : note ? " · " + note : ""}</span>`;
   }
-  function route(item, codes, raw = false) {
+  function route(item, codes, raw = false, origin=item.clientLabel) {
+    const context=[item.name,origin,raw?item.duration:""].filter(Boolean).join(" · ");
     return `<span class="gt-identity"><span class="gt-target"><span class="gt-path"><span class="gt-method">${esc(item.method)}</span>
-      <bdi>${esc(raw ? item.raw : item.path)}</bdi></span>${codes}</span><span class="gt-source">${esc(item.name)}</span></span>`;
+      <bdi>${esc(raw ? item.raw : item.path)}</bdi></span>${codes}</span><span class="gt-source">${esc(context)}</span></span>`;
   }
   function gateway(text, denied) {
     return `<span class="gt-policy${denied ? " gt-client" : ""}"><span>Policy</span> ${esc(text)}</span>`;
@@ -1250,7 +1268,7 @@ const starTraffic = (() => {
     const policy = g.policies.size === 1 ? g.first.policy : g.denied ?
       num(g.denied) + " blocked or limited" : "Mixed decisions";
     return `<button type="button" class="gt-row gt-group" data-gt-route="${g.rowKey}" aria-controls="network-feed">
-      ${route(g.first,'<span class="gt-codes">'+codes+extra+'</span>')}
+      ${route(g.first,'<span class="gt-codes">'+codes+extra+'</span>',false,g.origins.size>1?"Mixed clients":g.first.clientLabel)}
       <span class="gt-impact ${tone}">${impact}${g.incomplete ? " · "+num(g.incomplete)+" incomplete" : ""}</span>
       ${gateway(policy,g.denied)}
       <span class="gt-see">View ${num(g.size)} ${chevron}</span>
@@ -1272,16 +1290,25 @@ const starTraffic = (() => {
     const {stack_runs: runs, ...telemetry} = data.telemetry || {};
     const block = (title, value, absent) =>
       `<section><h4>${title}</h4><pre>${value == null || value === "" ? absent : esc(JSON.stringify(value,null,2))}</pre></section>`;
-    const workload = item.name === item.source ? item.name : [item.name,item.source].filter(Boolean).join("\n");
-    const fields = [["Received",row.time],["Request ID",row.request_id],["Workload",workload],
-      ["Server",row.launcher_host_id],["Gateway report",telemetry.gateway_observation],["Gateway response",item.code?"HTTP "+item.code:"No status reported"],
-      ["Upstream response",valid(telemetry.upstream_status)&&telemetry.upstream_status===item.code?
-        "HTTP "+item.code:"No confirmed status"],["IP",data.ip],["User agent",data.user_agent]];
-    return `<dl>${fields.filter(([,v])=>v).map(([key,value])=>`<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>
-      <dl><div><dt>Pipelines</dt><dd>${esc(pipelineActivity(runs) || "No pipeline details available for this request.")}</dd></div></dl>
+    const pairs=fields=>'<dl>'+fields.filter(([,v])=>v).map(([key,value])=>`<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join("")+'</dl>';
+    const target=(window.__launcherHosts||[]).find(h=>row.launcher_host_id&&h.host_id===row.launcher_host_id);
+    const when=Number.isFinite(item.at)?dates.format(item.at):"Time unreported";
+    const result=item.code?"HTTP "+item.code+(item.incomplete?" · incomplete":""):"No status reported";
+    const path=[item.method,item.raw].join(" ");
+    const fields=[["App",item.name],["Server",target?.name],["Request",path],["Received",when],
+      ["Gateway response",result],["Elapsed",item.duration],["Reported client",item.clientLabel||"Unclassified"],
+      ["App response",valid(telemetry.upstream_status)&&telemetry.upstream_status===item.code?
+        "HTTP "+item.code:"No confirmed status"],["Gateway report",telemetry.gateway_observation]];
+    const identifiers=[["Received",row.time],["Request ID",row.request_id],["App ID",item.source],
+      ["Server ID",row.launcher_host_id],["IP",data.ip],["User agent",data.user_agent]];
+    const pipeline=pipelineActivity(runs);
+    if(pipeline)fields.push(["Pipelines",pipeline]);
+    else identifiers.push(["Pipelines","No pipeline details available for this request."]);
+    return pairs(fields)+`<details class="gt-inspect"><summary>Request details</summary>
+      ${pairs(identifiers)}
       <div class="gt-data">${block("Request payload",data.payload,"No payload reported")}
       ${block("Transmitted headers",data.headers,"No headers reported")}
-      ${block("Gateway details",Object.keys(telemetry).length ? telemetry : null,"No telemetry reported")}</div>`;
+      ${block("Gateway details",Object.keys(telemetry).length ? telemetry : null,"No telemetry reported")}</div></details>`;
   }
   function requestRow(item) {
     const id = item.row.rowKey, open = expandedNetworkIds.has(id);
@@ -1297,6 +1324,9 @@ const starTraffic = (() => {
     failures.setAttribute("aria-pressed", String(filter.value === "5xx"));
     put(failures, "5xx failures · " + num(failed));
     const counts = [count(all.length,"saved example")];
+    const startup=all.filter(item=>item.client==="startup").length, tests=all.filter(item=>item.client==="endpoint-test").length;
+    if(startup)counts.push(count(startup,"startup check"));
+    if(tests)counts.push(count(tests,"endpoint test"));
     if (total("2xx")) counts.push(num(total("2xx")) + " HTTP 2xx");
     const incompleteResponses = all.filter(row=>row.incomplete).length;
     if (incompleteResponses) counts.push(num(incompleteResponses)+" incomplete");
@@ -1347,7 +1377,7 @@ const starTraffic = (() => {
       priorFilter = choice;
       priorLimit = limit;
     }
-    let position = changed ? null : captureFeedScroll(feed);
+    let position = changed ? null : captureFeedScroll(feed,page||feed);
     if (payload) {
       if (meta && meta.source_page?.number !== payload.source_page?.number) {
         if (selected) mode = "routes";
@@ -1411,7 +1441,7 @@ const starTraffic = (() => {
     if (restoreTop!==null) {
       feed.scrollTop=restoreTop;
       if (payload) restoreTop=null;
-    } else if (position) restoreFeedScroll(feed,position);
+    } else if (position) restoreFeedScroll(feed,position,page||feed);
     else feed.scrollTop = 0;
     if (position?.focused && !position.focused.isConnected && document.activeElement === document.body)
       feed.focus({preventScroll:true});
@@ -1439,8 +1469,7 @@ const starTraffic = (() => {
     const key = selected?.key, position = savedPosition;
     show("routes");
     if (position) {
-      restoreFeedScroll(feed,position);
-      if (page) page.scrollTop = position.pageTop;
+      restoreFeedScroll(feed,position,page||feed);
     }
     const id = [...routes].find(([,item])=>item.key === key)?.[0];
     const button = id ? by(id)?.firstElementChild : by("gt-routes");
@@ -1454,14 +1483,14 @@ const starTraffic = (() => {
     if (trigger.dataset.gtRoute) {
       const item = routes.get(trigger.dataset.gtRoute);
       if (!item) return;
-      savedPosition = {...captureFeedScroll(feed), pageTop:page?.scrollTop || 0};
+      savedPosition = captureFeedScroll(feed,page||feed);
       selected = {key:item.key, name:item.name, method:item.method, path:item.path};
       mode = "requests";
       render();
       feed.scrollTop = 0;
       rememberInteraction();
       by("gt-back").focus({preventScroll:true});
-      if (feed.getBoundingClientRect().bottom > window.innerHeight)
+      if (page||feed.getBoundingClientRect().bottom > window.innerHeight)
         by("gt-selection").scrollIntoView({block:"start",behavior:"instant"});
       return;
     }
@@ -1471,9 +1500,10 @@ const starTraffic = (() => {
     if (panel && !panel.childElementCount) panel.innerHTML = detail(item);
     toggleNetDetails(id);
     rememberInteraction();
-    if (expandedNetworkIds.has(id) && panel.getBoundingClientRect().top >
-        Math.min(window.innerHeight,feed.getBoundingClientRect().bottom) - 100)
-      trigger.scrollIntoView({block:"start",behavior:"instant"});
+    if (expandedNetworkIds.has(id)) {
+      const bounds=panel.getBoundingClientRect(),end=Math.min(window.innerHeight,(page||feed).getBoundingClientRect().bottom);
+      if(bounds.top>end-100||bounds.bottom>end)trigger.scrollIntoView({block:"start",behavior:"instant"});
+    }
   });
   return {render,observe};
 })();
@@ -2753,12 +2783,16 @@ const starTraffic = (() => {
               "clear-workspace":"Clear workspace",update:"Update app"})[row.command] || "Server action";
             const setup=["starter-setup","demo-placement"].includes(row.issued_by);
             const display=setup?"Starter setup":row.agent_id?title:({restart:"Restart server connection",stop:"Disconnect server"})[row.command]||title;
-            const label=({queued:"Requested",acknowledged:"In progress",completed:"Completed",failed:"Failed",cancelled:"Cancelled",expired:"Expired"})[status]||status;
+            const earlier=setup&&status==="failed"&&/\b429\b/.test(row.error||"");
+            const label=earlier?"Earlier attempt failed":
+              ({queued:"Requested",acknowledged:"In progress",completed:"Completed",failed:"Failed",cancelled:"Cancelled",expired:"Expired"})[status]||status;
+            const why=earlier?(/unverified/i.test(row.error)?"Download rejected (HTTP 429).":"Download rate limited (HTTP 429).")+
+              " Open the app for its current status.":reason;
             const entry = `<article class="iv-receipt-card" tabindex="-1" data-iv-row-key="receipt:${escapeHtml(id)}">
               <div class="iv-trust-card-head"><div><span class="iv-eyebrow">${escapeHtml(target)}</span>
                 <h4>${escapeHtml(display)}</h4></div>
                 <span class="iv-status-pill" data-state="${tone}">${escapeHtml(label)}</span></div>
-              <p>${setup?"Automatic setup · ":""}${logTime(when)}${status==="failed"||row.outcome_unknown?" · "+escapeHtml(reason):""}</p>
+              <p>${setup?"Automatic setup · ":""}${logTime(when)}${status==="failed"||row.outcome_unknown?" · "+escapeHtml(why):""}</p>
               <details class="iv-technical-details"><summary>Details and export</summary>
               <p>${escapeHtml(issuer)} · ${escapeHtml(reason)}</p><div class="iv-detail-grid">
                 <div><span>Receipt ID</span><code>${escapeHtml(id)}</code></div>

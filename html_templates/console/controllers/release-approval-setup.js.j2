@@ -66,9 +66,24 @@
             }));
           return {current:!!current,loading:!!reviewRead,count:current?approvalPending.length:null,elsewhere};
         }
+        // An owner may just have signed in the terminal. Treat the list
+        // as unknown on entry, retaining keyed drafts for the fresh read.
+        let checkingEntry=false;
+        function enterReview(){
+          if(!window.ivWorkspace?.allowed("release.manage")||window.ivWorkspace.stale||window.ivDashboardAccess?.paused)return;
+          checkingEntry=true;
+          const rail=el("ns-review-count");
+          if(rail)rail.hidden=true;
+          return refreshPending();
+        }
         function reviewProgress(){
           const state=reviewState(), pending=el("ra-pending"),control=el("ra-continue");
+          if(!state.loading)checkingEntry=false;
           const valid=state.current,any=valid&&state.count>0;
+          if(el("ra-last-confirmed")&&checkingEntry&&confirmedAt)
+            el("ra-last-confirmed").textContent="Last checked "+new Date(confirmedAt).toLocaleTimeString();
+          if(el("ra-checking"))el("ra-checking").hidden=!checkingEntry;
+          if(pending)pending.hidden=checkingEntry;
           const preview=window.ivWorkspace?.context?.synthetic;
           const intro=el("ra-review-intro");
           if(intro){
@@ -466,6 +481,7 @@
         }
         var ra = {
           readyForReview,
+          enterReview,
           state:reviewState,
           refreshFromGuide,
           refresh: refreshPending,
@@ -804,10 +820,20 @@
           bindSigningHelp();
           el("ra-find")?.addEventListener("input",()=>filterChanges(true));
           window.addEventListener("iv:fleet-scope-change",()=>filterChanges(true));
+          function returnToReview(){
+            if(document.hidden||reviewRead||el("release-approval-panel")?.hidden!==false||
+               !el("view-trust-receipts")?.classList.contains("active"))return;
+            // A terminal on a second display takes focus without hiding
+            // the browser tab. Keep an active draft in place on return.
+            if(el("ra-pending")?.contains(document.activeElement))refreshPending();
+            else enterReview();
+          }
+          window.addEventListener("focus",returnToReview);
+          document.addEventListener("visibilitychange",returnToReview);
           if (window.APP_STATE && APP_STATE.demo_mode) {
             ["ra-reg-approval", "ra-tok-approval", "ra-bulk-approval"].forEach(function (id) { var e = el(id); if (e) { e.style.display = "none"; e.value = ""; } });
           }
-          setTimeout(function () { try { ra.refresh(); } catch (e) {} }, 1500);
+          setTimeout(function () { try { if(!reviewRead&&!confirmedAt)ra.refresh(); } catch (e) {} }, 1500);
           setInterval(()=>{
             if(document.hidden || !el("view-trust-receipts")?.classList.contains("active") ||
                 !window.ivWorkspace?.allowed("release.manage") || window.ivDashboardAccess?.paused ||

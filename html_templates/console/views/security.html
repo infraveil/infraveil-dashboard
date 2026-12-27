@@ -34,6 +34,7 @@
                 </fieldset>
                 <span id="policy-editor-status" class="iv-caption" role="status">Loading the selected policy…</span>
                 <button id="policy-editor-retry" type="button" class="iv-button" hidden onclick="fetchSecuritySettings()">Retry policy load</button>
+                <button id="policy-draft-reload" type="button" class="iv-button" hidden>Review saved version</button>
                   <details id="policy-target-picker" hidden><summary>Change target<span class="sr-only" id="policy-current-target"></span></summary>
                     <button type="button" id="policy-target-all" class="iv-button">Entire workspace</button>
                     <label for="policy-target-search">Find a workload</label><input id="policy-target-search" class="ink-input" type="search" autocomplete="off">
@@ -52,9 +53,9 @@
     <strong id="policy-current"></strong><span class="iv-caption" id="policy-current-source"></span>
   </div>
   <section id="rate-result" aria-label="Rate limit status" hidden>
-    <div><strong id="rate-outcome" role="status">Checking the saved limit…</strong><p id="rate-advice"></p>
+    <div><strong id="rate-outcome" role="status">Checking the saved limit…</strong><p id="rate-advice"></p><p id="rate-saved" hidden></p>
       <details class="rate-traffic"><summary>Recent traffic across all rules</summary><p id="rate-impact" hidden></p></details></div>
-    <div class="ns-actions"><button type="button" class="ns-small" id="rate-custom" hidden>Customize for this app</button>
+    <div class="ns-actions"><button type="button" class="ns-small" id="rate-custom" hidden>Set a limit for this app</button>
       <button type="button" class="ns-small" id="rate-check">Check now</button></div>
   </section>
   <div id="sec-panel-policy" class="sec-panel">

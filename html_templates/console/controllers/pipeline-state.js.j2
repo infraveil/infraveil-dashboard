@@ -232,20 +232,29 @@
             setting.dataset.on=saved&&values[0]!=="Off"?"yes":"no";
             if(key===section)put(by("policy-current-source"),saved?"Saved · "+origin:"");
           }
+          const inheritedByGroup=Object.keys(inherited).length>0;
+          // Inheritance applies to all gateway settings, not just this tab.
+          const label=by("policy-inherit-label"),toggle=by("sec-inherit-toggle");
+          if(label&&toggle){
+            const source=inheritedByGroup?"Use workspace and group settings":"Use workspace settings";
+            put(label,source);
+            toggle.setAttribute("aria-label",source+" for "+(by("sec-scope-select").selectedOptions[0]?.textContent||"this app"));
+            toggle.title="Switch between inherited settings and an app policy. Nothing changes until you save.";
+          }
           const draft=_securityPolicyDirty?"Unsaved changes. The list shows saved settings.":"";
           const basis=!local?"Default settings for workloads without overrides.":
             custom?"This workload has custom settings.":Object.keys(inherited).length?"Inherits workspace and group settings.":"Inherits workspace settings.";
-          put(note,saved?draft||basis:"");
+          put(note,saved&&section!=="ratelimit"?draft||basis:"");
           window.ivRateResult?.paint();
         }
-        let pendingPolicyRead = null, policyEditor = null, policyDraftVersion = 0;
+        let pendingPolicyRead = null, policyEditor = null, policyDraftVersion = 0, policyFieldsEdited = false;
         window.addEventListener("infraveil:preview-role-changing", () => {
           // A draft is tied to the membership and policy revision that loaded
           // it. Discard edit state before the next role can open either view.
           pendingPolicyRead?.controller.abort();
           pendingPolicyRead=policyEditor=_securityPolicy=_securityInsights=null;
           policyDraftVersion++;
-          _securityPolicyDirty=false;
+          policyFieldsEdited=_securityPolicyDirty=false;
           _securityEvents=null;
           window.ivPipelineDraftDirty=false;
           window.ivPipelineEditorRequested=false;
@@ -279,6 +288,8 @@
           for (const section of document.querySelectorAll("[data-policy-editor]")) section.disabled = !ready;
           document.getElementById("policy-editor-status").textContent = message;
           document.getElementById("policy-editor-retry").hidden = !retry;
+          const reload=document.getElementById("policy-draft-reload");
+          if(reload)reload.hidden=true;
           if (!ready) {
             document.getElementById("sec-waf-revision").textContent = "Unavailable";
             document.getElementById("sec-waf-behavior").textContent = "Saved firewall settings unavailable.";
@@ -292,7 +303,7 @@
           pendingPolicyRead = null;
           policyEditor = null;
           _securityPolicy = null;
-          _securityPolicyDirty = false;
+          policyFieldsEdited = _securityPolicyDirty = false;
           window.ivWafEditor?.resetTarget();
           return fetchSecuritySettings();
         }
@@ -323,11 +334,19 @@
                 (Object.hasOwn(policy.agents, target) && !object(policy.agents[target])))
               throw new Error("Incomplete policy response");
             // A local draft keeps the exact saved policy and revision it was based on.
-            if (policyEditor && _securityPolicyDirty) return;
+            if (policyEditor && _securityPolicyDirty) {
+              const same = policyEditor.revision === policy.edit_revision;
+              if(!window.ivWorkspace?.context?.synthetic)window.ivRateResult?.observe(same?rate_application:null,rateReadAt);
+              document.getElementById("policy-editor-status").textContent = same?"":"Saved settings changed. Your draft is based on an earlier version.";
+              document.getElementById("policy-editor-retry").hidden=true;
+              const reload=document.getElementById("policy-draft-reload");
+              if(reload)reload.hidden=same;
+              return;
+            }
             const previous = policyEditor, fieldsChanged = previous?.revision !== policy.edit_revision;
             policyEditor = null;
             _securityPolicy = policy;
-            _securityPolicyDirty = false;
+            policyFieldsEdited = _securityPolicyDirty = false;
             document.getElementById("sec-inherit-toggle-wrap").classList.toggle("hidden", target === "global");
             document.getElementById("sec-inherit-toggle").checked = policy.agents[target]?.inherit !== false;
             renderSecurityUI(true);
@@ -341,7 +360,9 @@
             if (!current()) return;
             if (policyEditor) {
               window.ivRateResult?.observe(null,rateReadAt);
-              showToast("Failed to refresh security settings", "error");
+              const warning = _securityPolicyDirty ? "Your draft is still here." : "Showing the last saved settings.";
+              document.getElementById("policy-editor-status").textContent="Could not refresh this policy. "+warning;
+              document.getElementById("policy-editor-retry").hidden=false;
             } else {
               _securityPolicy = null;
               setPolicyEditorAvailability(false, "Could not load the selected policy.", true);
@@ -374,17 +395,32 @@
         }
         function markSecurityPolicyDirty() {
           if (!policyEditor || policyEditor.id !== document.getElementById("sec-scope-select").value) return;
-          _securityPolicyDirty = true;
+          policyFieldsEdited = _securityPolicyDirty = true;
           policyDraftVersion++;
           window.ivRateResult?.edited();
           showPolicySummary();
         }
-        function onSecurityInheritChange() {
-          if (!policyEditor) return;
-          markSecurityPolicyDirty();
+        async function onSecurityInheritChange() {
+          const editor=policyEditor, version=policyDraftVersion, picker=document.getElementById("sec-scope-select");
+          const field=document.getElementById("sec-inherit-toggle"), next=field.checked;
+          if (!editor||editor.id!==picker.value||editor.id==="global")return;
+          if(policyFieldsEdited){
+            // Changing inheritance rehydrates every editor. A cancelled decision
+            // must leave the exact unsaved limits, exceptions and other fields.
+            field.checked=!next;
+            if(!await window.ivWafEditor.leave()||policyEditor!==editor||policyDraftVersion!==version||
+               picker.value!==editor.id||window.ivWorkspace?.stale||window.ivWorkspace?.checkingAccess||
+               window.ivDashboardAccess?.paused||window.ivPolicyScopeMatches&&!window.ivPolicyScopeMatches(editor.id))return;
+            field.checked=next;
+          }
+          policyFieldsEdited=false;
+          policyDraftVersion++;
+          _securityPolicyDirty=next!==(_securityPolicy.agents?.[editor.id]?.inherit!==false);
+          window.ivRateResult?.edited();
           renderSecurityUI(true);
           renderGeoCountryList(true);
           renderHoneypotUI(true);
+          showPolicySummary();
         }
         function _getEffectiveCfg() {
           if (!_securityPolicy) return {};

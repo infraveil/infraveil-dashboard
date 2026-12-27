@@ -38,18 +38,6 @@
           result.hidden = false;
           result.scrollIntoView({block:"nearest",behavior:"instant"});
         }
-        document.getElementById("ns-editor-update-help")?.addEventListener("click", () => {
-          if (!window.ivWorkspace?.canView("updates") || window.ivDashboardAccess?.paused || window.ivWorkspace.stale) return;
-          switchView("updates");
-          const tab = document.querySelector('[data-ns-release="apps"]');
-          if (!tab || tab.hidden) return;
-          tab.click();
-          const help = document.getElementById("ns-api-update");
-          if (!help) return;
-          help.open = true;
-          help.querySelector("summary").focus({preventScroll:true});
-          help.scrollIntoView({block:"nearest",behavior:"instant"});
-        });
         for (const event of ["infraveil:preview-role-changing","infraveil:workspace-stale","infraveil:session-expired","infraveil:access-paused"])
           window.addEventListener(event, clearPackageOutcome);
         document.getElementById("source-code-editor")?.addEventListener("input",clearPackageOutcome);

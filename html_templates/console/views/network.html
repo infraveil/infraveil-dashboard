@@ -11,6 +11,7 @@
         <details><summary>How these counts work</summary>
           <p>Volume above counts reported traffic across this scope. Missing minutes are unknown. A 429 can count as both a client error and a rate limit on the same request.</p>
           <p>Saved requests help explain failures and compare them with earlier successes. A gateway can count routine successes without saving each one. Filters below apply to retained examples only.</p>
+          <p>Test labels use the reported client name. Older starter checks used one name for both startup and requested tests. A client name alone cannot verify who sent a request.</p>
         </details>
       </div>
       <div class="gt-head">
@@ -32,7 +33,7 @@
           </div>
         </div>
         <div>
-          <label for="network-focus-filter">HTTP or policy</label>
+          <label for="network-focus-filter">Status, source or policy</label>
           <select id="network-focus-filter" aria-label="Filter requests" class="ink-input" onchange="renderNetwork()">
             <option value="all">All traffic</option>
             <option value="5xx">5xx failures</option>
@@ -41,6 +42,9 @@
             <option value="2xx">2xx success</option>
             <option value="1xx">1xx responses</option>
             <option value="unknown">No status</option>
+            <option value="startup">Automatic starter checks</option>
+            <option value="endpoint-test">Requested starter tests</option>
+            <option value="starter-unspecified">Older starter checks</option>
             <option value="blocked">Blocked or limited</option>
             <option value="honeypot">Honeypot paths</option>
             <option value="stacked">With pipeline activity</option>

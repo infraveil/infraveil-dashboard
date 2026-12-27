@@ -5109,7 +5109,7 @@ navigation=new Map();
       const bottomSpace=(innerWidth<680?42:48)+(view.querySelector('.ns-log-pager')?.offsetHeight||0);
       const targets=view.querySelectorAll(".operator-log-feed,#ns-topology");
       for(const list of targets){
-        if(!list.getClientRects().length)continue;
+        if(list.id==="network-feed"||!list.getClientRects().length)continue;
         const footer=list.closest(".ns-panel")?.querySelector(":scope > .ns-foot");
         const foot=footer?.offsetHeight||0;
         const max=Math.max(innerWidth<680?280:220,Math.min(960,Math.floor(room-list.getBoundingClientRect().top-foot-bottomSpace)));
@@ -7268,6 +7268,16 @@ function rememberFocus(target){
     else sessionStorage.removeItem(focusKey)
   }catch{}
 }
+function focusStarter(id,host){
+  const target=window.ivEvaluation?.starter?.()
+  if(!mayFocus()||!ws.context.demo||ws.context.synthetic||!target?.verified||
+     !id||!host||target.id!==id||target.hostId!==host)return false
+  rememberFocus({kind:'agent',id,hostId:host,label:target.name})
+  previousCase=null
+  toScope('agent',id,target.name,host)
+  renderFocus()
+  return true
+}
 async function restoreFocus(){
   if(!mayFocus())return
   let id
@@ -7701,6 +7711,7 @@ const operationKeys=new Set(['activity','review','setup','identities'])
 function operationDestination(key='activity',focus=false){
   if(!operationKeys.has(key))key='activity'
   if(['review','setup'].includes(key)&&!allowed('release.manage'))key='activity'
+  const enteringReview=key==='review'&&(focus||operationTab!=='review')
   operationTab=key
   const panelKey=key==='identities'?'activity':key
   const view=by('view-trust-receipts')
@@ -7708,6 +7719,7 @@ function operationDestination(key='activity',focus=false){
   for(const panel of view.querySelectorAll('[data-server-operation-panel]'))panel.hidden=panel.dataset.serverOperationPanel!==panelKey
   for(const button of view.querySelectorAll('[data-star^="operations-tab:"]'))button.setAttribute('aria-pressed',String(button.dataset.star==='operations-tab:'+panelKey))
   by('ns-operation-access').hidden=allowed('release.manage')
+  if(enteringReview&&activeView==='trust-receipts')window.ivApproval?.enterReview?.()
   if(key==='setup')by('ns-server-setup').open=true
   if(key==='identities')view.querySelector('.ns-identity-archive').open=true
   if(activeView==='trust-receipts'){
@@ -7864,7 +7876,7 @@ function installServerWorkspace(){
     // Do not expose the command panel until this view selects its destination.
     view.querySelector('[data-server-operation-panel="setup"]').hidden=true
     const sync=()=>{
-      if(!view.classList.contains('active'))return
+      if(!view.classList.contains('active')){operationTab='activity';return}
       operationDestination(new URL(location.href).searchParams.get('operation')||'activity')
       connectionTarget()
     }
@@ -8303,7 +8315,10 @@ function alertList() {
   }
   if(!html && issues.length && focused.kind==='fleet' && !awaitingRequests()){
 
-    const first=issues[0], target=first.agent_id?actionKey('agent',first.agent_id,first.host_id,first.name):first.host_id?actionKey('launcher',first.host_id,'',first.name):'go:incidents'
+    const first=issues[0]
+    const notice=by('operator-advice-notice')
+    if(notice?.dataset.observation===first.id+':'+first.revision)notice.hidden=true
+    const target=first.agent_id?actionKey('agent',first.agent_id,first.host_id,first.name):first.host_id?actionKey('launcher',first.host_id,'',first.name):'go:incidents'
     html=`<section class="alertbar amber"><span class="liveicon">${icon('triangle-alert')}</span><div class="alertwords">
       <h2>${e(first.name||'Fleet observation')}</h2><p>${e(observationLabel(first))}</p></div>${arrow('Investigate',target,'primary large','arrow-right')}</section>`
   }
@@ -8360,7 +8375,10 @@ function renderWorkloads() {
   const all=list(source).map(displayWorkload)
   const total=fleetData?.agents?.page?.total_items??quick?.total
   const nameOf=a=>a.host_name||hosts.get(a.launcher_host_id)||(a.launcher_host_id?'Assigned server':'Unassigned')
-  by('star-count').textContent=validCount(total)&&total>all.length?num(all.length)+' of '+num(total):num(total)
+  const partial=validCount(total)&&total>all.length
+  const prefix=by('star-count-prefix')
+  if(prefix)prefix.hidden=!partial
+  by('star-count').textContent=partial?num(all.length)+' of '+num(total):num(total)
   const unit=by('star-count-unit')
   if(unit)unit.textContent=validCount(total)?(total===1?'app':'apps'):''
   const preferences=layoutChoice()
@@ -8384,7 +8402,11 @@ function renderWorkloads() {
     })
     const problem=failures.length&&services.length>1&&!whenOld?failures[0]+' needs attention':''
     const releaseMismatch=!whenOld&&runtime.payload_mode!=='external-process'&&a.payload_hash&&runtime.payload_hash&&a.payload_hash!==runtime.payload_hash
-    const detail=[whenOld&&workloadPorts(a)?'Last reported':'',workloadPorts(a),problem,releaseMismatch?'Different release reported':''].filter(Boolean).join(' · ')
+    const cmd=a.current_command_receipt
+    const inProgress=cmd?.command==='restart'&&['queued','acknowledged'].includes(cmd.status)&&
+      cmd.agent_id===a.agent_id&&cmd.launcher_host_id===a.launcher_host_id&&cmd.expected_payload_hash===a.payload_hash&&!ws.context.synthetic
+    const progress=inProgress?(['starter-setup','demo-placement'].includes(cmd.issued_by)?'Confirming setup':'Restart pending'):''
+    const detail=[progress,whenOld&&workloadPorts(a)?'Last reported':'',workloadPorts(a),problem,releaseMismatch?'Different release reported':''].filter(Boolean).join(' · ')
     const failing=failed.get(a.agent_id)
     const disconnected=list(fleetData?.hosts?.items).some(host=>host.host_id===a.launcher_host_id&&host.status==='offline')
     const requestHealth=failing?status(failing.intermittent?'Mixed responses':'Requests failing',failing.tone):problem?status('Service failed','red'):releaseMismatch?status('Check release','amber'):disconnected&&h.label==='Healthy'?status('App checks passed · server offline','amber'):status(h.label,h.color)
@@ -8458,7 +8480,10 @@ function historyRows() {
         ({queued:'Setup queued',acknowledged:'Setting up',cancelled:'Setup cancelled',
           completed:'Setup completed',failed:'Setup failed',expired:'Setup expired'})[record.status]||'Setup status unknown'
       title=info.target+' · '+state
-      detail=expired?'No restart ran. Check the server connection and release approval.':info.reason
+      const agent=list(fleetData?.agents?.items).find(a=>a.agent_id===target(record))
+      detail=expired?'No restart ran. Check the server connection and release approval.':
+        laterSetupReport(agent,record)?'Earlier download failed (HTTP 429). App checks passed later.':
+        record.status==='completed'?'Automatic setup':info.reason
     }
     return row(title,detail,'history',actionKey('receipt',record.command_id||info.id),
       `<time class="time">${localWhen(record.completed_at||record.issued_at,records?.server_now)}</time>`)
@@ -9173,14 +9198,15 @@ function workloadRestart(agent,r,info){
   const tone=waiting?'blue':!done?'red':info.complete?'green':''
   const resultTone=(newer?known&&info.traffic==='failed':sample&&last.status>=500)?'red':''
   const restarted=runningAfterRestart(agent,cmd)
-  const heading=waiting?'Restarting '+(agent.name||'the app')+'…':
+  const progress=waiting?restartProgress(agent,cmd):null
+  const heading=progress?progress.title:
     done?(restarted?resultTone?'The app restarted, but requests are still failing':'Your app restarted successfully':'The server reported a restart'):
     state==='Failed'?'The restart failed':state==='Cancelled'?'Restart cancelled':'Restart unconfirmed'
   const help=done&&!sample&&!newer?' Try a new request and refresh.':''
   return `<section class="panel recovery workload-restart ${tone}" aria-label="Workload restart">
     <div class="row"><div><h2 role="status">${e(heading)}</h2>
-    <p class="${resultTone}">${e(result+help)}</p></div><div class="actions">${plain('Details',actionKey('receipt',cmd.command_id),'list')}
-    ${waiting?btn('Check status','refresh','refresh-cw'):''}</div></div>${workloadSteps(cmd,r,info)}</section>`
+    <p class="${resultTone}">${e(progress?progress.detail:result+help)}</p></div><div class="actions">${plain('Details',actionKey('receipt',cmd.command_id),'list')}
+    ${waiting||done&&!restarted?btn('Check status','refresh','refresh-cw'):''}</div></div>${workloadSteps(cmd,r,info)}</section>`
 }
 function incidentHistory(r,info,other){
   const received=info.receipt
@@ -9365,7 +9391,10 @@ function appTools(agent,r,info={}){
     controls=wholeButton('Start app','restart','play',agent,r,'primary')
     message='<p>Start all services on the assigned server using the same release.</p>'
   }else if(blocked){
-    if(!recovered&&(failing||!ws.context.synthetic))message='<p>'+e(blocked)+'</p>'
+    if(!recovered&&(failing||!ws.context.synthetic)){
+      controls=pausedControls(agent,blocked)
+      message='<p>'+e(blocked)+'</p>'
+    }
   }else if(!recovered){
     const restart=wholeButton('Restart','restart','rotate-cw',agent,r,failing?'primary':'')
     const diagnose=wholeButton('Diagnose','doctor','stethoscope',agent,r)
@@ -9565,6 +9594,9 @@ const stateTone = state => ['Healthy','Online','Passed'].includes(state)?'green'
 const caseButton = r => actionKey('incident',r.agent_id,r.request_id,r.host_id,r.name)
 function detailHead(s,agent,r,info) {
   const h=health(agent)
+  const {cmd,tracked}=agent&&!r?currentOperation(agent,r):{}
+  const awaitingLaunch=tracked?.command==='restart'||cmd?.command==='restart'&&awaitingResult(cmd)&&!replacementReported(agent,cmd)
+  const badge=awaitingLaunch&&h.label==='Healthy'?{color:'dim',label:'Last check passed'}:h
   const hostName=r?.host_name||selectedHost(agent?.launcher_host_id)?.name||'Assigned server'
   const title=agent?.name||r?.name||s.label||'Workload'
   const observing=agent?.runtime_status?.payload_mode==='external-process'
@@ -9578,7 +9610,7 @@ function detailHead(s,agent,r,info) {
     <div class="titlerow">${glyph('box','',true)}<h1 id="star-detail-title" tabindex="-1">${e(title)}</h1>
     </div>
     <div class="work-action-slot">${agent?actionsTrigger(agent,viewOnly):''}</div>
-    <div class="incident-place">${r?'':`<span class="pill ${h.color}">${dot(h.color)}${e(h.label)}</span>`}${hostContext(agent,r,hostName)}${location?'<span>'+e(location)+'</span>':''}
+    <div class="incident-place">${r?'':`<span class="pill ${badge.color}">${dot(badge.color)}${e(badge.label)}</span>`}${hostContext(agent,r,hostName)}${location?'<span>'+e(location)+'</span>':''}
       ${!r&&agent?.runtime_status_at?'<span>Reported '+e(localWhen(agent.runtime_status_at,records?.server_now))+'</span>':''}${processAccess}</div>
   </div></div>`
 }
@@ -9771,6 +9803,16 @@ function gatewaySummary(agent){
   const description=report.enabled?[target,internal?'Internal app port '+internal:'Internal app port unreported'].join(' · '):'No managed listener for this workload.'
   return `<section class="gateway-line"><div><strong>${e(report.state)}</strong><p>${e(description)}</p></div>${link('Gateway routes','gateway-routes','route')}</section>`
 }
+function renderStarterProof(){
+  const holder=by('star-response-proof')
+  if(!holder)return
+  const app=selectedAgent()
+  const result=onOverview()&&operating()&&allowed('logs.read')&&app&&!reportMissing(null,app,true)&&
+    !refreshError&&!detailError&&window.ivEvaluation?.appObservation?.(app)
+  holder.hidden=!result
+  draw(holder,result?'<span>'+e(result.label)+'</span>'+
+    (result.linked&&permitted('network')?plain('View request','starter-match','arrow-up-right'):''):'')
+}
 function renderDetail(s) {
   const target=by('star-lens')
   if(!fleetData&&!records) {
@@ -9808,7 +9850,8 @@ function renderDetail(s) {
       </details></section>`)
   }else {
     if(bound)html.push(operationPanel(agent,null,null,op,null))
-    if(bound)html.push(`<section class="panel app-daily">${appTools(agent,r)}</section>`)
+    if(bound)html.push(`<section class="panel app-daily">${appTools(agent,r)}
+      ${ws.context.demo&&!ws.context.synthetic&&agent.starter_service_name?'<div id="star-response-proof" class="inline" role="status" hidden></div>':''}</section>`)
   }
   if(bound){
     const services=serviceList(agent,r)
@@ -9825,6 +9868,7 @@ function renderDetail(s) {
   }
   const prior=target.querySelector('.incident-now')?.dataset.state
   draw(target,html.join(''))
+  renderStarterProof()
   if(info && prior && prior!==info.key && !modal.open)announce(info.title+'. '+info.hint)
 }
 function appExceptions(agent){
@@ -9927,8 +9971,9 @@ function workloadBlock(agent,s,r,inventory=fleetData,restart=false){
   if(agent.runtime_status?.payload_mode!=='process'||serviceRows(agent).some(([,row])=>row.manager==='systemd'))
     return 'Observation only. The host owner manages restarts.'
   if(!stopped&&!serviceRows(agent).length)return 'Restart unavailable until the server reports the app’s services.'
-  if(pendingFor(s.id)?.blocked||workloadActions.has(s.id)||
-    [agent.current_command_receipt,r?.receipt,r?.workload_restart,r?.service_restart].some(cmd=>cmd?.outcome_unknown||awaitingResult(cmd)))
+  const pending=[agent.current_command_receipt,agent.last_command_receipt,r?.receipt,r?.workload_restart,r?.service_restart]
+  if(pending.some(cmd=>cmd?.outcome_unknown))return 'The last result is unconfirmed. Check its status before trying again.'
+  if(pendingFor(s.id)?.blocked||workloadActions.has(s.id)||pending.some(awaitingResult))
     return 'Wait for the current action to finish, then check its result.'
   if(typeof window.sendNodeCommand!=='function')return 'Workload controls are unavailable. Reload and review again.'
   return ''
@@ -9938,9 +9983,21 @@ function wholeButton(label,verb,ic,agent,r,cls=''){
     'aria-haspopup="dialog" data-binding="'+e(workBinding(agent,r))+'"'+
       (verb==='doctor'?' data-work-hint="Check whether this app is running, crashed or paused. No restart or test requests."':''))
 }
+// Keep the position and reason visible without exposing a dispatch binding.
+function pausedControls(agent,reason,full=false){
+  if(!agent||!operating()||!allowed('workloads.control')||ws.context.synthetic||agent.synthetic||
+      agent.runtime_status?.payload_mode==='external-process')return ''
+  const pause=(verb,ic)=>`<button type="button" class="btn" disabled title="${e(reason)}" aria-label="${e(verb+' · '+reason)}">${icon(ic)}${e(verb)}</button>`
+  const restart=pause(agent.operator_stopped?'Start app':full?'Restart app':'Restart',agent.operator_stopped?'play':'rotate-cw')
+  const diagnose=pause('Diagnose','stethoscope')
+  return full?diagnose+restart:restart+diagnose
+}
 function workloadCommands(agent,s,r){
   const reason=workloadBlock(agent,s,r)
-  if(reason)return r?.synthetic?'':note(reason)
+  if(reason){
+    const controls=pausedControls(agent,reason,true)
+    return r?.synthetic?'':(controls?'<div class="actions">'+controls+'</div>':'')+note(reason)
+  }
   const command=(label,verb,ic,cls)=>wholeButton(label,verb,ic,agent,r,cls)
   const total=serviceRows(agent).length
   const gateway=agent.runtime_status?.gateway_alive||agent.runtime_status?.manifest?.gateway_enabled
@@ -10000,7 +10057,7 @@ async function reviewWorkloadCommand(verb,id,hostId,binding){
   const onReceipt=commandId=>{
     if(token!==identity()||!onOverview()||!operating())return
     trackWorkloadAction(commandId,verb,workload)
-    toast(({doctor:'Diagnostics',restart:'App restart',stop:'App stop'})[verb]+' requested.')
+    announce(({doctor:'Diagnostics',restart:'App restart',stop:'App stop'})[verb]+' requested for '+workload.name+'.')
     render()
     void refresh(true)
   }
@@ -10452,8 +10509,11 @@ function showReceipt(id) {
     if(!reportMissing(r,agent)&&agent.runtime_status?.payload_hash)
       details.push(['Reported package SHA-256',agent.runtime_status.payload_hash,true])
   }
-  const lead=receipt.error?note(receipt.error,'warn'):''
-  if(lead)details.splice(details.findIndex(([label])=>label==='Original result'),1)
+  const subject=agent||list(fleetData?.agents?.items).find(a=>a.agent_id===receipt.agent_id)
+  const currentSetup=laterSetupReport(subject,receipt)
+  const lead=currentSetup?note((subject.name||'This app')+' passed its app checks at '+stamp(subject.runtime_status_at)+
+    '. The failed setup attempt below is earlier.'):receipt.error?note(receipt.error,'warn'):''
+  if(lead&&!currentSetup)details.splice(details.findIndex(([label])=>label==='Original result'),1)
   const facts=details.filter(([name,,code])=>!code&&!/hash| ID|identity|instance|revision|signature|reference/i.test(name))
   const technical=details.filter(pair=>!facts.includes(pair))
   sheet('Action details',lead+`<div class="reviewbox">${pairs(facts)}</div>
@@ -10574,7 +10634,8 @@ function linkCheck(id) {
 const workloadActions = new Map()
 const awaitingResult = cmd => !!cmd && ['queued','acknowledged'].includes(cmd.status)
 const actionTime = cmd => epoch(cmd?.updated_at)||epoch(cmd?.issued_at)||0
-const actionName = cmd => ({
+const isSetupAction=cmd=>cmd?.command==='restart'&&['starter-setup','demo-placement'].includes(cmd.issued_by)
+const actionName = cmd => isSetupAction(cmd)?'Starter setup':({
   'restart-app':'Restart '+(cmd.service||'service'),restart:'App restart',
   doctor:'Diagnostics',stop:'App stop',update:'App update',maintain:'Resume app'
 })[cmd?.command]||clean(cmd?.command)||'Workload action'
@@ -10645,12 +10706,18 @@ function currentOperation(agent,r){
     &&(!cmd.expected_payload_hash||cmd.expected_payload_hash===agent.payload_hash))
   // Keep automatic setup receipts in activity. No server can acknowledge
   // them in a synthetic workspace or restart its illustrative workload.
-  if(ws.context.synthetic===true&&cmd?.command==='restart'&&['starter-setup','demo-placement'].includes(cmd.issued_by))return {}
+  if(ws.context.synthetic===true&&isSetupAction(cmd))return {}
   return {cmd}
 }
 function operationWaiting(agent,r){
   const {tracked,cmd}=currentOperation(agent,r)
-  return tracked?performance.now()-tracked.started<30000:awaitingResult(cmd)
+  if(tracked)return performance.now()-tracked.started<30000
+  // The server can confirm the operation just after the last health sample.
+  // Keep the fast read cadence until the next sample, for at most one
+  // normal inventory interval. This never changes the command result.
+  const completed=epoch(cmd?.completed_at)
+  return awaitingResult(cmd)||!!(completed&&epoch(agent?.runtime_status_at)<completed&&
+    replacementReported(agent,cmd)&&cmd.status==='completed'&&reportNow(records)-completed<15)
 }
 function commandSteps(steps){
   return `<details class="action-progress"><summary>Action history</summary><div class="steps" aria-label="Action progress">${steps.map(([name,state,time])=>{
@@ -10676,15 +10743,47 @@ function workloadSteps(cmd,r,info){
   if(r&&info&&cmd.command==='restart')steps.push(...afterCommandSteps(r,info,done&&epoch(cmd.completed_at)))
   return commandSteps(steps)
 }
+// A running process and a completed restart are independent observations.
+// Only the server can confirm the command. Never credit the old process,
+// a sibling, a later attempt or a successful HTTP check for that result.
+function activeAppReport(agent,cmd){
+  const runtime=agent?.runtime_status,at=epoch(agent?.runtime_status_at)
+  const now=epoch(records?.server_now)&&reportNow(records)
+  return !!(assignedAction(cmd,agent)&&agent.status==='online'&&at&&now&&now-at<70&&at<=now+5&&
+    agent.payload_hash&&agent.payload_hash===cmd.expected_payload_hash&&runtime?.payload_hash===agent.payload_hash&&
+    runtime.payload_detached_ok===true&&Object.values(runtime.services||{}).some(s=>s?.alive===true))
+}
+function replacementReported(agent,cmd){
+  if(cmd?.command!=='restart'||cmd.outcome_unknown||!activeAppReport(agent,cmd))return false
+  const runtime=agent.runtime_status,at=epoch(agent.runtime_status_at)
+  const issued=epoch(cmd.issued_at),started=epoch(runtime.payload_started_at)
+  if(!issued||at<=issued||!started||started<=issued||started>at+5)return false
+  if('launch_command_id' in runtime||'replacement_agent_pid' in cmd){
+    if(runtime.launch_command_id!==cmd.command_id||!Number.isSafeInteger(runtime.pid)||runtime.pid<=0||
+      'replacement_agent_pid' in cmd&&cmd.replacement_agent_pid!==runtime.pid)return false
+  }else if(cmd.status!=='completed')return false
+  return true
+}
 function runningAfterRestart(agent,cmd){
-  const runtime=agent?.runtime_status
-  const after=epoch(cmd?.completed_at),issued=epoch(cmd?.issued_at),at=epoch(agent?.runtime_status_at)
-  const started=epoch(runtime?.payload_started_at),now=epoch(records?.server_now)
-  return !!(cmd?.command==='restart'&&cmd.status==='completed'&&!cmd.outcome_unknown&&issued&&after&&
-    agent?.status==='online'&&at&&now&&at>=after&&now-at<70&&at<=now+5&&started&&started>issued&&started<=at+5&&
-    cmd.launcher_host_id===agent.launcher_host_id&&agent.payload_hash&&agent.payload_hash===cmd.expected_payload_hash&&
-    runtime.payload_hash===agent.payload_hash&&runtime.payload_detached_ok===true&&
-    Object.values(runtime.services||{}).some(s=>s?.alive===true))
+  const after=epoch(cmd?.completed_at)
+  return !!(cmd?.status==='completed'&&after&&epoch(agent?.runtime_status_at)>=after&&replacementReported(agent,cmd))
+}
+function restartProgress(agent,cmd){
+  const name=agent.name||'the app'
+  const now=epoch(records?.server_now)&&reportNow(records),issued=epoch(cmd.issued_at)
+  const elapsed=now&&issued&&now>=issued?' · '+Math.floor(now-issued)+'s since request':''
+  const setup=isSetupAction(cmd)
+  if(replacementReported(agent,cmd))return {
+    title:name+' is running · confirming '+(setup?'setup':'restart'),
+    detail:'The server checks stability for about a minute before confirming'+elapsed+'.'
+  }
+  return {title:setup?'Setting up '+name+'…':'Restarting '+name+'…',
+    detail:(cmd.status==='queued'?'Waiting for the server to pick up the request.':
+      'The server received the request. Completion is unconfirmed. Waiting for the new process.')+elapsed}
+}
+function laterSetupReport(agent,cmd){
+  return isSetupAction(cmd)&&cmd.status==='failed'&&!cmd.outcome_unknown&&/\b429\b/.test(cmd.error||'')&&
+    !!actionTime(cmd)&&epoch(agent?.runtime_status_at)>actionTime(cmd)&&agent?.health==='healthy'&&activeAppReport(agent,cmd)
 }
 // A successful diagnostic action does not establish app or route health.
 // Only a report with the same command, assignment and release can explain it.
@@ -10755,28 +10854,33 @@ function operationPanel(agent,r,info,op,other){
   }
   if(op&&!op.terminal)return receiptProgress(r,op,agent)
   if(other&&!other.terminal)return receiptProgress(null,other,agent)
-  if(cmd?.command==='restart'&&r?.workload_restart?.command_id===cmd.command_id)
+  if(cmd?.command==='restart'&&!isSetupAction(cmd)&&r?.workload_restart?.command_id===cmd.command_id)
     return workloadRestart(agent,r,info)
   if(cmd?.command==='doctor')return diagnosticPanel(agent,cmd)
   if(cmd&&cmd.command!=='restart-app'){
     const state=workloadPhase(cmd),waiting=awaitingResult(cmd)
-    const restarted=runningAfterRestart(agent,cmd)
+    const setup=isSetupAction(cmd),restart=cmd.command==='restart'&&!setup
+    const restarted=restart&&runningAfterRestart(agent,cmd)
     const done=state==='Completed'
-    const tone=waiting?'blue':done?'':state==='Unconfirmed'?'amber':'red'
-    const earlierLimit=cmd.status==='failed'&&/\b429\b/.test(cmd.error||'')&&epoch(agent.runtime_status_at)>actionTime(cmd)
+    const later=laterSetupReport(agent,cmd)
+    const progress=(restart||setup)&&waiting?restartProgress(agent,cmd):null
+    const tone=waiting?'blue':done||later?'':state==='Unconfirmed'?'amber':'red'
     const name=agent.name||'The app'
-    const restart=cmd.command==='restart'
-    const title=restart&&waiting?'Restarting '+name+'…':restart&&done?(restarted?name+' restarted':'Restart reported'):
-      actionName(cmd)+' · '+state
-    const message=earlierLimit?'A previous action was rate limited. A newer app report is available.':
+    const title=progress?progress.title:later?name+' is healthy now':
+      restart&&done?(restarted?name+' restarted':'Restart reported'):actionName(cmd)+' · '+state
+    const message=progress?progress.detail:later?
+      (/unverified/i.test(cmd.error)?'An earlier setup download was rejected (HTTP 429).':'An earlier setup download was rate limited (HTTP 429).')+
+        ' A later report confirms the app is running.':
       cmd.outcome_unknown?'The server has not confirmed the result. Check again before retrying.':
       waiting?'Waiting for the server to report the result.':
       restart&&done?(restarted?'Try a new request to verify the route.':'Waiting for a current report that the app started.'):
-      done?'Updated '+stamp(actionTime(cmd))+'.':'Check app logs and server connectivity before retrying.'
+      done?'Updated '+stamp(actionTime(cmd))+'.':setup&&/\b429\b/.test(cmd.error||'')?
+        'An earlier download failed (HTTP 429). Check current app health and server activity before retrying.':
+        'Check app logs and server connectivity before retrying.'
     return `<section class="panel recovery ${tone}" aria-label="Workload action"><div class="row"><div>
       <h2 role="status">${e(title)}</h2><p>${e(message)}</p></div>
       <div class="actions">${plain('Details',actionKey('receipt',cmd.command_id),'list')}
-      ${waiting?btn('Check status','refresh','refresh-cw'):''}</div></div>${workloadSteps(cmd)}</section>`
+      ${waiting||restart&&done&&!restarted?btn('Check status','refresh','refresh-cw'):''}</div></div>${workloadSteps(cmd)}</section>`
   }
   const process=info?.receipt||op?.receipt
   if(r&&process&&(!cmd||cmd.command_id===process.command_id||cmd.service!==r.service))
@@ -10801,7 +10905,17 @@ const checkReason={
   starter_unconfirmed:'Waiting for a verified starter, running process and gateway port.',
   starter_not_supported:'This server has not reported support for on-demand checks. Use the terminal test and check recent requests.',
   report_required:'Refresh the app and server. The running release is unconfirmed.',
-  paused:'Check workspace access, app state and Reliability settings.',
+  paused:'Checks paused. Check app and workspace access before trying again.',
+  action_pending:'An app action is still pending. Wait for the server to finish, then review the endpoints.',
+  assignment_changed:'This app moved to another server or service.',
+  release_changed:'The running version changed during this check.',
+  process_changed:'The app restarted during this check.',
+  port_changed:'The app or gateway port changed.',
+  identity_changed:'The server could no longer verify the reviewed app.',
+  delivery_timeout:'The server did not collect the test in time.',
+  report_timeout:'The server did not return all the results in time.',
+  inconsistent_results:'The server returned conflicting results.',
+  awaiting_report:'Waiting for a current app and server report.',
   access_required:'Ask an owner or admin to run these checks.',
   unexpected_status:'Check app logs and the expected status.',
   response_too_slow:'Check slow dependencies and the response time limit.',
@@ -10812,7 +10926,7 @@ const checkReason={
   connection_failed:'Connection failed. Check the HTTPS monitor and certificate.',
   observer_error:'Result unavailable. Review the monitor before retrying.'
 }
-function responseTarget(control){
+function responseTarget(control,observing=false){
   if(!operating()||!allowed('workspace.read')||!allowed('logs.read'))return
   const selected=scope()
   const starter=window.ivEvaluation?.starter?.()
@@ -10826,11 +10940,11 @@ function responseTarget(control){
   }
   const app=selected.kind==='agent'&&onOverview()&&!isFleetPage()?selectedAgent():null
   if(app){
-    if(app.agent_id!==selected.id||app.launcher_host_id!==selected.hostId||refreshError||detailError)return
+    if(app.agent_id!==selected.id||app.launcher_host_id!==selected.hostId||!observing&&(refreshError||detailError))return
     return {id:app.agent_id,host:app.launcher_host_id,name:app.name,hash:app.payload_hash,
       server:selectedHost(app.launcher_host_id)?.name||app.host_label,sample:app.synthetic===true}
   }
-  if(control.id==='evaluation-responses'&&onOverview()&&starter?.verified)
+  if(control.id==='evaluation-responses'&&onOverview()&&starter&&(observing||starter.verified))
     return {id:starter.id,host:starter.hostId,name:starter.name,hash:starter.release}
   if(['network','reliability','api-reference'].includes(activeView)){
     if(selected.kind==='agent'&&selected.hostId)return {id:selected.id,host:selected.hostId,name:selected.label}
@@ -10857,8 +10971,8 @@ function showResponseTests(control){
   const path='reliability/responses'
   const controller=new AbortController()
   let timer,plan,run,busyRead=false,writing=false
-  const currentTarget=()=>{
-    const now=responseTarget(control)
+  const currentTarget=(observing=false)=>{
+    const now=responseTarget(control,observing)
     return !controller.signal.aborted&&modal.open&&token===identity()&&active===activeView&&ws.id===workspaceId&&
       now?.id===target.id&&now.host===target.host&&now.hash===target.hash&&
       sample===(ws.context.synthetic===true)&&local===(ws.context.demo===true&&!sample)
@@ -10893,7 +11007,18 @@ function showResponseTests(control){
     rows.replaceChildren()
     close.textContent='Close'
   }
-  function paint(items=[],state='ready'){
+  function stopped(reason,offered){
+    clearTimeout(timer)
+    if(checkRuns.get(key)===run)checkRuns.delete(key)
+    launch.hidden=update.hidden=history.hidden=true
+    again.hidden=false;again.textContent='Review current endpoints'
+    close.textContent='Close'
+    paint([],offered===false?'not-sent':'unconfirmed')
+    const cause=checkReason[reason]||'The server could not confirm this run for the selected app.'
+    status.textContent=cause+(offered===false?' No tests were sent.':' No results can be verified for this version.')+' Review again before sending a new test.'
+    description.textContent='Reviewing the list sends no requests to your app.'
+  }
+  function paint(items=[],state='ready',reason=''){
     const checked=Boolean(run?.at)&&!sample?' Requested '+new Date(run.at*1000).toLocaleTimeString()+'.':''
     const results=new Map(items.map(entry=>[entry.path,entry]))
     const waiting=state==='waiting'||state==='running'
@@ -10907,15 +11032,15 @@ function showResponseTests(control){
       const code=result?.status_code
       const passed=result?.reason==='expected_response'&&code===row.expected&&measured&&result.latency_ms<=row.limit_ms
       if(passed)passedCount++
-      const line=(row.method||'')+' '+row.path
+      const line=(row.method||'')+' '+row.path+(local&&row.path==='/api/slow'?'?ms=50':'')
       const address=row.destination||line
-      const label=row.skip?'Skipped':!result?(waiting?'Waiting':state==='ready'?'Ready':'Unconfirmed'):
+      const label=row.skip?'Skipped':!result?(waiting?'Waiting':state==='ready'?'Ready':state==='not-sent'?'Not sent':'Unconfirmed'):
         result.reason==='response_too_slow'?'Slow':passed?'Passed':!code?'No result':'Failed'
       const metric=result?[(Number.isInteger(code)?'HTTP '+code:''),measured?Math.round(result.latency_ms)+' ms':''].filter(Boolean).join(' · '):''
-      const help=row.skip?checkReason[row.skip]||'Not authorized for a safe read.':result?
+      const help=row.skip&&row.skip===plan.blocked?'':row.skip?checkReason[row.skip]||'Not authorized for a safe read.':result?
         passed?'':result.reason==='response_too_slow'?'Over '+row.limit_ms+' ms. Check slow dependencies.':
         checkReason[result.reason]||'Check app logs.':state==='ready'?
-        row.destination?'GET · Expect HTTP '+row.expected+' within '+row.limit_ms+' ms':'':waiting?'':'No matching result was received.'
+        row.destination?'GET · Expect HTTP '+row.expected+' within '+row.limit_ms+' ms':'':''
       const tone=row.skip?'dim':!result?'':passed?'green':!code||result.reason==='response_too_slow'?'amber':'red'
       const options=state==='ready'&&!local&&!sample&&mayRun()&&list(row.options).length?
         `<details><summary>Link an existing check</summary>
@@ -10927,38 +11052,48 @@ function showResponseTests(control){
     const skipped=plan.routes.length-count()
     const additional=skipped?' '+skipped+' skipped.':''
     if(complete){
-      status.textContent=summary+additional+(sample?' Simulated results.':local?' Check recent requests separately.':' From one HTTPS location.')+checked
+      const prior=local&&reason==='previous_report'
+      status.textContent=(prior?'Earlier results · ':'')+summary+additional+(sample?' Simulated results.':
+        prior?' The current app and server are unconfirmed.':local?' Check recent requests separately.':' From one HTTPS location.')+checked
       description.textContent=sample?'Example only. No requests were sent.':local?
         'Local gateway on port '+plan.gateway_port+' · HTTP 200 expected within 2 seconds.':
         'One GET per linked monitor. Scheduled history is unchanged.'
     }
-    else if(waiting)status.textContent=(state==='waiting'?'Waiting for the server… ':'Testing… ')+items.length+' of '+count()+' results.'
+    else if(waiting)status.textContent=(reason==='awaiting_report'?checkReason.awaiting_report+' ':
+      state==='waiting'?'Waiting for '+plan.server+' to collect the test. ':
+      local&&!items.length?'Test offered to '+plan.server+'. Waiting for results. ':'Tests in progress. ')+
+      items.length+' of '+count()+' results. Updates automatically.'
     else if(state==='ready')status.textContent=plan.blocked?checkReason[plan.blocked]||'Checks are unavailable.':
       !count()?(plan.routes.length?'No eligible endpoints. Review the skipped paths.':'No known app routes. Review the gateway configuration.'):
       plan.retry_after?'Wait '+plan.retry_after+' seconds before another run.':count()+' safe reads.'+additional
-    else status.textContent='Some results are unconfirmed. Refresh results before trying again.'
+    else status.textContent=(checkReason[reason]||'Some results are unconfirmed.')+' '+items.length+' of '+count()+' results received. Refresh results before trying again.'
     draw(rows,'<ul>'+outcomes.join('')+'</ul>')
     if(state!=='ready')close.textContent='Close'
   }
   async function observe(){
     if(busyRead||!run||sample||controller.signal.aborted)return
     clearTimeout(timer)
-    if(!currentTarget())return unavailable('The selection changed. Reopen the current app.')
+    if(!currentTarget(true))return unavailable('The selection or access changed. Reopen the current app.')
     busyRead=true;update.disabled=true
     try{
       const answer=await readApi(path+'?'+query+'&request_id='+run.id,controller.signal)
-      if(!currentTarget()||answer.request_id!==run.id||answer.review!==plan.review||answer.state==='changed')
-        return unavailable('The app, release or checks changed. Review the current app.')
+      if(!currentTarget(true))return unavailable('Your selection or access changed. Reopen the app you want to check.')
+      if(answer.request_id!==run.id||answer.review!==plan.review)return stopped('identity_changed')
+      if(answer.state==='changed')return stopped(answer.reason,local?answer.offered:undefined)
+      if(local&&answer.reason==='delivery_timeout'&&answer.offered===false)return stopped(answer.reason,false)
       if(!Array.isArray(answer.results)||!Number.isFinite(answer.at)||answer.at<=0||
           !['waiting','running','unconfirmed','complete'].includes(answer.state)||
           new Set(answer.results.map(row=>row?.path)).size!==answer.results.length||
           answer.state==='complete'&&answer.results.length!==count()||
           !answer.results.every(item=>plan.routes.some(row=>!row.skip&&item?.path===row.path)))throw Error()
       run.at=answer.at
-      paint(answer.results,answer.state)
+      paint(answer.results,answer.state,answer.reason)
       if(local&&Number.isFinite(answer.at)){
         window.ivEvaluation?.requested?.(target,answer.at)
-        history.hidden=answer.state!=='complete'||control.id!=='evaluation-responses'
+        const starter=window.ivEvaluation?.starter?.()
+        history.hidden=answer.state!=='complete'||answer.reason==='previous_report'||!starter?.verified||starter.id!==target.id||
+          starter.hostId!==target.host||starter.release!==target.hash
+        if(!history.hidden)history.textContent='Check GET /api/status in recent requests'
       }
       if(['waiting','running'].includes(answer.state)){
         if(Date.now()-run.started<55000)timer=setTimeout(observe,1400)
@@ -10972,12 +11107,15 @@ function showResponseTests(control){
       if(controller.signal.aborted)return
       status.textContent='Results are unavailable. Refresh to look for this run without sending more tests.'
       update.hidden=false
-      again.hidden=Date.now()-run.started<60000
+      again.hidden=false
+      if(error.status===404&&checkRuns.get(key)===run)checkRuns.delete(key)
     }finally{busyRead=false;update.disabled=false}
   }
   async function reviewPlan(reset=false){
     clearTimeout(timer)
+    if(reset)run=null
     launch.hidden=again.hidden=update.hidden=history.hidden=true
+    again.textContent='Review again'
     rows.replaceChildren()
     status.textContent='Checking this app and its safe reads…'
     try{
@@ -10996,6 +11134,12 @@ function showResponseTests(control){
         return observe()
       }
       paint()
+      if(plan.blocked){
+        description.textContent='No requests sent. Review again after the current status changes.'
+      }else if(local){
+        description.textContent='Each test asks '+plan.server+' to open a path on '+plan.name+' through gateway port '+plan.gateway_port+
+          '. A pass means the expected response arrived within 2 seconds. This checks local access only.'
+      }
       if(!mayRun()){
         description.textContent='Read-only review. No requests have been sent.'
         status.textContent=checkReason.access_required
@@ -11006,6 +11150,10 @@ function showResponseTests(control){
       launch.disabled=false
       launch.textContent=sample?'Simulate checks':'Send '+count()+(count()===1?' test request':' test requests')
       again.hidden=!launch.hidden
+      if(plan.retry_after&&!plan.blocked){
+        again.textContent='Refresh availability'
+        timer=setTimeout(()=>{if(currentTarget()&&!writing&&!busyRead)reviewPlan(true)},plan.retry_after*1000+250)
+      }
       close.textContent=launch.hidden?'Close':'Cancel'
     }catch{
       unavailable('Could not load current endpoints. Close and reopen the app to try again.')
@@ -11040,9 +11188,15 @@ function showResponseTests(control){
     }finally{writing=false}
   })
   history.onclick=()=>{
-    if(!currentTarget()||history.hidden||!local)return
+    if(history.hidden||!local)return
+    const starter=window.ivEvaluation?.starter?.()
+    if(!currentTarget()||!starter?.verified||starter.id!==target.id||starter.hostId!==target.host||
+        starter.release!==target.hash||!by('evaluation-check')||by('evaluation-check').disabled){
+      status.textContent='The current app report is unavailable. Refresh the app before checking request history.'
+      return
+    }
     dismiss()
-    by('evaluation-check')?.click()
+    by('evaluation-check').click()
   }
   launch.onclick=async()=>{
     if(writing||launch.hidden||launch.disabled||!mayRun()||plan.blocked||!count()||plan.retry_after)return
@@ -11093,7 +11247,7 @@ function showResponseTests(control){
         if(!response.ok)throw apiError(response.status,'Check refused')
         answer=await response.json()
       }else answer=await approvedWrite(path,body,guard,begin)
-      if(!currentTarget()||answer?.accepted!==true||answer.request_id!==run.id||answer.review!==plan.review)throw Error()
+      if(!currentTarget(true)||answer?.accepted!==true||answer.request_id!==run.id||answer.review!==plan.review)throw Error()
       if(local&&Number.isFinite(answer.at))window.ivEvaluation?.requested?.(target,answer.at)
       await observe()
     }catch(error){
@@ -11113,7 +11267,11 @@ function showResponseTests(control){
       }
     }finally{writing=false}
   }
-  again.onclick=()=>{if(!writing&&!busyRead)reviewPlan(true)}
+  again.onclick=()=>{
+    if(writing||busyRead)return
+    if(checkRuns.get(key)===run)checkRuns.delete(key)
+    reviewPlan(true)
+  }
   update.onclick=observe
   reviewPlan()
 }
@@ -12272,11 +12430,18 @@ function activate(control) {
     case 'notifications':return notifications()
     case 'hosting':return hostingDetail()
     case 'test-endpoints':return showResponseTests(control)
+    case 'starter-match':if(permitted('network')&&allowed('logs.read'))window.ivEvaluation?.showMatch?.(selectedAgent());return
     case 'fleet-summary':return openFleetSummary()
     case 'fleet-go':if(permitted(first))return toScope('fleet','','Entire fleet','',first);return
     case 'practice-release':
       if(ws.context.synthetic&&allowed('release.manage')&&permitted('updates'))return window.ivNorthStarGuide?.practiceRelease?.()
       return
+    case 'release-help':{
+      const help=by('ns-api-update')
+      if(permitted('updates')&&help?.content)
+        sheet('Update an app',help.innerHTML+'<div class="footactions">'+btn('Done','close','','primary')+'</div>',{lead:workspace,trigger:control})
+      return
+    }
     case 'release-app':return reviewAppRelease(first,second,third,fourth,control)
     case 'release-approvals':if(allowed('release.manage')&&permitted('trust-receipts'))return openOperations('review');return
     case 'incident':return openCase(first,second,third,fourth)
@@ -12504,6 +12669,7 @@ function start() {
     renderContext()
     if(activeView==='security'&&(matchesFocus(scope())||scope().kind==='fleet'))window.ivFocusPolicy?.()
   }))
+  window.addEventListener('infraveil:starter-proof',renderStarterProof)
   installWorkloadHints()
   window.addEventListener('iv:show-map',()=>{
     if(!onOverview()||mapVisible)return
@@ -12524,7 +12690,7 @@ function start() {
   symbols(home);symbols(by('star-chrome'))
   if(initialEditorLink&&permitted('editor'))queueMicrotask(chooseContract)
 }
-window.ivNorthStar=Object.freeze({reviewInventoryAction,releaseRow,gatewaySample,closeOriginalRequest,guideNavigate:go,showConnection,beginServerRegistration,serverRegistered,connectServer,openOperations,openWorkspaceChooser,update,refresh,investigateIncident,observationLabel,isWorkloadPage,replacingFocus,reviewProcess,reviewDoctor,addressForm,submitAddress,changeAddress,viewChanged,destination,restore,remember,openMap,notifications,confirmDiscard,refreshDate})
+window.ivNorthStar=Object.freeze({focusStarter,reviewInventoryAction,releaseRow,gatewaySample,closeOriginalRequest,guideNavigate:go,showConnection,beginServerRegistration,serverRegistered,connectServer,openOperations,openWorkspaceChooser,update,refresh,investigateIncident,observationLabel,isWorkloadPage,replacingFocus,reviewProcess,reviewDoctor,addressForm,submitAddress,changeAddress,viewChanged,destination,restore,remember,openMap,notifications,confirmDiscard,refreshDate})
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true})
 else start()
 })();
