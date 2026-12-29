@@ -263,6 +263,7 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
         <i class="ic" data-lucide="chevrons-up-down"></i>
       </button>
       <span class="vline navline"></span>
+      <button type="button" class="btn icon plain" id="ns-page-help" data-star="page-help" aria-label="What does this page do?" title="What does this page do?" aria-expanded="false"><span aria-hidden="true">?</span></button>
       <button id="iv-issue-indicator" type="button" class="btn icon bell plain" data-star="notifications" aria-label="Notifications" aria-haspopup="dialog" data-capability="workspace.read">
         <i data-lucide="bell" class="ic"></i><span class="sr iv-issue-label">Notifications</span><span class="sr iv-issue-count"></span>
       </button>
@@ -323,12 +324,6 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
           onclick="(switchView('billing'), toggleUserMenu())"
         >
           <i data-lucide="credit-card" class="w-4 h-4"></i> Billing
-        </button>
-        <button type="button"
-          class="menu-item"
-          onclick="(switchView('integrations'), toggleUserMenu())"
-        >
-          <i data-lucide="plug-zap" class="w-4 h-4"></i> Integrations
         </button>
         <button type="button"
           class="menu-item"
@@ -397,6 +392,7 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
     <button type="button" id="nav-pipelines" class="diropt" data-star="go:pipelines" data-entry data-icon="workflow" data-terms="rules stages response pipeline builder"><span>Pipelines</span></button>
     <button type="button" id="nav-reliability" class="diropt" data-star="go:reliability" data-entry data-icon="heart-pulse" data-terms="endpoint monitoring availability"><span>HTTPS checks</span></button>
     <button type="button" id="nav-remediation" class="diropt" data-star="go:remediation" data-entry data-icon="plug-zap" data-terms="AI client agent tools"><span>MCP connections</span></button>
+    <button type="button" id="nav-integrations" class="diropt" data-star="go:integrations" data-entry data-icon="blocks" data-terms="alerts notifications events webhooks"><span>Integrations</span></button>
   </section>
   <section data-menu="more" aria-label="App tools">
     <button type="button" id="nav-deployments" class="diropt" data-star="go:deployments" data-entry data-icon="list-checks" data-terms="select bulk add create workload inventory"><span>Manage apps</span></button>
@@ -412,7 +408,6 @@ body.iv-signed:has(>#ns-startup) {margin:0;background-color:var(--bg-body,#000)}
     <button type="button" id="nav-map" class="diropt" data-star="go:map" data-entry data-icon="network" data-terms="topology servers"><span>Fleet map</span></button>
     <button type="button" id="nav-console" class="diropt" data-star="go:console" data-entry data-icon="terminal" data-terms="agent launcher server diagnostics"><span>Runtime logs</span></button>
     <button type="button" id="nav-internal-network" class="diropt" data-star="go:internal-network" data-entry data-icon="file-search" data-terms="outbound HTTP requests transparency control traffic export"><span>What we send</span></button>
-    <button type="button" id="nav-integrations" class="diropt" data-star="go:integrations" data-entry data-icon="blocks" data-terms="alerts notifications events webhooks"><span>Integrations</span></button>
     <button type="button" id="nav-export-data" class="diropt" data-star="go:export-data" data-entry data-icon="download" data-terms="proof history records"><span>Export data</span></button>
   </section>
   <section data-menu="more" aria-label="Workspace">

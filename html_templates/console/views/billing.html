@@ -235,6 +235,7 @@
                   style="color: var(--text-subtle)"
                 >
                   Workspace activity
+                  <p class="teams-muted" id="billing-usage-explained">{% if app_config.workspace_context.demo %}This demo has no subscription or charges.{% else %}Requests and security events are unmetered. See Plan &amp; billing for subscription costs, extra capacity and invoices.{% endif %}</p>
                   <p class="teams-muted" id="billing-usage-window">{% if 'workspace.read' in app_config.workspace_context.capabilities %}Awaiting operational reports.{% else %}Your role does not include operational metrics.{% endif %}</p>
                 </div>
                 <div class="space-y-4">

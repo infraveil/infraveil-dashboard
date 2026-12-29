@@ -6971,6 +6971,7 @@ function viewChanged(name,historyNavigation) {
   if(name==='overview')refreshLater(0)
   // The original section renderer runs immediately after this callback.
   queueMicrotask(identifyDestination)
+  exploration.changed()
   if (changed)requestAnimationFrame(()=>{
     if(!firstVisit&&!historyNavigation)focusDestination(name)
     if (activeView==='overview'&&mapVisible)window.dispatchEvent(new Event('resize'))
@@ -11276,6 +11277,290 @@ function showResponseTests(control){
   reviewPlan()
 }
 
+// route-review
+// Route suggestions never enter a deployment, policy or probe plan. The
+// source reader requires normal source access and its own passkey approval.
+const routeReview=(()=>{
+  const methods=new Set(['GET','HEAD','OPTIONS','POST','PUT','PATCH','DELETE','TRACE','CONNECT'])
+  const manual=new Map()
+  let session=null
+  function pathFor(value){
+    if(typeof value!=='string'||!value.startsWith('/')||value.length>240||value.includes('//')||
+      !/^\/[A-Za-z0-9._/{}<>:*-]*$/.test(value)||/[A-Za-z0-9_-]{32,}/.test(value)||
+      /\/(?:access[-_]?(?:token|code)|credentials?|invite|magic-link|nonce|password-reset|private-key|recovery-code|reset|secret|signature|token|totp|verification-code|verify)(?:[.:=_-]|\/[^{}])/i.test(value))return ''
+    const path=[]
+    for(const segment of value.split('/')){
+      if(segment==='.'||segment==='..')return ''
+      const variable=segment.match(/^(?:<(?:\w+:)?(\w+)>|:(\w+)|\{(\w+)(?::\w+)?\})$/)
+      if(variable)path.push('{'+(variable[1]||variable[2]||variable[3])+'}')
+      else if(/^(?:[\w.-]*|\*\w*)$/.test(segment))path.push(segment)
+      else return ''
+    }
+    return path.join('/')
+  }
+  function parse(input){
+    if(!input||input.length>131072)throw Error('Enter a list or an OpenAPI JSON document up to 128 KB.')
+    const rows=[]
+    let ignored=0
+    const add=(verb,name)=>{
+      const path=pathFor(name),method=String(verb).toUpperCase()
+      if(!methods.has(method)||!path){ignored++;return}
+      rows.push({method,path,framework:'Added here'})
+      if(rows.length>250)throw Error('Review up to 250 routes at a time.')
+    }
+    if(input.trimStart().startsWith('{')){
+      let data
+      try{data=JSON.parse(input)}catch{throw Error('Check the OpenAPI JSON syntax or enter one method and path per line.')}
+      if(!data||(!data.openapi&&!data.swagger)||!data.paths||Array.isArray(data.paths)||typeof data.paths!=='object')
+        throw Error('Choose an OpenAPI or Swagger document with a paths object.')
+      const base=data.swagger&&data.basePath!==undefined?data.basePath:''
+      if(typeof base!=='string'||(base&&!pathFor(base)))throw Error('Use a local Swagger basePath or supply the full app paths as a list.')
+      for(const [name,spec] of Object.entries(data.paths)){
+        if(!pathFor(name)||!spec||Array.isArray(spec)||typeof spec!=='object'||Object.hasOwn(spec,'$ref')){ignored++;continue}
+        const keys=Object.keys(spec).filter(key=>methods.has(key.toUpperCase()))
+        if(!keys.length)ignored++
+        for(const method of keys){
+          const route=spec[method]
+          if(!route||typeof route!=='object'||Array.isArray(route)||Object.hasOwn(route,'$ref')){ignored++;continue}
+          add(method,base.replace(/\/$/,'')+name)
+        }
+      }
+    }else for(const line of input.split(/\r?\n/)){
+      if(!line.trim())continue
+      const row=line.trim().match(/^([a-z]+)[ \t]+(\/\S*)$/i)
+      if(!row){ignored++;continue}
+      add(row[1],row[2])
+    }
+    if(!rows.length)throw Error('No paths added. Use GET /orders/{id} without a host, query or credentials.')
+    return {rows,ignored}
+  }
+  const keyOf=row=>row.method+' '+row.path
+  const mayRead=()=>operating()&&permitted('gateway-routes')&&allowed('workspace.read')&&allowed('logs.read')
+  function bound(data){
+    const {id,host,hash}=data
+    return data.workspace===ws&&data.version===ws.revision&&data.scope===identity()&&mayRead()&&
+      activeView==='gateway-routes'&&[...document.querySelectorAll('#gateway-route-list [data-route-app]')].some(el=>
+        el.dataset.routeApp===id&&el.dataset.routeHost===host&&el.dataset.routeHash===hash)
+  }
+  function cancel(clear=false){
+    if(clear)manual.clear()
+    if(session){
+      session.controller.abort()
+      session=null
+      if(modal.open&&modal.classList.contains('route-review'))dismiss(false)
+    }
+  }
+  function updated(){
+    if(!session||bound(session))return
+    cancel()
+    if(mayRead()&&activeView==='gateway-routes')toast('The app or assignment changed. Open the current route list to review it.','info')
+  }
+  function open(trigger){
+    const {routeApp:id,routeHost:host,routeHash:hash}=trigger.dataset
+    const data={id,host,hash,scope:identity(),workspace:ws,version:ws.revision,controller:new AbortController()}
+    if(!id||!host||typeof hash!=='string'||!bound(data))return
+    cancel()
+    session=data
+    const current=()=>session===data&&bound(data)&&modal.open&&!data.controller.signal.aborted
+    const key=JSON.stringify([ws.id,ws.context.actor_id,ws.revision,id,host,hash])
+    let local=manual.get(key)||[],source=[],gateway=[],app,reviewBlocked=false
+    const sample=ws.context.synthetic===true
+    const sourceAllowed=()=>current()&&!reviewBlocked&&allowed('source.read')&&!ws.context.demo&&!sample&&app?.app_release?.managed===true&&
+      !app.app_release.external&&app.runtime_status?.payload_mode!=='external-process'
+    const reset=()=>{
+      data.controller.abort()
+      if(session===data)session=null
+      if(trigger.isConnected||activeView!=='gateway-routes'||!bound(data))return
+      const peer=[...document.querySelectorAll('#gateway-route-list [data-route-app]')].find(b=>b.dataset.routeApp===id)
+      requestAnimationFrame(()=>{
+        if(!modal.open&&bound(data)&&document.activeElement===page)peer?.focus({preventScroll:true})
+      })
+    }
+    sheet('Review endpoints',`<div class="path-review">
+      <h3 id="routes-app">Reading the selected app…</h3>
+      <p id="routes-coverage" class="bodycopy">Checking the gateway report.</p>
+      <div class="actions"><button type="button" class="btn" id="routes-read" hidden>Scan saved source</button>
+        <button type="button" class="btn" id="routes-add" aria-controls="routes-entry" aria-expanded="false" hidden>Add missing paths</button></div>
+      <div id="routes-entry" hidden>
+        <label for="routes-local">Method and path per line, or OpenAPI JSON</label>
+        <textarea rows="4" id="routes-local" class="ink-input" autocomplete="off" maxlength="131072" spellcheck="false" placeholder="GET /orders/{id}&#10;POST /orders"></textarea>
+        <p class="micro">Use path templates only. Omit credentials and private data. JSON imports use paths and Swagger basePath. Check prefixes yourself. Servers and references are ignored.</p>
+        <div class="actions"><button type="button" class="btn primary" id="routes-apply">Add to this review</button>
+          <button type="button" class="btn" id="routes-reset" hidden>Clear added paths</button></div>
+      </div>
+      <p role="status" id="routes-message"></p>
+      <label id="routes-filter-label" for="routes-filter" hidden>Find a method or path</label>
+      <input type="search" placeholder="Search methods and paths" class="ink-input" id="routes-filter" aria-labelledby="routes-filter-label" autocomplete="off" hidden>
+      <p class="micro" role="status" id="routes-count"></p>
+      <ul id="routes-list"></ul>
+      <p class="micro" id="routes-notice">Review only. Nothing here changes routing or sends test traffic. Added paths stay in this tab until reload.</p>
+      <div class="footactions">${btn('Done','close','','primary')}</div>
+    </div>`,{kind:'route-review',lead:sample?'Sample only':ws.context.demo?'Connected starter':'Read only',trigger,exit:reset})
+    const message=by('routes-message'),coverage=by('routes-coverage'),scan=by('routes-read'),add=by('routes-add')
+    const entry=by('routes-entry'),field=by('routes-local'),filter=by('routes-filter'),clear=by('routes-reset')
+    const report=text=>{message.textContent=text}
+    function paint(){
+      if(!current()||reviewBlocked)return
+      const rows=new Map()
+      for(const row of [...local,...source,...gateway]){
+        const key=keyOf(row)
+        const item=rows.get(key)||{...row,labels:new Set()}
+        item.labels.add(row.framework)
+        rows.set(key,item)
+      }
+      const query=filter.value.toLowerCase().trim()
+      const shown=[...rows.values()].filter(item=>keyOf(item).toLowerCase().includes(query))
+      clear.hidden=!local.length
+      filter.hidden=by('routes-filter-label').hidden=!rows.size&&!query
+      const caption=rows.size===1?'entry':'entries'
+      by('routes-count').textContent=rows.size?(query?shown.length+' of ':'')+rows.size+' '+caption:
+        'No gateway rules reported yet. Add a path from your app documentation to review it here.'
+      draw(by('routes-list'),shown.map(item=>{
+        const detail=[...item.labels]
+        if(/[{}*]/.test(item.path))detail.push('Pattern')
+        if(item.method==='UNKNOWN')detail.push('Method not declared')
+        return '<li><span><strong>'+e(item.method==='UNKNOWN'?'—':item.method)+'</strong> <code>'+e(item.path)+'</code></span><small>'+e(detail.join(' · '))+'</small></li>'
+      }).join(''))
+    }
+    const read=async()=>{
+      const result=await window.ivDesk.resources('agents,hosts',{kind:'agent',id,hostId:host},'',1,
+        AbortSignal.any([data.controller.signal,AbortSignal.timeout(10000)]))
+      if(!current())throw Error()
+      const agent=result.agents?.items?.find(a=>a.agent_id===id&&a.launcher_host_id===host&&a.payload_hash===hash)
+      if(!agent)throw Error()
+      return {agent,server:result.hosts?.items?.find(h=>h.host_id===host)?.name||agent.host_label||'Assigned server'}
+    }
+    function invalidate(access=false){
+      reviewBlocked=true
+      scan.disabled=true
+      add.hidden=entry.hidden=filter.hidden=by('routes-filter-label').hidden=true
+      field.value=filter.value=''
+      source=[];gateway=[];local=[]
+      by('routes-list').replaceChildren()
+      by('routes-count').textContent=''
+      coverage.textContent='Reopen Routes and check the current app and server.'
+      report(access?'Source access could not be confirmed. Check your permission and passkey.':
+        'The app or release changed. This review is no longer current.')
+    }
+    filter.oninput=paint
+    add.onclick=()=>{
+      if(!current())return
+      entry.hidden=!entry.hidden
+      add.setAttribute('aria-expanded',String(!entry.hidden))
+      if(!entry.hidden)field.focus()
+    }
+    by('routes-apply').onclick=()=>{
+      if(!current())return
+      try{
+        const {rows,ignored}=parse(field.value)
+        const combined=new Map([...local,...rows].map(row=>[keyOf(row),row]))
+        if(combined.size>250)throw Error('Keep at most 250 added paths per app.')
+        const count=combined.size-local.length
+        local=[...combined.values()]
+        manual.set(key,local)
+        if(manual.size>10)manual.delete(manual.keys().next().value)
+        report(count+' added to this tab.'+(ignored?' '+ignored+' incomplete or private entries skipped.':''))
+        field.value='';filter.value=''
+        paint()
+      }catch(error){report(error.message)}
+    }
+    clear.onclick=()=>{
+      if(!current())return
+      manual.delete(key);local=[];filter.value=''
+      paint();report('Added paths cleared. Your app is unchanged.')
+      field.focus()
+    }
+    scan.onclick=async()=>{
+      if(scan.disabled||scan.hidden||!sourceAllowed())return
+      scan.disabled=true
+      scan.setAttribute('aria-busy','true')
+      report('Confirm access to read the saved source. This does not run your app.')
+      try{
+        const query=new URLSearchParams({agent_id:id,route_review:'1',expected_host_id:host,expected_payload_hash:hash})
+        const result=await fetch('/client/api/source/list?'+query,{method:'GET',credentials:'same-origin',
+          cache:'no-store',redirect:'error',signal:AbortSignal.any([data.controller.signal,AbortSignal.timeout(90000)]),
+          headers:{'X-Infraveil-Approval':PASSKEY_PENDING,Accept:'application/json'}})
+        const payload=await result.json().catch(()=>null)
+        if(!sourceAllowed())return
+        if(!result.ok){
+          if([401,403,404,409].includes(result.status))return invalidate(result.status===401||result.status===403)
+          source=[]
+          paint()
+          report(result.status===413?'The workspace file list is too large. Add missing paths to this review.':
+            'The source read was refused or unavailable. Check your access before trying again.')
+          return
+        }
+        if(payload?.agent_id!==id||payload.host_id!==host||payload.payload_hash!==hash)return invalidate()
+        if(!validCount(payload.scanned)||!validCount(payload.skipped)||!Array.isArray(payload.routes)||
+            payload.routes.length>250||!Array.isArray(payload.warnings)||payload.complete!==false)throw Error()
+        const latest=await read()
+        if(!current())return
+        if(!sourceAllowed()||latest.agent.app_release?.managed!==true||latest.agent.name!==app.name)return invalidate()
+        source=payload.routes.filter(r=>r&&typeof r.framework==='string'&&r.framework.length<50&&
+          (methods.has(r.method)||['UNKNOWN','ANY'].includes(r.method))&&pathFor(r.path)===r.path&&r.path)
+        const warnings=new Set(payload.warnings)
+        const notes=[payload.scanned+(payload.scanned===1?' file checked':' files checked'),source.length+(source.length===1?' declaration':' declarations')]
+        if(payload.skipped)notes.push(payload.skipped+(payload.skipped===1?' file skipped':' files skipped'))
+        if(warnings.has('dynamic')||warnings.has('mount'))notes.push('Some paths or mounts could not be resolved.')
+        if(warnings.has('syntax')||warnings.has('unsupported'))notes.push('Some declarations could not be read.')
+        if(warnings.has('limit'))notes.push('Review limit reached.')
+        if(warnings.has('private')||source.length!==payload.routes.length)notes.push('Some paths were withheld.')
+        if(warnings.has('base'))notes.push('Check server prefixes in the API document.')
+        report(notes.join(' · '))
+        coverage.textContent='Saved source can differ from the running release. Dynamic routes may be missing. Confirm each method and prefix before using it.'
+        scan.textContent='Scan again'
+        paint()
+      }catch(error){
+        if(current()){
+          source=[]
+          paint()
+          report(error?.name==='NotAllowedError'?'Source review cancelled.':'Could not confirm this source read. Reopen the current app.')
+        }
+      }finally{
+        if(current()){scan.disabled=reviewBlocked;scan.setAttribute('aria-busy','false')}
+      }
+    }
+    read().then(({agent,server})=>{
+      if(!current())return
+      app=agent
+      by('routes-app').textContent=(app.name||'Selected app')+' on '+server
+      const manifest=app.runtime_status?.manifest
+      const declared=list(manifest?.routes)
+      gateway=declared.slice(0,250).flatMap(rule=>{
+        const path=pathFor(rule?.path)
+        if(!path)return []
+        const method=String(rule.method||'').toUpperCase()
+        return [{method:methods.has(method)?method:'UNKNOWN',path,framework:'Gateway rule'}]
+      })
+      add.hidden=false
+      scan.hidden=!sourceAllowed()
+      if(ws.context.demo&&declared.length&&app.starter_service_name&&
+         declared.some(rule=>rule.service===app.starter_service_name)){
+        for(const row of document.querySelectorAll('#view-api-reference [data-starter-route]')){
+          const [method,path]=row.dataset.starterRoute.split(' ')
+          if(methods.has(method)&&pathFor(path)===path)source.push({method,path,framework:'Starter reference'})
+        }
+      }
+      const short=manifest?.route_count>declared.length||gateway.length!==declared.length
+      coverage.textContent=(short?'Only part of the gateway list is available. ':'')+
+        (sourceAllowed()?'Gateway rules can cover many endpoints. Use your passkey to review declarations in saved code. Dynamic routes may be missing.':
+          sample||ws.context.demo?'Starter examples are for reference only. Check actual responses separately. No customer code is read.':
+          app.app_release?.external?'This service runs outside managed source. Add paths from your own documentation.':
+          'Only reported gateway rules are shown. Source review requires an app with saved code and source access.')
+      paint()
+    }).catch(()=>{
+      if(current()){
+        by('routes-app').textContent='The app could not be confirmed'
+        coverage.textContent='Check the selected server and release, then reopen Routes.'
+      }
+    })
+  }
+  for(const event of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired',
+    'infraveil:preview-role-changing','infraveil:demo-deadline','pagehide'])window.addEventListener(event,()=>cancel(true))
+  window.addEventListener('iv:fleet-scope-change',()=>cancel())
+  return Object.freeze({open,updated})
+})()
+
 // doctor
 // A server-scoped diagnostic must not depend on the last page of the Servers
 // table. Resolve the explicit target again after review and passkey approval.
@@ -11737,7 +12022,7 @@ function openActivity(enabled) {
   by('star-agent').querySelector('[aria-pressed="true"]')?.focus({preventScroll:true})
 }
 async function refreshActivity() {
-  if (!operating() || !permitted('remediation') || activeView!=='remediation'||!activityTab || document.hidden || activityRequest)return
+  if (!operating() || window.ivWorkspace?.context?.demo || !permitted('remediation') || activeView!=='remediation'||!activityTab || document.hidden || activityRequest)return
   clearTimeout(activityTimer)
   const ctl=activityRequest=new AbortController()
   try{
@@ -11802,6 +12087,12 @@ function renderActivity() {
   if(!operating()||!permitted('remediation')||activeView!=='remediation'||!activityTab)return
   const host=by('star-agent-body')
   if(!host)return
+  if(window.ivWorkspace?.context?.demo){
+    draw(host,`<section class="panel pad"><h2 id="activity-label">MCP activity · Preview</h2>
+      <p>This demo has no activity history. In a private workspace you can inspect requests, results and incident investigations for your connections.</p>
+      <div class="actions">${btn('Review connections','connections','plug-zap')}</div></section>`)
+    return
+  }
   const connections=list(ledger?.connections)
   const rows=list(ledger?.items)
   const opener=modal.open&&dialogOwner&&host.contains(dialogOwner)?dialogOwner.dataset.star:''
@@ -12359,6 +12650,691 @@ function installControls(){
   },true)
 }
 
+// lessons
+// Fixed targets and copy only. A step may listen for an interaction with a
+// real control. The guide never clicks a submit, approval or access button.
+// Each step names a heading, prioritized targets, instruction, optional event
+// or fallback, and an optional navigation tab within the same page.
+const rawSettings=()=>by('view-editor')?.dataset.deskEditor==='advanced'
+const guidedSettings=()=>!!by('runtime-wizard')?.getClientRects().length
+const exploreLessons=[
+  {id:'overview',group:'Apps and servers',name:'Apps',keywords:'home health focus search filter inventory',steps:[
+    ['See what needs attention','#star-alerts, #star-workloads, #star-empty','Check the app and server on an alert. A single route can fail while the app still runs.'],
+    ['Find an app','#star-workloads [data-star="filter"], #star-list, #star-empty','Open Filter and search by app or server. The count above the list tells you how many apps are shown.','click'],
+    ['Read the app row','#star-list .workrow, #star-list, #star-empty','Check the app and gateway ports. Open a row to see services, logs and controls.'],
+    ['Find notifications','#iv-issue-indicator, #star-heading','Open the bell to see recent issues. Check each app and the time before acting. Close notifications to continue.'],
+    ['Keep an app in view','#choose-workload, #star-focus [data-star="pick-workload"], #star-heading','Choose an app to filter related pages in Browse. Clear focus to return to the fleet.']
+  ]},
+  {id:'fleet-summary',view:'overview',group:'Apps and servers',name:'Fleet summary',keywords:'health totals apps servers activity counts',steps:[
+    ['Find the fleet totals','#home-breakdown>summary, #star-heading','Open Health totals, or search Browse for Fleet summary. Counts cover the fleet even when the app list is filtered.','click'],
+    ['Inspect the report','#home-breakdown [data-star="fleet-summary"], #home-breakdown>summary, #star-heading','Open All apps and servers for the report time and five minutes of activity. Unconfirmed means a current report is missing.'],
+    ['Follow a problem','#star-alerts, #star-workloads, #star-empty','Select a count for the related list. Check the affected app, its server and the latest request before taking action.']
+  ]},
+  {id:'app',view:'overview',contextOnly:true,name:'App details',steps:[
+    ['Check the latest report','#star-lens .incident-place, #star-detail-title','Read the server name and time. The app port is local. Use its gateway port for traffic rules.'],
+    ['Inspect services','#star-lens .app-services>summary, #star-lens .app-daily, #star-detail-title','Open Services and routes. A worker can fail while the API is still responding.'],
+    ['Read the logs','#star-lens [data-star="go:app-logs"], #star-lens .app-daily','Use App logs for application output. More also has runtime logs and a record of what Infraveil sends.'],
+    ['Review actions','#star-lens .incident-next, #star-lens .app-daily','Restart interrupts every managed service in this app. Diagnose requests a process report. A new request verifies the route.'],
+    ['Settings and releases','#star-lens .app-links, #star-detail-title','Configure changes how the app runs. Change source through MCP and review the release before deploying.']
+  ]},
+  {id:'incident',view:'overview',contextOnly:true,name:'Investigate a request',steps:[
+    ['Read the failure','#incident-now-heading, #star-lens .incident-now','Check the app, server, method, path and time. A healthy process can still return a failing response.'],
+    ['Find the original evidence','#star-lens .incident-disclosure>summary, #star-lens .incident-next','Open the history for the request, nearby changes and output. Timing alone cannot prove the cause.','click'],
+    ['Choose a safe response','#star-lens .incident-next, #star-detail-title',()=>ws.context.synthetic?'Try Diagnose or Simulate restart. The entire exercise stays in this tab.':'Check App logs first. If available, Diagnose asks for a process report. Restart interrupts all managed services in the app.'],
+    ['Verify the same route','#star-lens .workload-restart, #star-lens .incident-now','Check the server result, then look for a later request to the same route. An accepted restart alone cannot prove recovery.']
+  ]},
+  {id:'deployments',group:'Apps and servers',name:'Manage apps',keywords:'add attach upload bulk filter select start stop restart',steps:[
+    ['Find the correct assignment','#view-deployments input[type="search"], #view-deployments .ns-title','Find a workload by name. Check its server and current health before opening its actions.','change'],
+    ['Review how the app runs','#view-deployments .desk-name, #view-deployments .ns-title','Open an app for its services and ports. A server-managed service remains under its own process manager.'],
+    ['Choose the scope','#workload-select-all, #view-deployments .ns-title','A filter only narrows the list. Checked rows select apps for group actions. Review every target before confirming.'],
+    ['Add or observe an app','#view-deployments .ns-inventory-panel, #view-deployments .ns-title',()=>ws.context.demo?'This demo uses supplied apps. A private workspace can add managed code or observe a service already on a server.':'Add app lets an authorized operator prepare a managed app or observe an existing service. Check capacity first.']
+  ]},
+  {id:'editor',group:'Apps and servers',name:'App settings',keywords:'configure contract json source port health service environment start install',steps:[
+    ['Check the app and traffic path','#runtime-wizard .setup-target, #contract-wiring-path, #editor-target-node, #contract-wiring-return, #contract-wiring',()=>rawSettings()?
+      'Check the app name. Return to application wiring shows its services and ports. An assigned port still needs a listening report.':
+      guidedSettings()?'Check the app name. Review the service, startup command and ports before applying a draft.':
+      'Compare the selected services with their routes and ports. Assigned means reserved. Look for a listening report.'],
+    ['Review how the app starts','#runtime-wiz-step, #contract-wiring .iv-wiring-actions, #source-code-editor, #contract-wiring-return, #contract-wiring',()=>rawSettings()?
+      'Find the services, commands, ports and health checks in the settings. A valid draft still needs verification on the server.':
+      guidedSettings()?'Use Next and Back to inspect each choice. Check the startup command and which paths need to persist between releases.':
+      'Configure application opens services, startup commands, health checks, routes and persistence. Review changes before applying.'],
+    ['Separate settings from code','#runtime-wizard .runtime-wiz-advanced, #ns-editor-update-help, #contract-wiring-return, #demo-contract-limit, #contract-wiring','Edit JSON changes app settings. Use MCP to change application files. A local draft has no effect on the running release.'],
+    ['Review the effect','#runtime-wiz-actions, #contract-wiring .iv-wiring-actions, #demo-contract-limit, #editor-save-deploy-btn, #contract-wiring',()=>ws.context.demo?'Validate draft checks the settings in this tab. It cannot deploy to a server.':'Save and deploy can interrupt requests. Check the app and server again at review, then verify the new version and a fresh request.']
+  ]},
+  {id:'launcher',group:'Apps and servers',name:'Servers',keywords:'connect add inventory Linux reboot maintenance restart disconnect',steps:[
+    ['Find your server','#view-launcher input[type="search"], #launcher-host-grid','Search by name. A registered server may still be waiting for its first connection.','change'],
+    ['Inspect assigned apps','#launcher-host-grid .iv-server-name, #launcher-host-grid','Open the server name to see the apps and the latest report. Losing contact leaves their current state uncertain.'],
+    ['Review maintenance','#launcher-host-grid [aria-label^="More server"], #launcher-host-grid','Review the affected apps before any maintenance. Restarting a server connection can interrupt every app it manages.'],
+    ['Connect only when needed','#ns-new-server, #connect-server, #launcher-host-grid',()=>ws.context.synthetic?'Server setup is simulated here. No installation is needed.':'Use Add server for a new machine. Use its connection instructions on the intended Linux server.']
+  ]},
+  {id:'server',view:'overview',contextOnly:true,name:'Server details',steps:[
+    ['Check the last report','#star-detail-title','Check the server name and report time. If contact is lost, apps may still be running.'],
+    ['Find affected apps','#star-lens .panel .sect, #star-detail-title','Open a named app to check its own services and requests. The list may cover only part of the server.'],
+    ['Check available actions','#star-lens .app-maintenance>summary, #star-lens [data-star="go:capacity-audit"], #star-detail-title','Use Capacity for headroom. Review the app list before restarting a connection or draining a server.']
+  ]},
+  {id:'map',group:'Apps and servers',name:'Fleet map',keywords:'topology hosts relationships',steps:[
+    ['Find a server or app','#iv-fleet-search, #star-map-viewport','Search by name. Follow the connections between servers and their assigned apps.','change'],
+    ['Inspect the assignment','#iv-fleet-fit, #star-map-viewport','Use Fit to see the group again. Select an app to inspect it without moving it.']
+  ]},
+  {id:'rollout',group:'Apps and servers',name:'Placement and startup order',keywords:'priority sequence drain rebalance assignment delays',steps:[
+    ['Check placement defaults','#view-rollout [data-ns-placement="1"], #rollout-reading','Inspect server limits, preferred region and required labels. Placement settings determine eligibility.','click'],
+    ['Review server priority','#view-rollout [data-ns-placement="2"], #rollout-reading','Open Server priority to compare eligible hosts. Review the current load before moving an app.','click'],
+    ['Check assignments','#view-rollout [data-ns-placement="3"], #rollout-reading','Open App assignment and match each app to its intended server. Reassignment does not migrate stored data.','click'],
+    ['Inspect startup order','#view-rollout .order-settings>summary, #rollout-reading','Open Change startup order. Load the current sequence and choose Servers or Workloads to inspect positions and delays.'],
+    ['Review the impact','#order-state, #rollout-step-3, #rollout-step-2, #rollout-step-1, #rollout-reading','Review the selected sequence or assignment before saving. Confirm changes afterward in the receiving server’s app list.']
+  ]},
+  {id:'capacity-audit',group:'Apps and servers',name:'Capacity report',keywords:'CPU memory disk burst safe limits forecast headroom',steps:[
+    ['Find a current server report','#capacity-audit-filter, #capacity-result','Filter servers by report availability. Check the age before planning a new app.','change'],
+    ['Compare headroom','#capacity-audit-sort, #capacity-guidance','Change the sort to compare available estimates. Check CPU, memory and storage constraints for the selected server.','change'],
+    ['Find the governing limit','#capacity-audit-list, #capacity-guidance','A forecast is an estimate. A lower placement limit or workspace allowance can prevent another assignment.'],
+    ['Refresh deliberately','#capacity-inventory, #capacity-result','Refresh reports reads existing results. Running an audit asks the selected server for a new diagnostic.']
+  ]},
+  {id:'protected-workloads',group:'Apps and servers',name:'Protected workloads',keywords:'VM virtual machine isolation KVM host quarantine freeze restore',steps:by('starter-boundary')?[
+    ['Choose the starter','#sb-list button, #sb-state','Select your starter on its assigned Linux server. This report describes that process separately from a virtual machine.','click'],
+    ['Check the latest observation','#sb-detail, #sb-state','Compare the server, process status and approved version. Awaiting report means the current boundary is unconfirmed.'],
+    ['Inspect the host evidence','#sb-proof .sb-inspect summary, #sb-reason, #sb-detail','When available, inspect the read-only check for the named server. The starter still shares its server’s Linux kernel.'],
+    ['Read the gateway checks','#sb-routes-label, #sb-refresh','Refresh for the latest report. The supplied starter checks safe reads and uses OPTIONS for operations that could change data.']
+  ]:[
+    ['Check the workload and host','#pw-workloads button, #pw-scope, #pw-empty, #pw-setup',()=>ws.context.demo?'VM controls are simulated here. Pick an example to inspect the boundary.':'Choose a workload and check the host. A real guest requires compatible capacity and host-owner approval.','click'],
+    ['Read the boundary','#view-protected-workloads .pw-contract>summary, #pw-workload-name, #pw-setup','Check the release and isolation details. Normal app processes share their server’s kernel.'],
+    ['Understand containment','#pw-quarantine, #pw-freeze, #pw-setup','Quarantine restricts networking. Freeze pauses the workload. Both can interrupt customers.'],
+    ['Follow restoration','#pw-restore, #pw-setup',()=>ws.context.demo?'Request host review and follow the simulated host decision. No real workload is restored.':'A restoration request still needs a host decision. Return to action history and confirm the workload state.']
+  ]},
+  {id:'updates',group:'Releases and recovery',name:'Releases',keywords:'deploy app version rollback roll back release guide',steps:[
+    ['Compare versions','#ns-release-list, #ns-release-meta','Find an app and server. Compare the running version with the proposed change. An unconfirmed version still needs a report.'],
+    ['Choose the change','#ns-release-list [data-star^="release-app:"], #ns-release-list, #ns-release-meta',()=>ws.context.demo?'Review the sample versions. The demo cannot deploy your code or roll back a server.':'Deploy uses the saved source. Roll back restores an available prior release on the same server. Saved source and databases stay unchanged.'],
+    ['Check approvals','#ns-open-approvals, #ns-release-pending, #ns-release-list','Review any waiting changes for the named app and server. Only the owner can sign a release.'],
+    ['Verify the result','#ns-release-refresh','Refresh and compare the reported version, then open the app to check its services and a new request.']
+  ]},
+  {id:'trust-receipts',group:'Releases and recovery',name:'Activity',keywords:'history reports approval result command status',steps:[
+    ['Find an action','#ns-activity-title, #trust-receipt-list','Match the app, server and time. An earlier failed setup can coexist with a later healthy app.'],
+    ['Inspect the result','#trust-receipt-list summary, #trust-receipt-list, #ns-activity-title','Open a record to see the original outcome. A request can wait, fail or remain unconfirmed.','click'],
+    ['Check the app afterward','#trust-receipt-list, #ns-activity-title','A completed restart still needs a new request. Open the app to verify the affected route.']
+  ]},
+  {id:'review',view:'trust-receipts',needs:'release.manage',group:'Releases and recovery',name:'Release review',keywords:'sign trust console batch watch auto approvals',steps:[
+    ['Is a decision needed?','#ra-checking, #ra-approve-all-title, #ns-review-pending','Wait for the latest list. If it is empty, continue to the app. Otherwise check each change and the server it affects.'],
+    ['Review what is waiting','#ra-pending .ns-change summary, #ra-pending',()=>ws.context.synthetic?'Sample approval stays in the guided example. It never signs or installs a release.':'Open a change, then review waiting changes in Trust Console on the computer with your key. Signing permits that release to run.'],
+    ['Understand future approvals','#ra-how-title, #ra-pending','Watch waits for new decisions. Auto can sign future changes across the workspace. Reading instructions here never changes your policy.'],
+    ['Refresh after approval','#ra-refresh, #ra-continue','Check that the change cleared, then verify the running version. If refused, review the operation and reason before retrying.']
+  ]},
+  {id:'setup',view:'trust-receipts',needs:'release.manage',group:'Releases and recovery',name:'Connect a server',keywords:'Linux setup trust console enrollment install',steps:[
+    ['Confirm the server','#setup-target-server, #ns-server-setup>summary, #ns-server-setup',()=>ws.context.synthetic?'This is an example. A connected evaluation uses your own test server.':'Choose the intended Linux server. If it is already connected, check its apps instead of reinstalling.'],
+    ['Keep setup private','#trust-console-download-status, #ns-server-setup>summary',()=>ws.context.synthetic?'The sample has no setup command to run. Use a connected evaluation to try your own test server.':'Run the one-use command only on the selected server. Keep your signing key private and check the connection here.'],
+    ['Verify a running app','#ns-server-setup, #view-trust-receipts [data-star="operations-tab:setup"]','A connected server can still have an unhealthy app. Review required releases, then check an actual response.']
+  ]},
+  {id:'incidents',group:'Releases and recovery',name:'Incidents',keywords:'alerts failed 503 diagnosis restart health',steps:[
+    ['Find the affected request','#star-incident-list .alertbar, #incident-list, #view-incidents [data-ns-incident="open"]','Start with the app, route and time. Check whether the service failed, the gateway refused a request, or the report is delayed.'],
+    ['Check other activity','#view-incidents [data-ns-incident="contained"]','Open Other activity for observed counts and policy events. A busy minute by itself does not establish an outage.','click'],
+    ['Follow a failure','#view-incidents [data-ns-incident="open"]','Open alerts and choose Investigate on an affected route. Check logs and a later response before calling it recovered.']
+  ]},
+  {id:'status-page',group:'Releases and recovery',name:'Status page',keywords:'public link share labels rotate revoke',steps:[
+    ['Preview what visitors see','#ns-share-preview','Review public health and update time. This uses received service reports. An HTTPS monitor observes a separate external request.'],
+    ['Choose public names','#ns-share-title, #ns-share-components, #ns-sharing-status','Include only the services you want to show. Use names visitors recognize. Keep internal hosts and addresses private.'],
+    ['Control sharing','#status-link-card, #ns-sharing-status',()=>ws.context.demo?'Preview only. Changing labels here does not publish a page.':'Generating a link makes this page readable without sign-in. Rotate replaces the old link. Disable stops sharing.']
+  ]},
+  {id:'app-logs',group:'Logs and requests',name:'App logs',keywords:'stdout stderr application output errors service',steps:[
+    ['Choose a service','#app-log-service-filter, #app-filters','Select the service that handled the request. Use the app’s own output to understand what went wrong.','change'],
+    ['Separate output streams','#app-log-stream-filter','Try stderr for error output or stdout for regular messages. A service can write ordinary messages to either one.','change'],
+    ['Find a specific message','#app-log-search','Search for a route or message. Change severity or the time window if there are no matching entries.','change'],
+    ['Inspect nearby output','#app-log-feed, #app-log-summary-bar','Expand a line and compare its time with the request. Group repeats to see how often it appeared.']
+  ]},
+  {id:'network',group:'Logs and requests',name:'Requests',keywords:'trace path latency HTTP gateway traffic errors',steps:[
+    ['Read the traffic window','#gt-volume','Compare received totals and errors. Missing minutes are unknown. The examples below may cover only part of the traffic.'],
+    ['Narrow the list','#network-focus-filter','Try 5xx errors or a reported test source. Filters narrow the examples while totals keep the full window.','change'],
+    ['Find an affected path','#network-search','Search by method or path. Open a route group to see its individual responses.','change'],
+    ['Inspect one request','#network-feed .gt-row, #network-feed, #gt-saved-title','Check the app, time and status. Expand Request details only if you need the retained fields or the request ID.']
+  ]},
+  {id:'console',group:'Logs and requests',name:'Runtime logs',keywords:'server agent launcher maintenance',steps:[
+    ['Find operating events','#console-level-filter, #console-filters','Choose a level. Runtime logs show the software supervising apps. Use App logs for output written by your code.','change'],
+    ['Trace a restart','#console-search','Search for a service or restart message and compare the time with Activity.','change'],
+    ['Inspect the report','#console-feed, #console-summary-bar','Check for a later startup or refusal. Missing reports can leave gaps. Verify the route on the app.']
+  ]},
+  {id:'internal-network',group:'Logs and requests',name:'What we send',keywords:'outbound agent launcher headers export inspect redaction privacy',steps:[
+    ['Choose what to inspect','#outbound-intro, #internal-network-filters','Check the scope. An app view shows its own calls. Use fleet or server scope to include server-wide calls.'],
+    ['Filter received exchanges','#internal-network-method-filter, #internal-network-search','Choose a method or search by path. Expand a row for its destination, timing, result and available redacted fields.','change'],
+    ['Understand the limits','#outbound-intro summary, #internal-network-feed','Routine calls can be sampled. Private local inspection files on supported servers can include attempts that never reached Infraveil.'],
+    ['Keep a redacted copy','#outbound-download, #outbound-intro, #internal-network-feed',()=>allowed('exports.read')?'Review the scope before downloading. The export includes received calls and runtime events. Redacted fields remain withheld.':'Your access lets you inspect available records. Ask a workspace owner for an export.']
+  ]},
+  {id:'gateway-routes',group:'Logs and requests',name:'Routes',keywords:'discovery endpoints API gateway prefixes services',steps:[
+    ['Trace a gateway path','#gateway-route-search','Search by app, service or path. A catch-all can forward many app endpoints through one gateway rule.','change'],
+    ['Inspect coverage','#gateway-route-list [data-star="route-review"], #gateway-route-list','Choose Review endpoints. Compare gateway rules with saved source when available, or add missing methods and paths for this tab. No requests are sent to the app.'],
+    ['Check the listener','#view-gateway-routes .ns-more>summary, #gateway-route-list','Open Route coverage and ports. The gateway applies traffic policy. A direct app port bypasses that path.'],
+    ['Keep checks deliberate','#gateway-route-list [data-star="test-endpoints"], #gateway-route-list','Trace Path opens retained requests. Test endpoints reviews eligible reads separately. Starting a test requires a separate decision.']
+  ]},
+  {id:'api-reference',demo:true,group:'Logs and requests',name:'Starter endpoints',keywords:'sample API reference curl GET',steps:[
+    ['Inspect the supplied API','#starter-title, #view-api-reference h3','Match the method and path. Examples describe this starter only.'],
+    ['Separate history from a test','#evaluation-gateway-probe, #view-api-reference h3',()=>ws.context.synthetic?'This sample shows example requests only. No server is connected.':'The terminal command sends a request on the selected server. Request history reads responses already reported.']
+  ]},
+  {id:'security',group:'Protect traffic',name:'Security policies',keywords:'scope app inherit',section:'policy',steps:[
+    ['Check who is affected','#policy-controls, #sec-tab-policy, #policy-back','Workspace defaults apply to apps that inherit them. Focus an app to inspect its effective settings and overrides.'],
+    ['Choose a protection','#sec-tab-ratelimit, #policy-back','Open Rate limiting. The saved rule and the report from the app tell you whether it took effect.','click'],
+    ['Check the rule','#rate-result, #sec-tab-ratelimit, #policy-current',()=>ws.context.synthetic?'Try the practice limit here. Simulated results never change live traffic.':
+      by('sec-scope-select')?.value==='global'?'Compare confirmed apps with those using this default. Select an app to review a different or missing result.':
+      'Find the app, server and source of the rule. Restoring inheritance removes all gateway overrides for this app.',null,'ratelimit'],
+    ['Return to protections','#policy-back, #sec-tab-policy','Choose All protections to compare the firewall, country rules and decoys. Use Topics for a walkthrough of each.',null,'ratelimit']
+  ]},
+  {id:'limits',view:'security',section:'ratelimit',group:'Protect traffic',name:'Rate limiting',keywords:'requests per minute burst throttle IP 429',steps:[
+    ['Check which rule is active','#rate-result',()=>ws.context.synthetic?'This is a practice rule. You can simulate a burst without sending requests.':'Compare saved settings with the latest report. Monitoring counts requests. An active limit can reject them.'],
+    ['Compare the budget and burst','#sec-rl-rpm','Check requests per minute per IP. Burst controls how many can pass at once. An app can inherit both values.'],
+    ['Choose how to handle excess','#sec-rl-enforcement','Observe counts excess requests. Enforce can reject them with HTTP 429. Off does neither.'],
+    ['Check exceptions','#sec-rate-advanced>summary, #sec-rl-exempt-paths, #sec-rl-burst','Review excluded paths, bypass addresses and the burst multiplier. Check temporary blocks separately.'],
+    ['Review before saving','#sec-save-btn, #rate-result',()=>ws.context.synthetic?'Simulate the rule to see what a burst would do. It does not affect live traffic.':'Review the scope. Save only when ready, then use Check now to see whether the gateway applied the rule.']
+  ]},
+  {id:'firewall',view:'security',section:'firewall',group:'Protect traffic',name:'Firewall and addresses',keywords:'WAF web application firewall IP allow block body inspection',steps:[
+    ['Check the enforcement mode','#sec-waf-mode, #sec-waf-enabled','Simulation records what would match. Enforce can change live requests. Check whether this app inherits the rule.'],
+    ['Set inspection limits','#sec-panel-firewall details>summary, #sec-waf-threshold','Open Policy details to inspect the threshold, body limit and action when a request cannot be inspected.'],
+    ['Follow a custom rule','#waf-path-heading, #waf-rule-search','Inspect its field, condition, method and priority. Compare recording a match with blocking or rate limiting a request.'],
+    ['Check who is exempt','#sec-stat-whitelisted, #waf-exclusions-list, #sec-panel-firewall','Review exclusions and address lists before saving. A broad exception can let unintended traffic through.']
+  ]},
+  {id:'geo',view:'security',section:'geo',group:'Protect traffic',name:'Country rules',keywords:'geography geo blocking regions countries allow list',steps:[
+    ['Check the direction','#sec-geo-mode','An allowlist permits selected countries. A blocklist rejects selected countries. Check the mode before choosing any.'],
+    ['Review the countries','#sec-geo-country-list','Compare the current selection with where customers connect from. IP location may differ from a person’s location.'],
+    ['Inspect reported matches','#sec-geo-breakdown, #sec-geo-country-list','After an approved change, review gateway events and test expected access. Missing reports leave the effect unknown.']
+  ]},
+  {id:'honeypot',view:'security',section:'honeypot',group:'Protect traffic',name:'Honeypots',keywords:'decoy trap quarantine hit delay',steps:[
+    ['Check the trap paths','#sec-hp-routes, #sec-hp-enabled','Compare each method and path with your app routes. Avoid paths that serve real users.'],
+    ['Inspect the response','#sec-hp-act-log, #sec-hp-act-deceive, #sec-panel-honeypot','Check whether hits are logged, blocked, delayed or answered with a decoy. Keep real credentials out of example replies.'],
+    ['Review trap activity','#trap-window, #trap-activity','Choose a time window. Open a retained example when available to compare hits with real requests.','change'],
+    ['Check scope before changing it','#sec-hp-inherit, #sec-hp-enabled','Restoring inheritance replaces the app’s whole gateway policy. Reset endpoints affects the trap draft only.']
+  ]},
+  {id:'groups',view:'security',section:'policy',group:'Protect traffic',name:'Shared rules',keywords:'groups overrides targets policies',steps:[
+    ['Open shared protection policies','#gateway-groups>summary, #sec-tab-policy','Review one set of rules across selected apps or servers. A more specific app override may still apply.','click'],
+    ['Review group membership','#gg-kind, #gateway-groups>summary',()=>by('gateway-groups')?.open?'Choose the target type and check the app or server names. A server group follows the apps assigned to those servers.':'Open shared policies to see which apps or servers use a common rule.'],
+    ['Preview before applying','#gg-preview, #gateway-groups>summary','Preview the proposed settings and affected targets. Applying them is a separate decision.']
+  ]},
+  {id:'traffic',view:'security',section:'overview',group:'Protect traffic',name:'Traffic analytics',keywords:'pressure baseline spikes denial assessment DDoS',steps:[
+    ['Check the assessment window','#ga-heading, #gateway-assessment','Look at the reported minutes and service effects. A missing baseline cannot show whether the volume is unusual.'],
+    ['Compare signals','#ga-explanation>summary, #ga-findings, #ga-heading','Open the score explanation to separate traffic growth, enforcement and service impact. A signal alone cannot tell you the cause.'],
+    ['Inspect a minute','#sec-traffic-chart .protection-minute, #sec-traffic-chart, #gateway-assessment','Select a reported minute for its saved examples. The longer activity window can include requests outside the assessment.','click'],
+    ['Check coverage','#gateway-minute-evidence, #sec-top-threats, #sec-traffic-chart','Retained events can be a subset of the count. Check the selected time and app before changing a rule.']
+  ]},
+  {id:'events',view:'security',section:'events',group:'Protect traffic',name:'Security event log',keywords:'policy enforcement',steps:[
+    ['Filter by event','#sec-events-filter','Choose an event type to narrow the received activity. A filter changes what you see, never the rule.','change'],
+    ['Compare time and target','#sec-events-feed, #sec-events-filter','Match a policy action to its app, time and request. Check the route response before assuming a service outage.']
+  ]},
+  {id:'pipelines',group:'Pipelines',name:'Pipeline builder',keywords:'workflow order scope request response stacks',section:'builder',steps:[
+    ['Choose a pipeline','#pb-stack, #pb-read-again, #pipeline-actions','Compare its name, order and enabled state. Use New pipeline for a separate draft.'],
+    ['Check its audience','#pipeline-stack-manager summary, #pb-target-mode, #pb-stack','Open the target selector. Verify whether this applies to the workspace or only the selected apps.'],
+    ['Follow the workflow','#pb-observe, #pipeline-empty-state, #pipeline-panel-builder','Observation steps collect signals. Response steps can change the request outcome. Review the order before adding steps.'],
+    ['Try an example','#pb-example-score, #pipeline-empty-state, #pipeline-panel-builder','An example risk score illustrates the response locally. It cannot prove what a real request received.'],
+    ['Review the draft','#pb-review, #pb-review-end',()=>ws.context.demo?'Review the practice draft. Check the demo boundary before leaving.':'Inspect the changes and targets before applying. Use Pipeline events afterward to check real decisions.']
+  ]},
+  {id:'modules',view:'pipelines',section:'modules',group:'Pipelines',name:'Custom pipeline rules',keywords:'conditions defense modules',steps:[
+    ['Identify the signal','#pipeline-panel-modules, #pipeline-tab-modules','Review which request fields and patterns trigger a rule. Check for normal requests that could also match.'],
+    ['Follow the response','#pipeline-tab-builder','Return to Workflow to check where the rule runs and which response steps consume the result.']
+  ]},
+  {id:'tools',view:'pipelines',section:'tools',group:'Pipelines',name:'Connected pipeline tools',keywords:'hooks external traffic',steps:[
+    ['Check the destination','#pipeline-panel-tools, #pipeline-tab-tools','Review the tool and its destination before enabling it. Only send information you intend to share.'],
+    ['Trace the calling step','#pipeline-tab-builder','Find the step that calls the tool. A recorded attempt does not establish that the external service accepted it.']
+  ]},
+  {id:'pipeline-logs',group:'Pipelines',name:'Pipeline events',keywords:'outcomes decisions errors',steps:[
+    ['Read the window','#pl-outcomes, #pl-title','Check the scope and time range. The same request may run more than one pipeline.'],
+    ['Find a decision','#pipeline-log-decision-filter, #pipeline-log-search','Try a decision filter. Narrow further by stack, app or response status.','change'],
+    ['Open a matching event','#pipeline-log-feed, #pl-results, #pl-title','Inspect the path and steps, then compare the gateway response in Requests. No saved example means the details are unknown.']
+  ]},
+  {id:'reliability',group:'HTTPS checks',name:'HTTPS results',keywords:'monitor availability budget response latency',steps:[
+    ['Check endpoint coverage','#view-reliability .iv-rel-fleet, #reliability-empty, #reliability-message',()=>by('reliability-empty')?.getClientRects().length?'No saved monitors here. Choose Set up an HTTPS check in Topics to walk through a draft.':'These monitors check from one hosted location. Passing, failing, unconfirmed and paused have separate meanings.'],
+    ['Choose a budget window','#reliability-window, #reliability-empty, #reliability-refresh','Compare the last hour, day or week. Unscheduled periods and missing results do not establish uptime.','change'],
+    ['Inspect a result','#reliability-cards .iv-rel-tick[data-state="bad"], #reliability-cards .iv-rel-tick[data-state="good"], #reliability-cards .iv-rel-tick, #reliability-empty, #reliability-active-note',
+      ()=>by('reliability-empty')?.getClientRects().length?'A new monitor starts with no history. A practice monitor never sends requests.':'Choose a time slot to see the HTTP response, latency or reason for a gap. A slow HTTP 200 can fail a latency check.','click'],
+    ['Review history','#reliability-cards summary, #reliability-empty, #reliability-active-note','Compare the good checks with the target. If no checks exist, open Topics for monitor setup when your role allows it.']
+  ]},
+  {id:'monitor',view:'reliability',needs:'fleet.manage',group:'HTTPS checks',name:'Set up an HTTPS check',keywords:'monitor add edit endpoint latency',steps:[
+    ['Start with a draft','#reliability-name, #reliability-add:enabled, #reliability-empty-add:enabled, #reliability-cards [data-action="edit"]:enabled, #reliability-add-reason',
+      ()=>by('reliability-editor')?.getClientRects().length?'Check the monitor name. You can cancel this draft without changing the saved settings.':
+        ws.context.demo?'Open Add demo monitor. Try a read-only health path on an example domain. No requests are sent.':
+        'Choose Add monitor, or inspect an existing one if the workspace is full. Opening a draft sends no probe.','click'],
+    ['Choose a safe URL','#reliability-url, #reliability-add-reason, #reliability-empty, #reliability-cards','Use a public read-only HTTPS path you control on port 443. Leave out credentials, queries and redirects.'],
+    ['Define a good response','#reliability-status, #reliability-window, #reliability-empty, #reliability-refresh','Set the expected status, time to receive headers and required percentage of good checks. Choose the interval that suits the endpoint.'],
+    ['Decide when traffic starts','#reliability-enabled, #reliability-editor, #reliability-active-note, #reliability-empty, #reliability-refresh',()=>ws.context.demo?'Save a practice monitor if you like. Reloading clears it. No checks or alerts are sent.':'Leave it paused for no traffic. Enabling and saving authorizes scheduled GET requests. Review the URL before approving.'],
+    ['Look for the first result','#reliability-cards .iv-rel-tick, #reliability-cancel, #reliability-empty, #reliability-refresh','Cancel an unfinished draft to return to the list. For an enabled monitor, check its next result. Refresh only reads reports.']
+  ]},
+  {id:'remediation',group:'Connect tools',name:'MCP connections',keywords:'AI agent Codex Claude Cursor setup permissions',steps:[
+    ['Choose a client','#mcp-start, #mcp-client-stage, #mcp-permissions-stage, #mcp-verification',()=>ws.context.demo?'Start with Preview permissions. Check what the demo permits before continuing.':'Select Connect client to see available clients. Access is granted only through the later approval.','click'],
+    ['Choose where it runs','#mcp-next, #mcp-client-stage, #mcp-status','Select the client and its operating system. Use Linux / macOS for a Mac terminal. Continue to permissions.','click'],
+    ['Limit access','#mcp-scope, #mcp-access-summary, #mcp-status',()=>allowed('workloads.control')?'Start read-only. Control can change apps. Auto approves supported actions until expiry or revocation.':'Your client is read-only. Review the connection lifetime and workspace before continuing.'],
+    ['Keep setup private','#mcp-access-summary, #mcp-command-expiry, #mcp-status',()=>ws.context.synthetic?'The sample cannot grant access. Exit setup when you finish previewing the choices.':'Creating a connection issues private setup material. Use it once on the intended client. Never put it in shared notes.'],
+    ['Verify the connection','#mcp-verification, #mcp-connections, #mcp-status','Check the last connection, then ask the client to list your apps. Review activity and revoke connections you no longer use.']
+  ]},
+  {id:'activity',group:'Connect tools',name:'MCP activity',keywords:'investigation agent worker activity advice',steps:[
+    ['Match the connection','#activity-label, #star-agent-body',()=>ws.context.demo?'This is a preview. Activity history is available in a private workspace.':'Find the connection and the time of the action. Distinguish a preview from an operation that was actually submitted.'],
+    ['Check an investigation','#star-agent-body [data-star="instructions"], #star-agent-body','Setup instructions explain which checks can run on your computer. Local advice cannot sign a release or confirm a recovery.'],
+    ['Check for new reports','#star-agent-body [data-star="refresh-activity"], #activity-label',()=>ws.context.demo?'Return to Connections to inspect the available permissions. No exchange is created by the guide.':'Refresh to see received exchanges. A quiet list may simply mean no recent reports are available.']
+  ]},
+  {id:'integrations',group:'Connect tools',name:'Integrations',keywords:'alerts Slack Teams incident.io GitHub webhook destination notifications',steps:[
+    ['Choose a destination','#integrations-grid [data-integration-card]>summary, #integration-load-status','Open a destination to see its delivery status and available event types. Different destinations can receive different events.','click'],
+    ['Check which events leave the workspace','#integrations-grid details[open] [data-integration-event], #integrations-grid summary, #integration-load-status',()=>ws.context.synthetic?'Review the sample checkboxes. Keep real webhook addresses and keys out of this demo.':'Review the destination, enabled switch and event choices. Only use addresses and credentials you control.'],
+    ['Separate saving from testing','#integrations-save, #integration-load-status',()=>ws.context.synthetic?'This preview cannot save or send a test. A private workspace uses the saved destination for tests.':'Saving can enable real delivery. A test sends an event to the saved destination. Only test when recipients expect it.'],
+    ['Check the outcome','#integrations-status-summary, #integration-load-status','Look for the latest delivery result. If it failed, check the saved destination and selected events before retrying.']
+  ]},
+  {id:'billing',group:'Plan and access',name:'Plan and billing',keywords:'invoice payment charges trial capacity recurring',steps:[
+    ['Check the plan and access','#billing-plan-type, #teams-billing','Read the current plan and workspace status. Usage counts describe activity. They do not show the amount due.'],
+    ['Find actual charges','#teams-billing-summary, #teams-billing',()=>ws.context.demo?'This demo has no subscription, checkout or invoice. No payment is due.':'Check your subscription summary. Use Manage invoices and payment to see actual invoices, charges and credits.'],
+    ['Review before changing capacity','#teams-capacity-form, #teams-billing, #billing-plan-meta',()=>ws.context.demo?'The allowances here are examples. No capacity can be purchased in this demo.':allowed('billing.purchase')?'Check recurring capacity and review price and timing before approval. A quote alone does not change your subscription.':'This view lets you review existing billing. The owner handles capacity changes.']
+  ]},
+  {id:'usage',view:'billing',section:'usage',group:'Plan and access',name:'Usage',keywords:'metrics unmetered cost charges requests',steps:[
+    ['Read the observation window','#billing-usage-window, #billing-usage-panel, #view-billing .iv-local-nav',()=>allowed('workspace.read')?'Gateway requests and security events cover reported activity in the last five minutes. Gaps are unknown.':'Your role does not include operational metrics. Plan and billing shows the subscription and invoice options.'],
+    ['Separate counts from charges','#billing-usage-panel, #view-billing .iv-local-nav','Requests and security events do not create per-request charges. Check the plan and purchased capacity for recurring amounts.']
+  ]},
+  {id:'scale',view:'billing',section:'capacity',group:'Plan and access',name:'Plan capacity',keywords:'allowance servers workloads scale',steps:[
+    ['Compare usage with allowances','#billing-launcher-capacity, #billing-scale-panel','Compare registered servers with the workspace allowance. Actual server headroom belongs in the capacity report.'],
+    ['Check workload capacity','#billing-api-capacity, #billing-scale-panel','A workload can contain several services. This limit covers workloads. Review any additional capacity under Plan and billing.']
+  ]},
+  {id:'auth-settings',group:'Plan and access',name:'Account settings',keywords:'general identity profile',steps:[
+    ['Confirm the workspace','#settings-org, #settings-profile-panel','Check the account and workspace before changing settings. A workspace switch can change your available controls.'],
+    ['Find sign-in and display settings','#settings-created, #settings-profile-panel','Use Access & security for sign-in and recovery. Appearance controls how this dashboard looks.']
+  ]},
+  {id:'authentication',group:'Plan and access',name:'Passkeys and recovery',keywords:'access security account authentication trusted contact',steps:[
+    ['Review your sign-in options','#settings-passkey-list, #access-keys-heading','Check which passkeys and security keys are registered. Verify another working method before removing a key.'],
+    ['Check recovery access','#settings-recovery-actions, #settings-auth-panel','Review your verified email, recovery code and any trusted contact. Keep recovery material private.']
+  ]},
+  {id:'teams',group:'Plan and access',name:'Existing workspace access',keywords:'roles permissions members',steps:[
+    ['Check your access','#teams-title','Review your existing role. Your permissions determine which actions and guides are available.'],
+    ['Check for changes','#teams-refresh','Refresh before making decisions about access. Ask support about changes you cannot make here.']
+  ]},
+  {id:'appearance',group:'Workspace tools',name:'Appearance and motion',keywords:'light dark theme compact density colors contrast reduced',steps:[
+    ['Inspect the theme','#settings-appearance-panel h3, #settings-appearance-panel','Compare light and dark themes and check contrast. A change here can affect your display immediately.'],
+    ['Preview spacing','#iv-theme-density, #settings-appearance-panel','Use the inventory preview to compare row density and control size.','change'],
+    ['Control motion','#iv-theme-motion, #settings-appearance-panel','Choose less motion if helpful. Operating controls are available without animation.']
+  ]},
+  {id:'trust',needs:'audit.read',group:'Workspace tools',name:'Runtime reports',keywords:'audit verification access evidence',steps:[
+    ['Inspect received reports','#settings-trust-summary, #settings-trust-panel','Review which reports arrived. Check the selected time and any gaps before relying on a record.'],
+    ['Check report history','#settings-evidence-chain-list, #settings-trust-panel','Review available history and verification separately from live app health. A matching record cannot confirm a current route.']
+  ]},
+  {id:'export-data',group:'Workspace tools',name:'Export data',keywords:'download archive JSON',steps:[
+    ['Check what is included','#view-export-data h2','A full export covers retained information across the workspace, even if you focused one app. Support conversations are separate.'],
+    ['Choose where to keep it','#view-export-data [onclick^="exportFullCustomerData"], #view-export-data h2','A sanitized file can still contain private operational details. Save it only to a location you trust.']
+  ]},
+  {id:'layout',view:'overview',group:'Workspace tools',name:'Customize Apps',keywords:'layout summary visible columns counts',steps:[
+    ['Choose what to show','#star-heading [data-star="layout"], #star-heading','Use Customize layout beside Apps to choose columns, charts and recent activity. Preview the result before saving.'],
+    ['Check the saved view','#star-workloads, #star-empty','Return to the inventory to check your columns. Use Customize layout again to change or reset them.']
+  ]},
+  {id:'workspaces',view:'docs',group:'Workspace tools',name:'Switch workspace',keywords:'switch account company access permissions',steps:[
+    ['Identify your workspace','#bar [data-star="workspace-switch"], #user-profile-btn','Open the workspace name, or choose Switch workspace in the account menu. The current workspace is marked.'],
+    ['Check your role before switching','#user-profile-btn',()=>ws.context.demo?'The chooser can open another demo or take you to private sign-in. Close it to stay here.':'Each workspace has separate apps, roles and billing. Finish any draft before choosing another workspace. Cancel to stay here.']
+  ]},
+  {id:'docs',group:'Workspace tools',name:'Documentation',keywords:'help guides reference',steps:[
+    ['Find a guide','#view-docs h2, #view-docs h3, #view-docs','Choose a section that matches the job you want to do. Available topics depend on your access.'],
+    ['Use the example safely','#view-docs .iv-local-nav, #view-docs h3, #view-docs','Check the app, server and settings against your own workspace before using an example.']
+  ]},
+  {id:'support',group:'Workspace tools',name:'Support',keywords:'ticket attach replies',steps:[
+    ['Describe the issue','#support-category, #support-urgency, #view-support h2','Choose the category, urgency and preferred reply method. Include the affected app, time and what you expected.'],
+    ['Review before sending','#support-description, #support-summary, #view-support h2','Remove credentials and private setup information from text and attachments. Opening a ticket sends it to support.'],
+    ['Follow up','#support-ticket-list, #support-open-count, #view-support h2','Use the existing ticket for replies and updates. Check unread messages before opening a second ticket.']
+  ]},
+  {id:'feedback',group:'Workspace tools',name:'Feedback',keywords:'suggestion dashboard activity',steps:[
+    ['Choose the page','#feedback-view, #settings-feedback-panel','Select the part of the dashboard you used. For an active account or app issue, use Support when available.'],
+    ['Explain what got in the way','#feedback-message, #settings-feedback-panel','Describe the action, expected result and what happened. Remove private details. Only Send Feedback submits your message.'],
+    ['Check dashboard activity','#settings-activity-panel, #settings-feedback-panel','These observations describe dashboard use. They are separate from the requests your apps receive.']
+  ]}
+]
+
+// explore
+// The path through a guide is navigation only. No progress record grants
+// access or vouches for a release, an app, an invoice or a saved setting.
+const exploration=(()=>{
+  const opener=by('ns-page-help')
+  const visible=el=>!!el?.getClientRects().length&&!el.closest('[hidden],[inert]')&&getComputedStyle(el).visibility!=='hidden'
+  const lessons=new Map(exploreLessons.map(item=>[item.id,item]))
+  const viewOf=item=>item.view||item.id
+  const can=item=>!!item&&current()&&permitted(specials[viewOf(item)]||viewOf(item))&&
+    (!item.needs||allowed(item.needs))&&(!item.demo||ws.context.demo)&&(!item.private||!ws.context.demo)
+  const available=()=>exploreLessons.filter(item=>!item.contextOnly&&can(item))
+  const key=()=>['infraveil.explore.v1',ws.id,ws.context.actor_id,ws.context.role,ws.revision].join('.')
+  let running=null,watched=null,frame=0,hovered=null,writing=false
+  const contextKey=()=>{
+    if(activeView==='overview'&&!mapVisible&&!isFleetPage()){
+      if(scope().kind==='agent')return selectedRequest&&selectedReport()?'incident':'app'
+      if(scope().kind==='launcher'||scope().kind==='selection')return 'server'
+    }
+    if(activeView==='security'&&visible(by('gateway-groups'))&&by('gateway-groups').open)return 'groups'
+    if(activeView==='security'||activeView==='pipelines'){
+      const section=activeView==='security'?by('view-security').dataset.policySection:
+        by('view-pipelines')?.querySelector('.pipeline-tab.active')?.id.replace('pipeline-tab-','')
+      return exploreLessons.find(item=>viewOf(item)===activeView&&item.section===section)?.id||activeView
+    }
+    if(activeView==='reliability'&&visible(by('reliability-editor'))&&allowed('fleet.manage'))return 'monitor'
+    if(activeView==='trust-receipts'&&['setup','review'].includes(operationTab)&&allowed('release.manage'))return operationTab
+    if(activeView==='settings')return 'auth-settings'
+    return currentDestination()
+  }
+  function read(){
+    try{
+      const item=JSON.parse(localStorage.getItem(key())||'null')
+      const topic=lessons.get(item?.id)
+      if(can(topic)&&!topic.contextOnly&&Number.isSafeInteger(item.step)&&item.step>=0&&item.step<topic.steps.length)
+        return {id:item.id,step:item.step,all:item.all===true}
+    }catch{}
+    return null
+  }
+  function remember(value){
+    try{
+      if(value)localStorage.setItem(key(),JSON.stringify({id:value.id,step:value.step,all:value.all}))
+      else localStorage.removeItem(key())
+    }catch{}
+  }
+  function point(el){
+    if(hovered===el)return
+    if(hovered){
+      hovered.removeAttribute('data-explore-target')
+      if(hovered.hasAttribute('data-explore-temp')){
+        hovered.removeAttribute('data-explore-temp')
+        if(hovered.tabIndex===-1)hovered.removeAttribute('tabindex')
+      }
+    }
+    hovered=el
+    hovered?.setAttribute('data-explore-target','')
+  }
+  function finish(restore=true){
+    if(!running)return
+    const {dock,trigger}=running
+    running=null
+    watched?.disconnect()
+    cancelAnimationFrame(frame);frame=0
+    point(null)
+    dock.remove()
+    opener.setAttribute('aria-expanded','false')
+    opener.removeAttribute('aria-controls')
+    if(restore&&current()){
+      const el=visible(trigger)?trigger:opener
+      el.focus({preventScroll:true})
+    }
+  }
+  function leaveTools(){
+    window.ivCloseUserMenu?.()
+    window.ivCloseFleetMenu?.()
+    window.ivWorkspaceTour?.close(false)
+    window.ivNorthStarGuide?.pause?.()
+    hideWorkHint()
+  }
+  function topics(afterSetup=false){
+    if(!current()||modalBusy)return
+    const options=available()
+    if(!options.length)return
+    finish(false);leaveTools()
+    const saved=read(),resume=saved&&lessons.get(saved.id)
+    const list=[...new Set(options.map(item=>item.group))].map(group=>{
+      const entries=options.filter(item=>item.group===group)
+      const examples=entries.slice(0,3).map(item=>item.name).join(' · ')
+      return `<section><details class="explore-group">
+        <summary><span>${e(group)}<small>${e(examples)}</small></span>${icon('chevron-down')}</summary>
+        ${entries.map(item=>`<button type="button" class="diropt" data-topic="${e(item.id)}">
+        <span>${e(item.name)}</span>${icon('chevron-right',16)}</button>`).join('')}</details></section>`
+    }).join('')
+    const again=resume?`<button type="button" class="btn" data-guide-resume>Resume · ${e(resume.name)}</button>`:''
+    const buttons=`<div class="actions">${again}<button type="button" class="btn primary" data-guide-all>Explore everything</button>
+      <button type="button" class="btn plain" data-guide-later>Later</button>
+      <button type="button" class="btn plain" data-guide-skip>Skip</button></div>`
+    const title=afterSetup?'Now that you know the basics, what would you like to explore?':'What would you like to explore?'
+    sheet(title,`<div id="explore-catalog">${buttons}
+      <label class="quicksearch">${icon('search')}<input id="explore-search" aria-label="Find a topic" autocomplete="off" type="search" placeholder="Find a topic"></label>
+      <div class="explore-groups">${list}</div><p hidden role="status" id="explore-empty">No matching topics. Try a different name.</p>
+      <p class="micro">To return, open ? on any page and choose Topics. Skip clears saved progress.</p></div>`,
+      {kind:'explore-picker',lead:'Workspace tour',focus:resume?'[data-guide-resume]':'[data-guide-all]',trigger:opener})
+    const host=by('explore-catalog'),subject=ws,revision=ws.revision
+    if(!host)return
+    const valid=()=>host.isConnected&&modal.open&&subject===ws&&ws.revision===revision&&current()
+    const field=by('explore-search')
+    field.oninput=()=>{
+      if(!valid())return
+      const q=field.value.toLowerCase().trim()
+      for(const section of host.querySelectorAll('section')){
+        for(const button of section.querySelectorAll('[data-topic]')){
+          const item=lessons.get(button.dataset.topic)
+          button.hidden=!!q&&![item.name,item.group,item.keywords].join(' ').toLowerCase().includes(q)
+        }
+        section.hidden=!section.querySelector('button:not([hidden])')
+        section.firstElementChild.open=!!q&&!section.hidden
+      }
+      by('explore-empty').hidden=!!host.querySelector('[data-topic]:not([hidden])')
+    }
+    host.onclick=event=>{
+      const choice=event.target.closest('button')
+      if(!choice||!valid())return
+      if(choice.hasAttribute('data-guide-later')||choice.hasAttribute('data-guide-skip')){
+        if(choice.hasAttribute('data-guide-skip'))remember(null)
+        dismiss()
+        return
+      }
+      const state=choice.hasAttribute('data-guide-resume')?saved:
+        {id:choice.dataset.topic||options[0].id,step:0,all:choice.hasAttribute('data-guide-all')}
+      if(!state||!can(lessons.get(state.id)))return
+      dismiss(false)
+      open(state)
+    }
+  }
+  // Settings and tools share a view. Leaving the active tool pauses its
+  // guide, even when the dashboard page itself doesn't change.
+  function sectionKey(){
+    if(activeView==='security')return by('view-security').dataset.policySection||'policy'
+    if(activeView==='pipelines')return by('view-pipelines')?.querySelector('.pipeline-tab.active')?.id||''
+    if(activeView==='trust-receipts')return operationTab
+    return currentDestination()
+  }
+  function showSection(item,position){
+    const control=item.steps[position][4]
+    // Select only local navigation tabs. All operational controls belong
+    // to the operator, including practice, source access and downloads.
+    if(activeView==='security'||activeView==='pipelines'){
+      const part=control||item.section
+      const section=activeView==='security'?by('view-security').dataset.policySection:
+        by('view-pipelines')?.querySelector('.pipeline-tab.active')?.id.replace('pipeline-tab-','')
+      const tab=part&&by((activeView==='security'?'sec-tab-':'pipeline-tab-')+part)
+      if(tab&&!tab.disabled&&section!==part)tab.click()
+    }else if(activeView==='trust-receipts'){
+      const key=['setup','review'].includes(item.id)?item.id:'activity'
+      if(key!==operationTab)operationDestination(key)
+    }else if(activeView==='billing'){
+      const tab=by('view-billing').querySelector('[data-iv-local-key="'+(item.section||'overview')+'"]')
+      if(tab&&visible(tab)&&!tab.classList.contains('active'))tab.click()
+    }
+  }
+  function stepTo(item,index,mode){
+    if(!can(item))return finish()
+    const state=running
+    if(!state)return
+    const pageName=viewOf(item)
+    const needsApp=item.id==='editor'&&activeView!=='editor'
+    state.chooseApp=needsApp
+    state.selecting=false
+    writing=true
+    try{
+      if(!state.local&&!needsApp){
+        if(pageName==='billing'){
+          if(activeView!=='billing')go('billing')
+        }else if(currentDestination()!==pageName||pageName==='overview'&&!isFleetPage())go(pageName)
+        if(activeView!==(specials[pageName]||pageName))return finish(false)
+        if(activeView==='auth-settings'&&item.id==='auth-settings')
+          by('view-auth-settings')?.querySelector('[data-settings-key="account"]')?.click()
+        showSection(item,index)
+      }else if(state.local&&item.id==='security'&&mode==='manual'&&state.id===item.id&&state.step!==index){
+        showSection(item,index)
+      }
+    }finally{writing=false}
+    if(!can(item)||running!==state)return finish()
+    state.id=item.id
+    state.step=index
+    state.screen=activeView
+    state.section=sectionKey()
+    if(!state.local&&!item.contextOnly)remember(state)
+    const [title,,hint]=item.steps[index]
+    const prev=by('explore-back'),next=by('explore-next')
+    const num=state.all?state.queue.indexOf(item.id)+1:0
+    by('explore-heading').textContent=needsApp?'Choose an app to configure':title
+    by('explore-progress').textContent=(state.all?'Topic '+num+' / '+state.queue.length+' · ':'')+item.name+(needsApp?'':' · '+(index+1)+' of '+item.steps.length)
+    by('explore-copy').textContent=needsApp?(ws.context.demo?'Choose a starter to inspect a local draft. It cannot change a running app.':
+      'Open the app picker to inspect settings. Access may require a passkey. You can skip this topic.'):
+      typeof hint==='function'?hint():hint
+    const find=by('explore-find')
+    find.textContent=needsApp?'Open app picker':'Show me'
+    find.classList.toggle('primary',needsApp)
+    next.classList.toggle('primary',!needsApp)
+    prev.disabled=!index&&num<=1
+    next.textContent=needsApp?'Skip':index+1<item.steps.length?'Next':num&&num<state.queue.length?'Next topic':'Done'
+    state.dock.dataset.lesson=item.id
+    state.dock.dataset.step=String(index)
+    point(null)
+    watched.disconnect()
+    const view=by('view-'+activeView)
+    if(view)watched.observe(view,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','disabled','aria-expanded','class','open']})
+    refresh()
+    if(mode==='manual'){
+      const version=++state.version,from=document.activeElement
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(running!==state||version!==state.version||modal.open)return
+        const focus=document.activeElement
+        if(focus!==from&&focus?.closest?.('button, input, textarea, summary, select, [contenteditable=true], dialog, #user-menu'))return
+        by('explore-heading').focus({preventScroll:true})
+        reveal(false)
+      }))
+    }
+  }
+  function valid(){
+    return !!running&&running.account===ws&&running.revision===ws.revision&&can(lessons.get(running.id))
+  }
+  function refresh(){
+    if(!running||writing)return
+    if(!valid()||activeView!==running.screen)return finish(false)
+    const item=lessons.get(running.id)
+    const step=item.steps[running.step]
+    if(!running.chooseApp&&typeof step[2]==='function'){
+      const copy=by('explore-copy'),hint=step[2]()
+      if(copy.textContent!==hint)copy.textContent=hint
+    }
+    const node=running.chooseApp?null:step[1].split(', ').flatMap(s=>Array.from(document.querySelectorAll(s))).find(visible)
+    point(node||null)
+    const find=by('explore-find')
+    find.disabled=!node&&!running.chooseApp
+    const status=by('explore-unavailable')
+    const text=node||running.chooseApp?'':step[3]&&typeof step[3]==='object'?step[3].missing:'This control isn’t visible for the current selection. You can continue.'
+    if(status.textContent!==text)status.textContent=text
+    status.hidden=!text
+  }
+  function schedule(){
+    if(!running||frame)return
+    frame=requestAnimationFrame(()=>{frame=0;refresh()})
+  }
+  function reveal(focus){
+    refresh()
+    const subject=hovered
+    if(!running||!subject)return
+    const box=subject.getBoundingClientRect(),bounds=page.getBoundingClientRect()
+    if(page.contains(subject)&&(box.top<bounds.top+6||box.bottom>bounds.bottom-8))
+      subject.scrollIntoView({block:box.height>bounds.height-40?'start':'center',behavior:'instant'})
+    if(focus&&!subject.matches(':disabled')){
+      if(subject.tabIndex<0&&!subject.hasAttribute('tabindex')){
+        subject.setAttribute('data-explore-temp','')
+        subject.tabIndex=-1
+      }
+      subject.focus({preventScroll:true})
+    }
+  }
+  function move(amount,mode='manual'){
+    if(!valid())return finish(false)
+    const state=running,lesson=lessons.get(state.id)
+    const step=state.chooseApp?(amount>0?lesson.steps.length:-1):state.step+amount
+    if(step>=0&&step<lesson.steps.length)return stepTo(lesson,step,mode)
+    if(state.all){
+      const adjacent=lessons.get(state.queue[state.queue.indexOf(state.id)+amount])
+      if(adjacent)return stepTo(adjacent,amount>0?0:adjacent.steps.length-1,'manual')
+    }
+    if(amount<0)return
+    if(!state.local)remember(null)
+    finish()
+  }
+  function open({id,step=0,all=false,local=false}){
+    const item=lessons.get(id)
+    if(!can(item)||!opener||modal.open||document.querySelector('dialog[open]'))return
+    finish(false);leaveTools()
+    const dock=document.createElement('aside')
+    dock.id='ns-explore'
+    dock.className='star'
+    dock.setAttribute('aria-label','Page walkthrough')
+    dock.innerHTML=`<div class="explore-line">
+      <div class="explore-note" aria-live="polite" aria-atomic="true">
+        <span id="explore-progress"></span><strong id="explore-heading" tabindex="-1"></strong>
+        <span id="explore-copy"></span><span id="explore-unavailable" hidden></span>
+      </div>
+      <div class="actions">
+        <button class="btn plain" type="button" id="explore-back" aria-label="Previous step">${icon('chevron-left')}</button>
+        <button class="btn" type="button" id="explore-find">Show me</button>
+        <button class="btn primary" type="button" id="explore-next" data-guide-next>Next</button>
+        <button class="btn" type="button" id="explore-topics">Topics</button>
+        <button class="btn plain" type="button" id="explore-pause" aria-label="${local?'Close walkthrough':'Pause and return later'}">${icon('x')}</button>
+      </div></div>`
+    page.before(dock)
+    symbols(dock)
+    opener.setAttribute('aria-expanded','true')
+    opener.setAttribute('aria-controls',dock.id)
+    running={id,step,all,local,dock,account:ws,revision:ws.revision,version:0,trigger:opener,queue:all?available().map(x=>x.id):[id]}
+    watched=new MutationObserver(schedule)
+    by('explore-back').onclick=()=>move(-1)
+    by('explore-next').onclick=()=>move(1)
+    by('explore-find').onclick=()=>{
+      if(!valid())return finish(false)
+      if(!running.chooseApp)return reveal(true)
+      go('editor')
+    }
+    by('explore-pause').onclick=()=>finish()
+    by('explore-topics').onclick=()=>topics()
+    stepTo(item,step,'manual')
+  }
+  function here(){
+    const id=contextKey()
+    if(!can(lessons.get(id)))return
+    open({id,local:true})
+  }
+  function bind(){
+    if(!opener)return
+    for(const name of ['infraveil:access-paused','infraveil:workspace-stale','infraveil:session-expired',
+      'infraveil:preview-role-changing','infraveil:demo-deadline','pagehide'])window.addEventListener(name,()=>{
+      finish(false)
+      if(modal.open&&by('explore-catalog'))dismiss(false)
+    })
+    window.addEventListener('iv:fleet-scope-change',()=>{
+      if(running&&!writing&&!running.selecting)finish(false)
+    })
+    window.addEventListener('resize',schedule)
+    document.addEventListener('keydown',event=>{
+      if(!running||event.defaultPrevented||event.key!=='Escape'||by('user-menu')?.hidden===false||
+        document.querySelector('dialog[open]')||event.target.closest('input,textarea,select,[contenteditable=true]'))return
+      event.preventDefault();finish()
+    })
+    for(const kind of ['click','change','toggle'])document.addEventListener(kind,event=>{
+      if(!running||writing)return
+      if(event.target.closest?.('[data-open-workspace-tour],[data-star="tour"]'))return finish(false)
+      if(running.chooseApp&&kind==='click'&&event.target.closest?.('#contract-results [data-star^="contract-target:"]'))running.selecting=true
+      const tab=kind==='click'&&event.target.closest?.('#view-billing [data-iv-local-key],#view-auth-settings [data-settings-key],#star-agent .activity-nav button,.pipeline-tab,.sec-tab,#policy-back,[data-star^="operations-tab:"]')
+      const state=running,lesson=lessons.get(state.id),index=state.step
+      const action=lesson.steps[index][3]
+      const interaction=hovered?.contains(event.target)&&kind===(action?.event||action)&&index+1<lesson.steps.length
+      if(!tab&&!interaction)return
+      // Native clicks can run a microtask between capture and the control's
+      // handler. Check the resulting selection after the handler has run.
+      requestAnimationFrame(()=>{
+        if(running!==state||state.id!==lesson.id||state.step!==index||state.screen!==activeView||!valid()||modal.open)return
+        if(interaction){
+          const expected=lesson.steps[index+1][4]
+          if(!expected||expected===sectionKey())move(1,'auto')
+        }
+        if(tab&&state===running&&sectionKey()!==state.section)finish(false)
+      })
+    },true)
+  }
+  function changed(){
+    if(!running||writing)return
+    if(!valid())return finish(false)
+    if(running.chooseApp&&activeView==='editor')return stepTo(lessons.get('editor'),0,'manual')
+    if(running.selecting&&activeView==='deployments'){
+      running.screen=activeView;running.section=sectionKey()
+      return
+    }
+    if(activeView!==running.screen)finish(false)
+    else schedule()
+  }
+  return Object.freeze({bind,here,topics,changed,close:()=>finish(false)})
+})()
+
 // start
 function update(data) {
   if(!current())return
@@ -12408,6 +13384,8 @@ function activate(control) {
   if(modal.open&&!processChoice)dismiss(name==='review'||name==='service-review'||name==='work-command',fromBrowse)
   if(control.closest('#user-menu'))window.ivCloseUserMenu?.()
   switch(name) {
+    case 'page-help':return exploration.here()
+    case 'explore':return exploration.topics()
     case 'home': return go(control.closest('.work-path,.context-line')?'overview':ws.defaultView())
     case 'browse':case 'search':return directory()
     case 'layout':return customize()
@@ -12429,6 +13407,7 @@ function activate(control) {
       return refresh(true)
     case 'notifications':return notifications()
     case 'hosting':return hostingDetail()
+    case 'route-review':return routeReview.open(control)
     case 'test-endpoints':return showResponseTests(control)
     case 'starter-match':if(permitted('network')&&allowed('logs.read'))window.ivEvaluation?.showMatch?.(selectedAgent());return
     case 'fleet-summary':return openFleetSummary()
@@ -12593,6 +13572,7 @@ function showConnection(state){
 }
 function start() {
   installServerWorkspace()
+  exploration.bind()
   arrange(savedLayout)
   installControls()
   installMap()
@@ -12690,7 +13670,7 @@ function start() {
   symbols(home);symbols(by('star-chrome'))
   if(initialEditorLink&&permitted('editor'))queueMicrotask(chooseContract)
 }
-window.ivNorthStar=Object.freeze({focusStarter,reviewInventoryAction,releaseRow,gatewaySample,closeOriginalRequest,guideNavigate:go,showConnection,beginServerRegistration,serverRegistered,connectServer,openOperations,openWorkspaceChooser,update,refresh,investigateIncident,observationLabel,isWorkloadPage,replacingFocus,reviewProcess,reviewDoctor,addressForm,submitAddress,changeAddress,viewChanged,destination,restore,remember,openMap,notifications,confirmDiscard,refreshDate})
+window.ivNorthStar=Object.freeze({routeReviewUpdated:routeReview.updated,exploration,focusStarter,reviewInventoryAction,releaseRow,gatewaySample,closeOriginalRequest,guideNavigate:go,showConnection,beginServerRegistration,serverRegistered,connectServer,openOperations,openWorkspaceChooser,update,refresh,investigateIncident,observationLabel,isWorkloadPage,replacingFocus,reviewProcess,reviewDoctor,addressForm,submitAddress,changeAddress,viewChanged,destination,restore,remember,openMap,notifications,confirmDiscard,refreshDate})
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true})
 else start()
 })();

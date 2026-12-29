@@ -25,7 +25,7 @@ html[data-demo-ended] body :is(.dashboard-sidebar,.dashboard-main>header,.view-s
 .iv-northstar #dashboard-page-scroll #view-billing .iv-local-nav {flex-direction:row}
 .iv-northstar #view-billing .h-40 {height:auto;min-height:10rem;gap:16px}
 .iv-northstar #billing-usage-panel .flex {gap:12px;flex-wrap:wrap}
-.iv-northstar #billing-usage-window {font:400 14px/1.45 var(--iv-font-sans);text-transform:none;letter-spacing:normal;margin-top:12px}
+.iv-northstar :is(#billing-usage-window,#billing-usage-explained) {font:400 14px/1.45 var(--iv-font-sans);text-transform:none;letter-spacing:normal;margin-top:12px}
 .iv-northstar #view-billing :is(.payment-paths,#teams-billing-portal)[hidden]{display:none!important}
 .iv-northstar #view-trust-receipts .ns-review-grid:has(.ns-review-side[hidden]){grid-template-columns:minmax(0,1fr)}
 

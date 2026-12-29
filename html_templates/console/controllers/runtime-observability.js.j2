@@ -2503,7 +2503,7 @@ const starTraffic = (() => {
             ["Services", Number(inventory.manifest_services ?? s).toLocaleString(), "Services available as route targets."],
             ["Fleet requests · 5 min", Number.isFinite(requests)?requests.toLocaleString():"Unknown", "Entire fleet, independent of the route filter."],
           ].map((e) => evidenceCard(e[0], e[1], e[2])).join("");
-          c && (c.innerHTML = n.map((e) => {
+          const rendered = n.map((e) => {
             const t = agentRuntimeState(e).manifest || {},
               n = Array.isArray(t.routes) ? t.routes : [],
               o = Array.isArray(t.services) ? t.services : [],
@@ -2513,16 +2513,21 @@ const starTraffic = (() => {
               reportedRouteCount = runtimeReportedCount(t.route_count, t.routes);
             const report=window.ivGatewayRouteReport(e,agentRuntimeState(e));
             if ("gateway" === a && !report.listener) return "";
-            return `<div class="gateway-report rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+            return `<div data-iv-row-key="gateway-${escapeHtml(e.agent_id||'')}" class="gateway-report rounded-2xl border border-white/10 bg-white/[0.03] p-4">
               <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
                 <div><div class="text-sm text-white font-semibold">${escapeHtml(e.name || e.agent_id || "workload")}</div><div class="text-[11px] mt-1" style="color: var(--text-muted)">${escapeHtml(report.state)} · ${escapeHtml(e.host_label||e.host_name||"Server name unavailable")}</div></div>
                 <div class="text-[10px] uppercase tracking-widest px-2 py-1 rounded-full border border-white/10" style="color: var(--text-subtle)">${reportedRouteCount === "-" ? "Routes not reported" : `${reportedRouteCount} ${Number(reportedRouteCount)===1?"route":"routes"}`}</div>
               </div>
+              <div class="ns-actions mt-3">
+              ${e.agent_id&&e.launcher_host_id&&window.ivWorkspace?.allowed?.("logs.read")?
+                `<button type="button" class="ns-small" data-star="route-review" aria-haspopup="dialog"
+                  data-route-app="${escapeHtml(e.agent_id)}" data-route-host="${escapeHtml(e.launcher_host_id)}"
+                  data-route-hash="${escapeHtml(e.payload_hash||"")}">Review endpoints</button>`:""}
               ${e.agent_id&&e.launcher_host_id&&n.length&&window.ivWorkspace?.allowed?.("logs.read")?
-                `<button type="button" class="ns-small mt-3" data-star="test-endpoints" aria-haspopup="dialog"
+                `<button type="button" class="ns-small" data-star="test-endpoints" aria-haspopup="dialog"
                  data-endpoint-app="${escapeHtml(e.agent_id)}" data-endpoint-host="${escapeHtml(e.launcher_host_id)}"
                  data-endpoint-sample="${e.synthetic===true}" data-endpoint-hash="${escapeHtml(e.payload_hash||"")}"
-                 data-endpoint-name="${escapeHtml(e.name||"")}" data-endpoint-server="${escapeHtml(e.host_label||e.host_name||"")}">Test endpoints</button>`:""}
+                 data-endpoint-name="${escapeHtml(e.name||"")}" data-endpoint-server="${escapeHtml(e.host_label||e.host_name||"")}">Test endpoints</button>`:""}</div>
               <div class="space-y-2 mt-4">${n.filter((n) => {
                 const o = r.get(String(n.service || "")) || {},
                   i = `${e.name || ""} ${n.path || ""} ${n.service || ""} ${o.runtime || ""}`.toLowerCase();
@@ -2542,7 +2547,12 @@ const starTraffic = (() => {
                 </div>`;
               }).join("") || (n.length ? '<div class="text-xs" style="color: var(--text-muted)">No received routes match the current search.</div>' : '<div class="text-xs" style="color: var(--text-muted)">No routes reported for this workload.</div>')}</div>
             </div>`;
-          }).filter(Boolean).join("") || '<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-4 py-4 text-xs" style="color: var(--text-muted)">No apps match these route filters.</div>');
+          }).filter(Boolean).join("") || '<div class="rounded-xl border border-dashed border-white/10 bg-black/20 px-4 py-4 text-xs" style="color: var(--text-muted)">No apps match these route filters.</div>';
+          if(c){
+            if(window.ivStableLogRows)window.ivStableLogRows(c,rendered);
+            else c.innerHTML=rendered;
+          }
+          window.ivNorthStar?.routeReviewUpdated?.();
           lucide.createIcons();
         }
         let requestedReceipt;

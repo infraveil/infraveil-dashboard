@@ -594,17 +594,25 @@
     menu.onfocusout = key => { if (key.relatedTarget && !menu.contains(key.relatedTarget)) ivCloseFleetMenu(); };
     ports.icons.refresh();
     const box = namedRow && source?.getBoundingClientRect?.();
-    const above = box && box.top - 20, below = box && ports.viewport.height() - box.bottom - 20;
-    menu.style.maxHeight = box ? Math.max(0, Math.floor(Math.max(above,below)))+"px" : "";
+    const doc = ports.dom.document();
+    // Keep navigation, including page help, reachable on a zoomed laptop.
+    // If a menu won't fit vertically, use the side of the row button first.
+    const chrome = doc.getElementById("bar")?.getBoundingClientRect?.();
+    const ceiling = Math.max(12, (chrome?.bottom || 0) + 8);
+    const bottom = ports.viewport.height() - 12;
+    const above = box && box.top - ceiling - 8, below = box && bottom - box.bottom - 8;
+    menu.style.maxHeight = Math.max(0, Math.floor(bottom - ceiling)) + "px";
     const width = menu.getBoundingClientRect?.().width || menu.offsetWidth || 216;
+    const natural = menu.getBoundingClientRect?.().height || menu.offsetHeight || 220;
+    const beside = box && Math.max(above, below) < natural && box.left >= width + 20;
+    if (box && !beside) menu.style.maxHeight = Math.max(0, Math.floor(Math.max(above, below))) + "px";
     const height = menu.getBoundingClientRect?.().height || menu.offsetHeight || 220;
-    const left = box ? box.right - width : event?.clientX || 12;
-    const top = box ? (box.bottom + height + 20 <= ports.viewport.height() ? box.bottom + 8 : box.top - height - 8) : event?.clientY || 12;
+    const left = beside ? box.left - width - 8 : box ? box.right - width : event?.clientX || 12;
+    const top = beside ? box.top : box ? (height <= below ? box.bottom + 8 : box.top - height - 8) : event?.clientY || ceiling;
     menu.style.left = `${Math.max(12,Math.min(ports.viewport.width() - width - 12, left))}px`;
-    menu.style.top = `${Math.max(12,Math.min(ports.viewport.height() - height - 12, top))}px`;
+    menu.style.top = `${Math.max(ceiling,Math.min(bottom - height, top))}px`;
     // The signed inventory can be used without ever mounting the fleet map.
     // Own dismissal here so scroll, navigation and competing menus work there too.
-    const doc = ports.dom.document();
     if (doc.defaultView && namedRow) {
       const events = menuTargets.events = new AbortController();
       const opts = {capture:true, signal:events.signal};

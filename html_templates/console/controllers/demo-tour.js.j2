@@ -237,7 +237,12 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     skip.dataset.followExit=''
     const previous=action('Back',()=>navigateStop(walk-1),'quiet')
     previous.hidden=true
-    const more=action('Tour the tools',()=>navigateStop(0),'quiet')
+    function offerTopics(){
+      if(!live())return
+      at=null;stop(true,false)
+      window.ivNorthStar.exploration.topics(true)
+    }
+    const more=action('Explore topics',offerTopics,'quiet')
     more.hidden=true
     text.append(title,hint);buttons.append(previous,next,more,tour,skip);line.append(mark(),text,buttons)
     dock.append(line)
@@ -433,6 +438,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
       previous.hidden=walk<1
       tour.hidden=walk>0
       more.hidden=at!=='focus'||walk>=0||window.getFleetScope?.()?.kind!=='agent'
+      skip.hidden=!more.hidden
       if(walk>=0){
         const [name,heading,selector,copy]=stops[walk]
         label(title,heading+' · '+(walk+1)+' of '+stops.length)
@@ -536,7 +542,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
           error?'Check again':'Check recent requests',checkGateway)
       }
       if(at==='focus'){
-        if(window.getFleetScope?.()?.kind==='agent')return display('Workload focused. Choose Tour the tools to explore Browse, logs, traffic and policies.','Finish tour',()=>{at=null;stop(true,true)})
+        if(window.getFleetScope?.()?.kind==='agent')return display('Now that you know the basics, what would you like to explore?','Finish tour',()=>{at=null;stop(true,true)})
         return display('Select a workload to follow it across pages.','Choose workload',jump,by('choose-workload'))
       }
     }
@@ -825,7 +831,7 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
     const foot=create('div','journey-foot')
     const prev=action('Back',()=>{++revision;pending?.abort();show(index-1)},'quiet')
     const final=index===steps.length-1
-    const next=action(final?'Explore workspace':state.next||'Next',()=>advance(),'primary')
+    const next=action(final?'Explore topics':state.next||'Next',()=>advance(),'primary')
     next.dataset.guideNext='';next.disabled=true
     foot.append(prev,next);card.append(content,note,foot);heading.focus({preventScroll:true})
     function retry(message){
@@ -859,7 +865,10 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
         else window.ivEvaluation.openCheck(target)
         return
       }
-      if(final)exit({finished:true});else show(index+1)
+      if(final){
+        exit({finished:true,restore:false})
+        window.ivNorthStar.exploration.topics(true)
+      }else show(index+1)
     }
     try{
       navigate(state.page)
@@ -965,18 +974,12 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
           next.dataset.starterId=target.id
           next.dataset.starterHost=target.hostId
         }
-        const choose=action(next.dataset.starterId?'Choose another app':'Choose a workload',()=>{
-          const interactive=!sample()
-          exit({finished:!interactive,restore:false})
-          if(interactive)follow('focus')
-          else by('choose-workload')?.click()
+        const choose=action(next.dataset.starterId?'Choose another app':'Choose an app',()=>{
+          if(!current(version))return
+          exit({restore:false})
+          follow('focus')
         },'secondary')
         content.append(choose)
-        content.append(action('Tour the tools',()=>{
-          if(!current(version))return
-          exit({finished:false,restore:false})
-          follow('focus',guidedServer,true,'browse')
-        },'secondary'))
       }
       if(!current(version))return
       // The connected verification step owns its live controls in follow().
@@ -1024,7 +1027,8 @@ function startDemoTour() { window.ivWorkspaceTour.open(); }
   window.ivNorthStarGuide=Object.freeze({
     starter:()=>{if(window.ivEvaluation&&window.ivWorkspace?.allowed("release.manage"))open(false,"verify")},
     practiceRelease:()=>{if(window.ivWorkspace?.context?.synthetic&&window.ivWorkspace.allowed('release.manage'))open(false,'release','',true)},
-    open:()=>open(false),welcome:()=>open(true),registered:id=>companion?.registered(id),paused
+    open:()=>open(false),welcome:()=>open(true),registered:id=>companion?.registered(id),paused,
+    pause:()=>companion?.stop(true,false)
   })
   const restoreGuide=()=>{
     if(!dialog?.open&&!companion&&window.ivWorkspace&&!window.ivWorkspace.context?.synthetic){
@@ -1324,6 +1328,8 @@ window.ivWorkspaceTour = (() => {
       panel.append(button("Open workspace tour",()=>choose("overview")));
       focus(panel);return;
     }
+    const explore=window.ivNorthStar?.exploration;
+    if(explore)panel.append(button("Explore topics",()=>{close(false);explore.topics();},"iv-button"));
     const tasks=tracks.filter(permitted),saved=savedTask();
     const paused=!saved&&window.ivNorthStarGuide?.paused?.();
     if(paused){
@@ -1411,6 +1417,11 @@ window.ivWorkspaceTour = (() => {
       panel.append(outcome);
     }
     const actions=node("div","","iv-tour-actions");
+    const explore=window.ivNorthStar?.exploration;
+    if(explore&&["connect","fleet","billing"].includes(track.id)){
+      panel.append(node("p","Now that you know the basics, what would you like to explore?","iv-tour-prompt"));
+      actions.append(button("Explore topics",()=>{close(false);explore.topics(true);},"iv-button primary"));
+    }
     if(track.id==="fleet" && canView("console"))actions.append(viewButton("Inspect agent logs","console"));
     actions.append(button("Choose another task",()=>choose(activeView())),button("Stay on this page",()=>{
       const boundary=track.id==="protection" && $("#view-protected-workloads details.pw-contract[open] > summary");
