@@ -4,18 +4,20 @@
 <legend>Service eligibility</legend>
 {% if not docs.available %}<p role="status">New activation is on hold. Contact <a href="mailto:clients@infraveil.com">support</a>; existing service and cancellation are unaffected.</p>
 {% else %}
-<p>Declare where the service will be used, not your citizenship. A reviewer must clear these locations before activation. For a first review or correction, email <a href="mailto:clients@infraveil.com">clients@infraveil.com</a>. Do not send identity documents or credentials.</p>
+<p>{% if section == 'signup-admission' %}Before creating an account, email <a style="text-decoration:underline" href="mailto:clients@infraveil.com">clients@infraveil.com</a> to request a review. Use the same email and locations here once approved.{% elif section == 'billing-admission' %}Submit your workspace details for review before paying. For help or corrections, email <a style="text-decoration:underline" href="mailto:clients@infraveil.com">clients@infraveil.com</a>.{% else %}Email <a style="text-decoration:underline" href="mailto:clients@infraveil.com">clients@infraveil.com</a> to have your service locations reviewed before activation.{% endif %} Do not send identity documents or credentials.</p>
 <label>Who are you acting for?
 <select required data-customer-type class="ink-input"><option value="">Choose an option</option><option value="individual">Myself as an individual</option><option value="organization">An organization I am authorized to represent</option></select></label>
 {% for name, label in [('contracting','Country of the person or organization contracting'),('service','Country where the service will be used'),('host','Primary intended server country')] %}
 <label>{{ label }}<select required data-country="{{ name }}" class="ink-input"><option value="">Choose a country</option>{% for code in countries %}<option value="{{ code }}">{{ code }}</option>{% endfor %}</select></label>
 {% endfor %}
 <label>Other intended server countries (optional)<input class="ink-input" type="text" data-other-countries maxlength="63" placeholder="Two-letter codes, e.g. DE, GB"></label>
-<label><input required data-capacity type="checkbox"> I am at least 18 and have legal capacity to agree.</label>
-<label data-authority-row hidden><input data-authority type="checkbox"> I have authority to bind this organization.</label>
+{% set check_row = 'display:flex;align-items:flex-start;gap:12px;min-height:44px' %}
+{% set check_box = 'flex:0 0 18px;width:18px;height:18px;min-height:18px;margin:3px 0 0;padding:0' %}
+<label><span style="{{ check_row }}"><input required data-capacity type="checkbox" style="{{ check_box }}"><span>I am at least 18 and have legal capacity to agree.</span></span></label>
+<label data-authority-row hidden><span style="{{ check_row }}"><input data-authority type="checkbox" style="{{ check_box }}"><span>I have authority to bind this organization.</span></span></label>
 {% if section != 'signup-admission' %}<label data-entity-row hidden>Contracting organization's legal name<input class="ink-input" type="text" data-entity maxlength="120" autocomplete="organization"></label>{% endif %}
-<label><input required data-contract type="checkbox"> I accept the <a href="{{ docs.terms_url }}" target="_blank" rel="noopener">Terms of Service ({{ docs.version }})</a>.</label>
-<p>Keep a copy of the <a href="{{ docs.privacy_url }}" target="_blank" rel="noopener">Privacy Notice</a>. This is not consent to marketing or a recurring charge.</p>
+<label><span style="{{ check_row }}"><input required data-contract type="checkbox" style="{{ check_box }}"><span>I accept the <a style="text-decoration:underline" href="{{ docs.terms_url }}" target="_blank" rel="noopener">Terms of Service</a> ({{ docs.version }}).</span></span></label>
+<p>Keep a copy of the <a style="text-decoration:underline" href="{{ docs.privacy_url }}" target="_blank" rel="noopener">Privacy Notice</a>. This step does not authorize marketing or a recurring charge.</p>
 {% endif %}
 </fieldset>
 {% endif %}

@@ -156,6 +156,62 @@
           return tracked;
         }
         let accountReadGeneration = 0, accountReadAt = "";
+        // Read the saved workspace projection on Billing. Only a changed
+        // subscription needs a full account read (which can contact Stripe).
+        let billingTermTimer, billingTermGeneration = 0;
+        function watchBillingTerm() {
+          clearTimeout(billingTermTimer);
+          const generation = ++billingTermGeneration, scope = window.ivWorkspace;
+          const billing = APP_STATE.billing, end = billing?.current_period_end;
+          let missed = 0;
+          if (APP_STATE.demo_mode || APP_STATE.subscriptionEnded || !scope?.allowed?.("billing.read") ||
+              billing?.subscription_status !== "active" || !Number.isFinite(end) || end <= 0 ||
+              !["paid", "canceled"].includes(APP_STATE.payment_status)) return;
+          const current = () => generation === billingTermGeneration && scope === window.ivWorkspace &&
+            !scope.stale && !scope.checkingAccess && billing === APP_STATE.billing && !document.hidden;
+          function schedule() {
+            if (!current()) return;
+            const remaining = end * 1000 - Date.now();
+            const waiting = window.ivDashboardAccess?.paused;
+            if (waiting && (window.ivDashboardAccess.status !== 402 || APP_STATE.payment_status !== "paid")) return;
+            // A short renewal race must not turn a denied tab into a poller.
+            if (waiting && missed >= 4) return;
+            const delay = waiting ? 4000 * 2 ** missed : Math.min(45000, Math.max(12000, remaining + 2000));
+            billingTermTimer = setTimeout(check, delay);
+          }
+          async function check() {
+            if (!current()) return;
+            const access = window.ivDashboardAccess;
+            // A renewal can arrive while the previous period's billing
+            // restriction is on screen. Never retry an independent lock.
+            const renewal = access?.paused && access.status === 402 && APP_STATE.payment_status === "paid";
+            if (access?.paused && !renewal) return;
+            if (renewal || getCurrentViewId() === "billing") {
+              if (renewal) missed++;
+              const latest = await fetchAPI("/client/api/teams/billing/status", true);
+              if (!current()) return;
+              if (latest && Number.isFinite(latest.current_period_end) &&
+                  (latest.current_period_end !== end || latest.subscription_status !== billing.subscription_status ||
+                   latest.cancel_at_period_end !== billing.cancel_at_period_end)) {
+                if (!access?.paused) await fetchAccountInfo();
+                else if (renewal && access.status === 402 && scope.allowed("workspace.read") &&
+                         latest.subscription_status === "active" && !latest.cancel_at_period_end && latest.current_period_end > end) {
+                  // This gated, same-revision probe alone may restore access.
+                  await retryDashboardAccess();
+                }
+              }
+            }
+            schedule();
+          }
+          schedule();
+        }
+        window.addEventListener?.("infraveil:access-paused", watchBillingTerm);
+        document.addEventListener?.("visibilitychange", watchBillingTerm);
+        window.addEventListener?.("infraveil:workspace-stale", () => {
+          billingTermGeneration++;
+          clearTimeout(billingTermTimer);
+        });
+
         function renderWorkspaceActivity(summary) {
           const scope = document.getElementById("settings-telemetry-scope");
           if (!scope) return;
@@ -288,6 +344,14 @@
               // A scoped account read can report a new denial. Only the gated
               // status retry can lift one, even after a successful billing sync.
               APP_STATE.payment_status = e.payment_status;
+              APP_STATE.billing = e.billing;
+              // The paid term can end before the provider delivers deletion.
+              // Use this workspace's access decision, never the browser clock.
+              APP_STATE.subscriptionEnded = e.payment_required === true && (
+                (e.payment_status === "unpaid" && e.billing.subscription_status === "canceled") ||
+                (e.payment_status === "canceled" && e.billing.cancel_at_period_end === true &&
+                 e.workspace_context.entitlement_status === "canceled"));
+              watchBillingTerm();
               const denial = e.payment_required === true ? 402 : e.workspace_locked ? 423 : 0;
               const access = window.ivDashboardAccess;
               if (denial && !APP_STATE.demo_mode &&
@@ -355,7 +419,6 @@
                 const t = o(e.expiry_time);
                 i.innerText = t || "No expiry date on file";
               }
-              APP_STATE.billing = e.billing;
               const capacity=(field,note,count,limit,resource,extras)=>{
                 const reported=Number.isSafeInteger(count)&&count>=0&&Number.isSafeInteger(limit)&&limit>=0;
                 if(field)field.textContent=reported?count+' of '+limit:'Limit unavailable';
@@ -368,8 +431,24 @@
               const status = e.payment_status.toLowerCase();
               const active = ["paid", "trialing"].includes(status);
               const checked = active || status === "canceled";
+              if (!APP_STATE.demo_mode && window.ivWorkspace?.allowed?.("billing.read")) {
+                const label = document.getElementById("billing-expiry-label");
+                const ended = APP_STATE.subscriptionEnded;
+                const canceled = status === "canceled";
+                const renews = status === "paid" && billing.subscription_status === "active" && !canceled;
+                const date = billing.current_period_end;
+                if (label) label.textContent = ended ? "Access ended" : canceled ? "Access ends"
+                  : renews ? "Next renewal" : status === "trialing" ? "Trial ends" : "Billing period";
+                if (ended || canceled || renews) {
+                  if (a) a.textContent = Number.isFinite(date) && date > 0 ? n(date) : "Date unavailable";
+                  if (i) i.textContent = ended || canceled ? "No further renewals" : "Monthly subscription";
+                } else if (status === "unpaid" && !billing.subscription_status) {
+                  if (a) a.textContent = "No active plan";
+                  if (i) i.textContent = "Access starts after payment.";
+                }
+              }
               if (!locked && l) {
-                l.textContent = checked ? "Active" : status === "past_due" ? "Past Due" : "Pending";
+                l.textContent = status === "canceled" ? "Cancellation scheduled" : checked ? "Active" : status === "past_due" ? "Past Due" : "Pending";
                 l.style.color = checked ? "#34d399" : status === "past_due" ? "#f59e0b" : "#fbbf24";
               }
               if (!locked && c) c.textContent = APP_STATE.demo_mode
@@ -408,11 +487,11 @@
                   : APP_STATE.demo_mode ? 'Sample plan · No charges' : 'Plan allowance unavailable';
               }
               if (!locked && f) f.textContent = active ? "Workspace active"
-                : status === "canceled" ? "Canceling At Period End"
+                : status === "canceled" ? "Cancellation scheduled"
                 : status === "past_due" ? "Payment Attention Needed"
                 : "Awaiting Billing";
               if (!locked && b) b.textContent = active ? "Subscription access is active"
-                : status === "canceled" ? "You can still manage billing and keep service through the current term"
+                : status === "canceled" ? "Workspace access continues until the end date."
                 : status === "past_due" ? "Update payment details to keep launcher and agent control uninterrupted"
                 : "Workspace has not been activated yet";
               if (!locked && v) {

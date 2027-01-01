@@ -298,6 +298,22 @@
           set("billing-workspace-status", "Workspace Locked");
           set("billing-workspace-meta", APP_STATE.payment_required ? "Billing needs attention" : "Workspace access restricted");
           set("billing-expiry-state", "Locked");
+          const details = APP_STATE.payment_required && window.ivWorkspace?.allowed("billing.read") && APP_STATE.billing;
+          const closed = details && APP_STATE.subscriptionEnded;
+          const renewing = details?.subscription_status === "active" && APP_STATE.payment_status === "paid" &&
+            !details.cancel_at_period_end && details.current_period_end > 0;
+          if (!ended && (closed || renewing)) {
+            const title = closed ? "Subscription ended" : "Checking renewal";
+            const copy = closed ? "You can still view invoices and manage payment details in Billing."
+              : "Your running apps continue. We’ll check for the new billing period. You can also retry access.";
+            set("workspace-lock-title", title);
+            set("workspace-lock-message", copy);
+            set("billing-hero-title", title);
+            set("billing-hero-copy", copy);
+            set("billing-workspace-status", title);
+            set("billing-workspace-meta", closed ? "Workload controls require an active plan." : "Review your latest invoice in Billing.");
+            set("billing-expiry-state", closed ? "Ended" : "Awaiting confirmation");
+          }
           const expiry = document.getElementById("billing-expiry-state");
           if (expiry) expiry.style.color = "#f87171";
           const wrap = document.getElementById("billing-status-icon-wrap");

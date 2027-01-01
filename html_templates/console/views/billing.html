@@ -147,13 +147,13 @@
                 </div>
               </div>
               <div
-                class="acrylic-panel p-6 rounded-2xl flex flex-col justify-between h-40 min-w-0"
+                class="acrylic-panel p-6 rounded-2xl flex flex-col justify-between min-h-40 min-w-0"
               >
-                <div
+                <div id="billing-expiry-label"
                   class="text-[10px] uppercase tracking-widest font-bold"
                   style="color: var(--text-subtle)"
                 >
-                  Workspace Expiry
+                  {% if app_config.workspace_context.demo %}Evaluation ends{% else %}Billing period{% endif %}
                 </div>
                 <div class="space-y-1">
                   <div
@@ -168,7 +168,7 @@
                     class="text-xs"
                     style="color: var(--text-muted)"
                   >
-                    Checking current expiry window
+                    Checking dates…
                   </div>
                   <div
                     id="billing-expiry-state"
